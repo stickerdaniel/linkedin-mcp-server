@@ -223,6 +223,16 @@ class LinkedInExtractor:
         """Save a job posting to the account's saved jobs."""
         return await self._jobs.save_job(job_id)
 
+    async def unsave_job(self, job_id: str) -> dict[str, Any]:
+        """Remove a job from the account's saved jobs."""
+        return await self._jobs.unsave_job(job_id)
+
+    async def archive_job(
+        self, job_id: str, stage: JobsTrackerStage = "applied"
+    ) -> dict[str, Any]:
+        """Move a job from one job-tracker tab to the archived one."""
+        return await self._jobs.archive_job(job_id, stage)
+
     async def dismiss_job(self, job_id: str) -> dict[str, Any]:
         """Dismiss a job from job search through its result card."""
         return await self._jobs.dismiss_job(job_id)

@@ -63,8 +63,8 @@ instances, clear profiles, or replace the user's browser session.
 - Messages: `get_inbox`, `get_conversation`, and `search_conversations`.
 - Writes: `send_message`, `reply_to_conversation` (answer an existing thread,
   InMail included), `connect_with_person`, `archive_conversation`,
-  `save_job`, `dismiss_job` and `submit_easy_apply`, subject to the explicit authorization
-  rules above.
+  `save_job`, `dismiss_job`, `unsave_job`, `archive_job` and `submit_easy_apply`,
+  subject to the explicit authorization rules above.
 - Session: `get_session_status` says whether a login is saved without opening
   a browser or a login window; it does not prove LinkedIn still accepts it.
 - Cleanup: use `close_session` only when the user asks to end the managed

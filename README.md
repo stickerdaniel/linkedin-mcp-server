@@ -87,6 +87,8 @@ Give your AI agents access to LinkedIn through your own browser session. Read pr
 | `search_jobs` | Find job postings by keyword and location, with job IDs for reading details. |
 | `get_saved_jobs` | List your saved job postings, with job IDs for looking up their details. |
 | `save_job` | Save a job posting to your saved jobs. Leaves an already saved job alone. |
+| `unsave_job` | Remove a job from your saved jobs, closed postings included. |
+| `archive_job` | Move a job to the job tracker's archived tab. |
 | `dismiss_job` | Dismiss a job from job search so later searches no longer show it. Irreversible. |
 | `search_people` | Find people by keyword, location, degree, company, and mutual connections. |
 | `get_job_details` | Read a job posting's description, requirements, and company details. |
