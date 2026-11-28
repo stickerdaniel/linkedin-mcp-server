@@ -61,7 +61,7 @@ LinkedIn changes its class names, `data-` attributes and component structure oft
 
 ### Detect state without reading labels
 
-LinkedIn is used in many languages, so never tell connection state, buttons or available actions apart by comparing visible labels such as "Connect", "Message" or "Pending". Rely on URL patterns, on whether an attribute like `aria-label` or `aria-expanded` exists at all, or on structural counts. If text really is the only signal, put it in an explicit per-locale table and say in a comment that other locales are not covered.
+LinkedIn is used in many languages, so never tell connection state, buttons or available actions apart by comparing visible labels such as "Connect", "Message" or "Pending". Rely on URL patterns, on whether an attribute like `aria-label` or `aria-expanded` exists at all, or on structural counts. If text really is the only signal, key an explicit per-locale table by the page's `document.documentElement.lang`.
 
 ### Return format
 
