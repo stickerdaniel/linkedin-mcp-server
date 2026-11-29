@@ -243,8 +243,6 @@ _ON_OFF: dict[str, object] = {
     **dict.fromkeys(("0", "false", "no", "off"), False),
 }
 
-#: What each spelling means, lowercase and without surrounding whitespace,
-#: written out here rather than read from the parsers under test.
 MEANINGS: dict[str, dict[str, object]] = {
     _Keys.LOG_LEVEL: {
         "debug": "DEBUG",
@@ -271,7 +269,6 @@ MEANINGS: dict[str, dict[str, object]] = {
     },
 }
 
-#: The value each switch selects, as its variable's meanings name it.
 SWITCHES: dict[str, dict[str, object]] = {
     _Keys.HEADLESS: {"--no-headless": False},
     _Keys.AUTO_IMPORT_FROM_BROWSER: {"--auto-import": True, "--no-auto-import": False},
@@ -296,7 +293,6 @@ def _through_option(flag: str, read: Callable[[AppConfig, str], object]) -> Read
 
 
 def _where_used(key: str, read: Callable[[str], object]) -> Reading:
-    """A reader that runs only once startup accepted the variable."""
     return _through_variable(key, lambda _, raw: read(raw))
 
 
@@ -336,7 +332,6 @@ _LOG_LEVEL = _field("server", "log_level")
 _TRANSPORT = _field("server", "transport")
 _IMPORT = _field("server", "import_from_browser")
 
-#: Every way each setting with a fixed set of values is given or read.
 CHOICE_PATHS: dict[str, dict[str, Reading]] = {
     _Keys.LOG_LEVEL: {
         _Keys.LOG_LEVEL: _through_variable(_Keys.LOG_LEVEL, _LOG_LEVEL),
@@ -462,11 +457,22 @@ def test_every_way_to_give_a_choice_reads_a_spelling_alike(
 
     readings = {path: read(spelling) for path, read in CHOICE_PATHS[key].items()}
 
-    meaning = MEANINGS[key].get(spelling.strip().lower(), Refused)
-    if meaning is not Refused:
-        assert set(readings.values()) == {meaning}, readings
-    else:
+    if not spelling.strip():
         assert len(set(readings.values())) == 1, readings
+    else:
+        meaning = MEANINGS[key].get(spelling.strip().lower(), Refused)
+        assert set(readings.values()) == {meaning}, readings
+
+
+@pytest.mark.parametrize(
+    ("key", "spelling"), [(key, word) for key in MEANINGS for word in MEANINGS[key]]
+)
+def test_every_way_to_give_a_choice_reads_each_spelling_as_its_meaning(
+    key: str, spelling: str
+) -> None:
+    for written in (spelling, f" {spelling.upper()} "):
+        readings = {path: read(written) for path, read in CHOICE_PATHS[key].items()}
+        assert set(readings.values()) == {MEANINGS[key][spelling]}, readings
 
 
 @pytest.mark.parametrize(
@@ -477,20 +483,27 @@ def test_a_switch_selects_what_its_variable_means(key: str, flag: str) -> None:
     spelling = next(
         word for word, meaning in MEANINGS[key].items() if meaning == selected
     )
+    opposite = next(
+        word for word, meaning in MEANINGS[key].items() if meaning != selected
+    )
 
-    assert _load({}, [flag]) == _load({key: spelling})
+    assert _load({key: opposite}, [flag]) == _load({key: spelling})
 
 
-def test_the_transport_menu_offers_what_the_variable_reads() -> None:
+def test_the_transport_menu_selects_what_the_variable_reads() -> None:
     from linkedin_mcp_server import cli_main
 
     with (
         patch.object(cli_main.inquirer, "List") as menu,
-        patch.object(cli_main.inquirer, "prompt", return_value={"transport": "x"}),
+        patch.object(cli_main.inquirer, "prompt", return_value={"transport": None}),
     ):
         cli_main.choose_transport_interactive()
     offered = [value for _, value in menu.call_args.kwargs["choices"]]
 
     read = CHOICE_PATHS[_Keys.TRANSPORT][_Keys.TRANSPORT]
     assert set(offered) == set(MEANINGS[_Keys.TRANSPORT].values())
-    assert [read(value) for value in offered] == offered
+    for value in offered:
+        with patch.object(
+            cli_main.inquirer, "prompt", return_value={"transport": value}
+        ):
+            assert cli_main.choose_transport_interactive() == read(value) == value
