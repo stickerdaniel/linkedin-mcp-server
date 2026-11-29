@@ -1481,8 +1481,8 @@ _CASES: dict[str, _Cases] = {
             (): KEEP,
             ("--log-level", "DEBUG"): "DEBUG",
             ("--log-level", ""): EXIT_2,
-            # Case-sensitive on the command line, unlike the variable.
-            ("--log-level", "debug"): EXIT_2,
+            ("--log-level", "  dEbUg "): "DEBUG",
+            ("--log-level", "CRITICAL"): EXIT_2,
         },
     ),
     "TRANSPORT": _Cases(
@@ -1501,7 +1501,8 @@ _CASES: dict[str, _Cases] = {
             ("--transport", "stdio"): ("stdio", True),
             ("--transport", "streamable-http"): ("streamable-http", True),
             ("--transport", ""): EXIT_2,
-            ("--transport", "STDIO"): EXIT_2,
+            ("--transport", " StDiO "): ("stdio", True),
+            ("--transport", "http"): EXIT_2,
         },
     ),
     "HOST": _Cases(
