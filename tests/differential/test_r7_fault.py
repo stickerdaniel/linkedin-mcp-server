@@ -37,7 +37,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from differential import fault_overlay, r7_fault
-from differential.baseline import BASELINE_SHA, REPO_ROOT, git
+from differential.baseline import baseline_file
 from differential.fault_overlay import (
     SCENARIO,
     guardian_group_problems,
@@ -58,17 +58,6 @@ START = 11
 
 def _identity() -> tuple[int, int]:
     return os.getpid(), START
-
-
-def _pinned(relative: str) -> str:
-    """One file of the frozen baseline, fetched when a shallow clone lacks it."""
-    shown = git(REPO_ROOT, "show", f"{BASELINE_SHA}:{relative}")
-    if shown is None:
-        git(REPO_ROOT, "fetch", "--no-tags", "--depth=1", "origin", BASELINE_SHA)
-        shown = git(REPO_ROOT, "show", f"{BASELINE_SHA}:{relative}")
-    if shown is None:
-        pytest.fail(f"{relative} at {BASELINE_SHA} could not be read")
-    return shown
 
 
 class _Drain:
@@ -142,7 +131,7 @@ def row(tmp_path):
 
 def _baseline_tree() -> types.ModuleType:
     module = types.ModuleType("linkedin_mcp_server.process_tree")
-    source = _pinned("linkedin_mcp_server/process_tree.py")
+    source = baseline_file("linkedin_mcp_server/process_tree.py")
     exec(compile(source, "process_tree.py", "exec"), module.__dict__)
     module.__dict__["_registered_browser_markers"] = {MARKER}
     module.__dict__["_IS_WINDOWS"] = False

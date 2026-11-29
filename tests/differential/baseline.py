@@ -170,24 +170,32 @@ def verify_checkout(checkout: Path, pinned: str = BASELINE_SHA) -> dict[str, Any
     return state
 
 
-_LOCKED = re.compile(r"Unable to create '[^']*\.lock': File exists")
-_LOCK_PATIENCE = 300.0
+_LOCKED = re.compile(r"Unable to create '.*\.lock': File exists")
+_LOCK_PATIENCE = 10.0
+_LOCK_INTERVAL = 0.5
+
+
+def _has_commit(repo: Path, pinned: str) -> bool:
+    return git(repo, "cat-file", "-e", f"{pinned}^{{commit}}") is not None
 
 
 def _fetch_pin(repo: Path, pinned: str) -> None:
     deadline = time.monotonic() + _LOCK_PATIENCE
-    while git(repo, "cat-file", "-e", f"{pinned}^{{commit}}") is None:
+    while not _has_commit(repo, pinned):
         fetched = _run(
             ["git", "fetch", "--no-tags", "--depth=1", "origin", pinned],
             cwd=repo,
             env={**os.environ, "LC_ALL": "C"},
             timeout=300,
         )
-        if fetched.returncode == 0:
+        if fetched.returncode == 0 or _has_commit(repo, pinned):
             return
-        if not _LOCKED.search(fetched.stderr) or time.monotonic() >= deadline:
+        if (
+            not _LOCKED.search(fetched.stderr)
+            or time.monotonic() + _LOCK_INTERVAL >= deadline
+        ):
             _checked(fetched, f"fetching {pinned}")
-        time.sleep(0.5)
+        time.sleep(_LOCK_INTERVAL)
 
 
 def baseline_file(
