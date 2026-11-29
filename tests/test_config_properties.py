@@ -237,6 +237,7 @@ def test_the_update_check_is_off_exactly_when_startup_read_it_as_off(
 
 Reading = Callable[[str], object]
 _SERVES = "serves"
+_REFUSAL = object()
 
 _ON_OFF: dict[str, object] = {
     **dict.fromkeys(("1", "true", "yes", "on"), True),
@@ -279,7 +280,7 @@ SWITCHES: dict[str, dict[str, object]] = {
 def _through_variable(key: str, read: Callable[[AppConfig, str], object]) -> Reading:
     def reading(raw: str) -> object:
         config = _load({key: raw})
-        return Refused if config is Refused else read(config, raw)
+        return _REFUSAL if config is Refused else read(config, raw)
 
     return reading
 
@@ -287,7 +288,7 @@ def _through_variable(key: str, read: Callable[[AppConfig, str], object]) -> Rea
 def _through_option(flag: str, read: Callable[[AppConfig, str], object]) -> Reading:
     def reading(raw: str) -> object:
         config = _load({}, [f"{flag}={raw}"])
-        return Refused if config is Refused else read(config, raw)
+        return _REFUSAL if config is Refused else read(config, raw)
 
     return reading
 
@@ -460,7 +461,7 @@ def test_every_way_to_give_a_choice_reads_a_spelling_alike(
     if not spelling.strip():
         assert len(set(readings.values())) == 1, readings
     else:
-        meaning = MEANINGS[key].get(spelling.strip().lower(), Refused)
+        meaning = MEANINGS[key].get(spelling.strip().lower(), _REFUSAL)
         assert set(readings.values()) == {meaning}, readings
 
 
@@ -493,17 +494,17 @@ def test_a_switch_selects_what_its_variable_means(key: str, flag: str) -> None:
 def test_the_transport_menu_selects_what_the_variable_reads() -> None:
     from linkedin_mcp_server import cli_main
 
-    with (
-        patch.object(cli_main.inquirer, "List") as menu,
-        patch.object(cli_main.inquirer, "prompt", return_value={"transport": None}),
-    ):
+    def choose(value: str | None) -> Callable[[list], dict[str, object]]:
+        return lambda questions: {questions[0].name: value}
+
+    with patch.object(cli_main.inquirer, "prompt") as prompt:
+        prompt.side_effect = choose(None)
         cli_main.choose_transport_interactive()
-    offered = [value for _, value in menu.call_args.kwargs["choices"]]
+    (question,) = prompt.call_args.args[0]
+    offered: list[str] = [choice.value for choice in question.choices]
 
     read = CHOICE_PATHS[_Keys.TRANSPORT][_Keys.TRANSPORT]
     assert set(offered) == set(MEANINGS[_Keys.TRANSPORT].values())
     for value in offered:
-        with patch.object(
-            cli_main.inquirer, "prompt", return_value={"transport": value}
-        ):
+        with patch.object(cli_main.inquirer, "prompt", side_effect=choose(value)):
             assert cli_main.choose_transport_interactive() == read(value) == value
