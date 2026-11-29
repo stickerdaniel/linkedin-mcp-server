@@ -158,12 +158,13 @@ def _read_checkout(clone: Path, pin: str, tmp_path: Path) -> str:
 class _Clock:
     def __init__(self) -> None:
         self.now = 0.0
+        self.wakes_late_by = 0.0
 
     def monotonic(self) -> float:
         return self.now
 
     def sleep(self, seconds: float) -> None:
-        self.now += seconds
+        self.now += seconds + self.wakes_late_by
 
 
 @pytest.fixture
@@ -218,6 +219,7 @@ def test_a_lock_nobody_releases_is_refused_before_the_patience_runs_out(
 ):
     clone, pin = shallow
     _shallow_lock(clone).touch()
+    clock.wakes_late_by = 0.29
     started: list[float] = []
     real_run = baseline._run
 
