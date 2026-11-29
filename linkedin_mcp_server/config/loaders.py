@@ -478,7 +478,7 @@ class Option[T]:
         try:
             return self.parse(raw)
         except SettingError as error:
-            raise argparse.ArgumentTypeError(f"invalid choice: '{raw}'. {error}")
+            raise argparse.ArgumentTypeError(f"invalid choice: {raw!r}. {error}")
 
     def given(self, args: argparse.Namespace) -> T | None:
         raw = getattr(args, _dest(self.flag))

@@ -236,6 +236,47 @@ def test_the_update_check_is_off_exactly_when_startup_read_it_as_off(
 
 
 Reading = Callable[[str], object]
+_SERVES = "serves"
+
+_ON_OFF: dict[str, object] = {
+    **dict.fromkeys(("1", "true", "yes", "on"), True),
+    **dict.fromkeys(("0", "false", "no", "off"), False),
+}
+
+#: What each spelling means, lowercase and without surrounding whitespace,
+#: written out here rather than read from the parsers under test.
+MEANINGS: dict[str, dict[str, object]] = {
+    _Keys.LOG_LEVEL: {
+        "debug": "DEBUG",
+        "info": "INFO",
+        "warning": "WARNING",
+        "error": "ERROR",
+    },
+    _Keys.TRANSPORT: {"stdio": "stdio", "streamable-http": "streamable-http"},
+    _Keys.IMPORT_FROM_BROWSER: {
+        "auto": "auto",
+        **{browser: browser for browser in SUPPORTED_BROWSERS},
+    },
+    _Keys.HEADLESS: _ON_OFF,
+    _Keys.LINKEDIN_MCP_ALLOW_UNAUTHENTICATED_HTTP: _ON_OFF,
+    _Keys.AUTO_IMPORT_FROM_BROWSER: _ON_OFF,
+    _Keys.DAEMON_ENABLED: _ON_OFF,
+    _Keys.LINKEDIN_MCP_CHECK_FOR_UPDATES: _ON_OFF,
+    _Keys.LINKEDIN_TRACE_MODE: {
+        "on_error": "on_error",
+        "always": "always",
+        "keep": "always",
+        "persist": "always",
+        **{spelling: "on_error" if on else "off" for spelling, on in _ON_OFF.items()},
+    },
+}
+
+#: The value each switch selects, as its variable's meanings name it.
+SWITCHES: dict[str, dict[str, object]] = {
+    _Keys.HEADLESS: {"--no-headless": False},
+    _Keys.AUTO_IMPORT_FROM_BROWSER: {"--auto-import": True, "--no-auto-import": False},
+    _Keys.DAEMON_ENABLED: {"--daemon": True, "--no-daemon": False},
+}
 
 
 def _through_variable(key: str, read: Callable[[AppConfig, str], object]) -> Reading:
@@ -259,8 +300,15 @@ def _where_used(key: str, read: Callable[[str], object]) -> Reading:
     return _through_variable(key, lambda _, raw: read(raw))
 
 
-def _parsed(key: str) -> Callable[[AppConfig, str], object]:
-    return lambda _, raw: WITH_ENV[key].parse(raw)
+def _parsed(key: str, unset: object) -> Callable[[AppConfig, str], object]:
+    def read(_: AppConfig, raw: str) -> object:
+        return unset if not raw.strip() else WITH_ENV[key].parse(raw)
+
+    return read
+
+
+def _field(owner: str, name: str) -> Callable[[AppConfig, str], object]:
+    return lambda config, _: getattr(getattr(config, owner), name)
 
 
 def _trace_mode_in_use(raw: str) -> object:
@@ -278,54 +326,55 @@ def _update_check_runs(raw: str) -> object:
         return not update_check._check_disabled()
 
 
-def _log_level(config: AppConfig, _: str) -> object:
-    return config.server.log_level
-
-
-def _transport(config: AppConfig, _: str) -> object:
-    return config.server.transport, config.server.transport_explicitly_set
-
-
-def _import(config: AppConfig, _: str) -> object:
+def _catalog_sees_an_import(config: AppConfig, raw: str) -> object:
+    if remote_catalog.launch_serves([], {_Keys.IMPORT_FROM_BROWSER: raw}):
+        return _SERVES
     return config.server.import_from_browser
 
+
+_LOG_LEVEL = _field("server", "log_level")
+_TRANSPORT = _field("server", "transport")
+_IMPORT = _field("server", "import_from_browser")
 
 #: Every way each setting with a fixed set of values is given or read.
 CHOICE_PATHS: dict[str, dict[str, Reading]] = {
     _Keys.LOG_LEVEL: {
-        _Keys.LOG_LEVEL: _through_variable(_Keys.LOG_LEVEL, _log_level),
-        "--log-level": _through_option("--log-level", _log_level),
+        _Keys.LOG_LEVEL: _through_variable(_Keys.LOG_LEVEL, _LOG_LEVEL),
+        "--log-level": _through_option("--log-level", _LOG_LEVEL),
     },
     _Keys.TRANSPORT: {
-        _Keys.TRANSPORT: _through_variable(_Keys.TRANSPORT, _transport),
-        "--transport": _through_option("--transport", _transport),
+        _Keys.TRANSPORT: _through_variable(_Keys.TRANSPORT, _TRANSPORT),
+        "--transport": _through_option("--transport", _TRANSPORT),
     },
     _Keys.IMPORT_FROM_BROWSER: {
         _Keys.IMPORT_FROM_BROWSER: _through_variable(
-            _Keys.IMPORT_FROM_BROWSER, _import
+            _Keys.IMPORT_FROM_BROWSER, _IMPORT
         ),
-        "--import-from-browser": _through_option("--import-from-browser", _import),
+        "--import-from-browser": _through_option("--import-from-browser", _IMPORT),
+        "remote_catalog.launch_serves": _through_variable(
+            _Keys.IMPORT_FROM_BROWSER, _catalog_sees_an_import
+        ),
     },
     _Keys.HEADLESS: {
         _Keys.HEADLESS: _through_variable(
-            _Keys.HEADLESS, lambda config, _: config.browser.headless
+            _Keys.HEADLESS, _field("browser", "headless")
         ),
     },
     _Keys.LINKEDIN_MCP_ALLOW_UNAUTHENTICATED_HTTP: {
         _Keys.LINKEDIN_MCP_ALLOW_UNAUTHENTICATED_HTTP: _through_variable(
             _Keys.LINKEDIN_MCP_ALLOW_UNAUTHENTICATED_HTTP,
-            lambda config, _: config.server.allow_unauthenticated_http,
+            _field("server", "allow_unauthenticated_http"),
         ),
     },
     _Keys.AUTO_IMPORT_FROM_BROWSER: {
         _Keys.AUTO_IMPORT_FROM_BROWSER: _through_variable(
             _Keys.AUTO_IMPORT_FROM_BROWSER,
-            lambda config, _: config.browser.auto_import_from_browser,
+            _field("browser", "auto_import_from_browser"),
         ),
     },
     _Keys.DAEMON_ENABLED: {
         _Keys.DAEMON_ENABLED: _through_variable(
-            _Keys.DAEMON_ENABLED, lambda config, _: config.server.daemon_enabled
+            _Keys.DAEMON_ENABLED, _field("server", "daemon_enabled")
         ),
         "remote_catalog.launch_serves": _where_used(
             _Keys.DAEMON_ENABLED,
@@ -336,14 +385,15 @@ CHOICE_PATHS: dict[str, dict[str, Reading]] = {
     },
     _Keys.LINKEDIN_TRACE_MODE: {
         _Keys.LINKEDIN_TRACE_MODE: _through_variable(
-            _Keys.LINKEDIN_TRACE_MODE, _parsed(_Keys.LINKEDIN_TRACE_MODE)
+            _Keys.LINKEDIN_TRACE_MODE,
+            _parsed(_Keys.LINKEDIN_TRACE_MODE, unset="on_error"),
         ),
         "debug_trace": _where_used(_Keys.LINKEDIN_TRACE_MODE, _trace_mode_in_use),
     },
     _Keys.LINKEDIN_MCP_CHECK_FOR_UPDATES: {
         _Keys.LINKEDIN_MCP_CHECK_FOR_UPDATES: _through_variable(
             _Keys.LINKEDIN_MCP_CHECK_FOR_UPDATES,
-            _parsed(_Keys.LINKEDIN_MCP_CHECK_FOR_UPDATES),
+            _parsed(_Keys.LINKEDIN_MCP_CHECK_FOR_UPDATES, unset=True),
         ),
         "update_check": _where_used(
             _Keys.LINKEDIN_MCP_CHECK_FOR_UPDATES, _update_check_runs
@@ -360,13 +410,6 @@ CHOICE_PATHS: dict[str, dict[str, Reading]] = {
 }
 
 
-def _words(key: str) -> tuple[str, ...]:
-    parse = WITH_ENV[key].parse
-    if isinstance(parse, loaders.Choice):
-        return tuple(parse.spellings)
-    return ("auto", *SUPPORTED_BROWSERS)
-
-
 def _any_case(word: str) -> st.SearchStrategy[str]:
     return st.lists(st.booleans(), min_size=len(word), max_size=len(word)).map(
         lambda upper: "".join(
@@ -376,7 +419,7 @@ def _any_case(word: str) -> st.SearchStrategy[str]:
 
 
 def _choice_spellings(key: str) -> st.SearchStrategy[str]:
-    word = st.sampled_from(_words(key))
+    word = st.sampled_from(sorted(MEANINGS[key]))
     return st.one_of(
         st.builds(
             "{}{}{}".format,
@@ -385,6 +428,7 @@ def _choice_spellings(key: str) -> st.SearchStrategy[str]:
             st.sampled_from(("", " ", "\t")),
         ),
         word.map(lambda spelling: spelling + "x"),
+        st.sampled_from((" ", "\t")),
         _TEXT,
     ).filter(bool)
 
@@ -399,10 +443,14 @@ def test_every_setting_with_a_fixed_set_of_values_is_held_to_one_reading() -> No
         if not any(isinstance(parse, loaders.Choice) for parse in parses):
             continue
         assert setting.env is not None
-        paths = CHOICE_PATHS[setting.env.key]
-        assert setting.env.key in paths
+        key = setting.env.key
+        assert key in MEANINGS and key in CHOICE_PATHS[key]
         if isinstance(setting.cli, loaders.Option):
-            assert setting.cli.flag in paths
+            assert setting.cli.flag in CHOICE_PATHS[key]
+        if isinstance(setting.cli, loaders.Switch):
+            assert set(SWITCHES[key]) == {setting.cli.flag}
+        if isinstance(setting.cli, loaders.SwitchPair):
+            assert set(SWITCHES[key]) == {setting.cli.on, setting.cli.off}
 
 
 @pytest.mark.parametrize("key", CHOICE_PATHS)
@@ -414,4 +462,35 @@ def test_every_way_to_give_a_choice_reads_a_spelling_alike(
 
     readings = {path: read(spelling) for path, read in CHOICE_PATHS[key].items()}
 
-    assert len(set(readings.values())) == 1, readings
+    meaning = MEANINGS[key].get(spelling.strip().lower(), Refused)
+    if meaning is not Refused:
+        assert set(readings.values()) == {meaning}, readings
+    else:
+        assert len(set(readings.values())) == 1, readings
+
+
+@pytest.mark.parametrize(
+    ("key", "flag"), [(key, flag) for key in SWITCHES for flag in SWITCHES[key]]
+)
+def test_a_switch_selects_what_its_variable_means(key: str, flag: str) -> None:
+    selected = SWITCHES[key][flag]
+    spelling = next(
+        word for word, meaning in MEANINGS[key].items() if meaning == selected
+    )
+
+    assert _load({}, [flag]) == _load({key: spelling})
+
+
+def test_the_transport_menu_offers_what_the_variable_reads() -> None:
+    from linkedin_mcp_server import cli_main
+
+    with (
+        patch.object(cli_main.inquirer, "List") as menu,
+        patch.object(cli_main.inquirer, "prompt", return_value={"transport": "x"}),
+    ):
+        cli_main.choose_transport_interactive()
+    offered = [value for _, value in menu.call_args.kwargs["choices"]]
+
+    read = CHOICE_PATHS[_Keys.TRANSPORT][_Keys.TRANSPORT]
+    assert set(offered) == set(MEANINGS[_Keys.TRANSPORT].values())
+    assert [read(value) for value in offered] == offered
