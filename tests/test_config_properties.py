@@ -502,9 +502,11 @@ def test_the_transport_menu_selects_what_the_variable_reads() -> None:
         cli_main.choose_transport_interactive()
     (question,) = prompt.call_args.args[0]
     offered: list[str] = [choice.value for choice in question.choices]
+    shown = [str(choice).split()[0].lower() for choice in question.choices]
 
     read = CHOICE_PATHS[_Keys.TRANSPORT][_Keys.TRANSPORT]
     assert set(offered) == set(MEANINGS[_Keys.TRANSPORT].values())
+    assert [MEANINGS[_Keys.TRANSPORT][label] for label in shown] == offered
     for value in offered:
         with patch.object(cli_main.inquirer, "prompt", side_effect=choose(value)):
             assert cli_main.choose_transport_interactive() == read(value) == value
