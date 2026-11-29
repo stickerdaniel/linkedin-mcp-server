@@ -18,10 +18,11 @@ from typing import Any
 
 import pytest
 
-from differential import harness, host_comparison
+from differential import baseline, harness, host_comparison
 from differential.baseline import (
     BaselineRefused,
     Runtime,
+    baseline_file,
     checkout_refusal,
     interpreter_failures,
     prepare_baseline,
@@ -129,6 +130,80 @@ def test_preparing_refuses_an_existing_checkout_before_building_anything(
         prepare_baseline(directory, pinned=pin, repo=source)
     assert not [command for command in ran if command[:1] == ["uv"]]
     assert not [command for command in ran if "patchright" in command]
+
+
+# --- Fetching the pin into a shallow clone ------------------------------------------
+
+
+@pytest.fixture
+def shallow(repo, tmp_path) -> tuple[Path, str]:
+    """A depth-1 clone of ``repo`` that lacks its first commit; returns it and that commit."""
+    source, first, _ = repo
+    clone = tmp_path / "clone"
+    _git(tmp_path, "clone", "-q", "--depth=1", source.as_uri(), str(clone))
+    return clone, first
+
+
+def _shallow_lock(clone: Path) -> Path:
+    return clone / ".git" / "shallow.lock"
+
+
+def _read_file(clone: Path, pin: str, tmp_path: Path) -> str:
+    return baseline_file("file.txt", pinned=pin, repo=clone)
+
+
+def _read_checkout(clone: Path, pin: str, tmp_path: Path) -> str:
+    checkout = baseline._pinned_checkout(tmp_path / "baseline", pin, clone)
+    return (checkout / "file.txt").read_text()
+
+
+@pytest.mark.parametrize("read", [_read_file, _read_checkout], ids=["file", "checkout"])
+def test_a_fetch_refused_by_a_concurrent_fetch_gets_the_pin_once_it_finishes(
+    shallow, tmp_path, monkeypatch, read
+):
+    clone, pin = shallow
+    lock = _shallow_lock(clone)
+    lock.touch()
+    refused: list[str] = []
+    real_run = baseline._run
+
+    def other_fetch_finishes_after_a_refusal(command, **kwargs):
+        result = real_run(command, **kwargs)
+        if "fetch" in command and "shallow.lock" in result.stderr:
+            refused.append(result.stderr)
+            lock.unlink()
+        return result
+
+    monkeypatch.setattr(baseline, "_run", other_fetch_finishes_after_a_refusal)
+    assert read(clone, pin, tmp_path) == "1\n"
+    assert len(refused) == 1
+
+
+def test_a_lock_nobody_releases_is_refused_once_the_patience_runs_out(
+    shallow, monkeypatch
+):
+    clone, pin = shallow
+    _shallow_lock(clone).touch()
+    monkeypatch.setattr(baseline, "_LOCK_PATIENCE", 1.0)
+    with pytest.raises(BaselineRefused, match=r"shallow\.lock': File exists"):
+        baseline_file("file.txt", pinned=pin, repo=clone)
+
+
+def test_a_fetch_refused_for_another_reason_is_not_repeated(shallow, monkeypatch):
+    clone, _ = shallow
+    fetches: list[list[str]] = []
+    real_run = baseline._run
+
+    def recording(command, **kwargs):
+        if "fetch" in command:
+            fetches.append(list(command))
+        return real_run(command, **kwargs)
+
+    monkeypatch.setattr(baseline, "_run", recording)
+    monkeypatch.setattr(baseline, "_LOCK_PATIENCE", 2.0)
+    with pytest.raises(BaselineRefused, match="fetching"):
+        baseline_file("file.txt", pinned="f" * 40, repo=clone)
+    assert len(fetches) == 1
 
 
 # --- The runtime identity ------------------------------------------------------------
