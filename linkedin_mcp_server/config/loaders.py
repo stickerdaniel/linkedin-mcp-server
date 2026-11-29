@@ -10,7 +10,7 @@ import math
 import os
 import stat
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -241,39 +241,45 @@ def _text(raw: str) -> str:
     return raw
 
 
-def _flag(raw: str) -> bool:
-    """An on/off value.
+@dataclass(frozen=True)
+class Choice[T]:
+    """A value from a fixed set, the same through every way it can be given.
 
-    Refused rather than ignored, as LOG_LEVEL and TRANSPORT are: a value outside
-    TRUTHY_VALUES and FALSY_VALUES is a typo, and ignoring it kept the default
-    while reading as though the setting had applied.
+    *spellings* maps each accepted spelling, lowercase, to the value it stands
+    for. Case and surrounding whitespace never matter. Anything else is refused
+    with *refusal* rather than ignored: a typo that kept the default read as
+    though the setting had applied.
     """
-    value = _normalize_env(raw)
-    if value in TRUTHY_VALUES:
-        return True
-    if value in FALSY_VALUES:
-        return False
-    raise SettingError(f"Must be one of {', '.join(TRUTHY_VALUES + FALSY_VALUES)}.")
+
+    spellings: Mapping[str, T]
+    refusal: str
+
+    def __call__(self, raw: str) -> T:
+        try:
+            return self.spellings[_normalize_env(raw)]
+        except KeyError:
+            raise SettingError(self.refusal)
+
+    @property
+    def values(self) -> tuple[T, ...]:
+        return tuple(dict.fromkeys(self.spellings.values()))
 
 
-def _log_level(raw: str) -> str:
-    """A log level in any case.
-
-    Refused rather than ignored, as TRANSPORT is: a value outside this set is a
-    typo, and ignoring it let the server report the default level while reading
-    as though the setting had applied.
-    """
-    value = raw.strip().upper()
-    if value not in LOG_LEVELS:
-        raise SettingError("Must be one of 'DEBUG', 'INFO', 'WARNING' or 'ERROR'.")
-    return value
-
-
-def _transport(raw: str) -> str:
-    value = _normalize_env(raw)
-    if value not in TRANSPORTS:
-        raise SettingError("Must be 'stdio' or 'streamable-http'.")
-    return value
+_flag = Choice(
+    {
+        **{value: True for value in TRUTHY_VALUES},
+        **{value: False for value in FALSY_VALUES},
+    },
+    f"Must be one of {', '.join(TRUTHY_VALUES + FALSY_VALUES)}.",
+)
+_log_level = Choice(
+    {level.lower(): level for level in LOG_LEVELS},
+    "Must be one of 'DEBUG', 'INFO', 'WARNING' or 'ERROR'.",
+)
+_transport = Choice(
+    {transport: transport for transport in TRANSPORTS},
+    "Must be 'stdio' or 'streamable-http'.",
+)
 
 
 TraceMode = Literal["off", "on_error", "always"]
@@ -290,16 +296,7 @@ TRACE_MODES: dict[str, TraceMode] = {
 }
 
 
-def _trace_mode(raw: str) -> TraceMode:
-    """A trace retention mode.
-
-    Refused rather than ignored, as the on/off settings are: an unknown value
-    fell back to ``on_error`` while reading as though it had applied.
-    """
-    try:
-        return TRACE_MODES[_normalize_env(raw)]
-    except KeyError:
-        raise SettingError("Must be 'on_error', 'always' or 'off'.")
+_trace_mode = Choice(TRACE_MODES, "Must be 'on_error', 'always' or 'off'.")
 
 
 def _integer(raw: str) -> int:
@@ -453,23 +450,35 @@ class Option[T]:
     parse: Callable[[str], T]
     phase: Literal["argparse", "load"] = "argparse"
     cli_empty: Literal["ignore", "auto", "parse"]
-    choices: tuple[str, ...] | None = None
     const: str | None = None
     metavar: str | None = None
     help: str
 
     def add_to(self, parser: argparse.ArgumentParser) -> None:
+        choice = self.parse if isinstance(self.parse, Choice) else None
+        if self.phase == "load":
+            convert: Callable[[str], object] = str
+        elif choice is not None:
+            convert = self._choose
+        else:
+            convert = self.parse
         parser.add_argument(
             self.flag,
             dest=_dest(self.flag),
-            type=self.parse if self.phase == "argparse" else str,
-            choices=self.choices,
+            type=convert,
+            choices=None if choice is None else choice.values,
             nargs=None if self.const is None else "?",
             const=self.const,
             default=None,
             metavar=self.metavar,
             help=self.help,
         )
+
+    def _choose(self, raw: str) -> T:
+        try:
+            return self.parse(raw)
+        except SettingError as error:
+            raise argparse.ArgumentTypeError(f"invalid choice: '{raw}'. {error}")
 
     def given(self, args: argparse.Namespace) -> T | None:
         raw = getattr(args, _dest(self.flag))
@@ -565,9 +574,8 @@ SETTINGS: tuple[Setting, ...] = (
         env=Env(EnvironmentKeys.LOG_LEVEL, _log_level),
         cli=Option(
             flag="--log-level",
-            parse=str,
+            parse=_log_level,
             cli_empty="parse",
-            choices=LOG_LEVELS,
             help="Set logging level (default: WARNING)",
         ),
         apply=_server("log_level"),
@@ -576,9 +584,8 @@ SETTINGS: tuple[Setting, ...] = (
         env=Env(EnvironmentKeys.TRANSPORT, _transport),
         cli=Option(
             flag="--transport",
-            parse=str,
+            parse=_transport,
             cli_empty="parse",
-            choices=TRANSPORTS,
             help="Specify the transport mode (stdio or streamable-http)",
         ),
         apply=_set_transport,

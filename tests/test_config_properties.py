@@ -6,13 +6,13 @@ import contextlib
 import io
 import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from unittest.mock import patch
 
 import pytest
 from hypothesis import example, given, strategies as st
 
-from linkedin_mcp_server import debug_trace, update_check
+from linkedin_mcp_server import debug_trace, remote_catalog, update_check
 from linkedin_mcp_server.browser_import.discovery import SUPPORTED_BROWSERS
 from linkedin_mcp_server.config import loaders
 from linkedin_mcp_server.config.schema import (
@@ -233,3 +233,185 @@ def test_the_update_check_is_off_exactly_when_startup_read_it_as_off(
         skipped = update_check._check_disabled()
 
     assert skipped is not on
+
+
+Reading = Callable[[str], object]
+
+
+def _through_variable(key: str, read: Callable[[AppConfig, str], object]) -> Reading:
+    def reading(raw: str) -> object:
+        config = _load({key: raw})
+        return Refused if config is Refused else read(config, raw)
+
+    return reading
+
+
+def _through_option(flag: str, read: Callable[[AppConfig, str], object]) -> Reading:
+    def reading(raw: str) -> object:
+        config = _load({}, [f"{flag}={raw}"])
+        return Refused if config is Refused else read(config, raw)
+
+    return reading
+
+
+def _where_used(key: str, read: Callable[[str], object]) -> Reading:
+    """A reader that runs only once startup accepted the variable."""
+    return _through_variable(key, lambda _, raw: read(raw))
+
+
+def _parsed(key: str) -> Callable[[AppConfig, str], object]:
+    return lambda _, raw: WITH_ENV[key].parse(raw)
+
+
+def _trace_mode_in_use(raw: str) -> object:
+    with patch.dict(os.environ, {_Keys.LINKEDIN_TRACE_MODE: raw}):
+        return debug_trace._trace_mode()
+
+
+def _update_check_runs(raw: str) -> object:
+    with (
+        patch.dict(os.environ, {_Keys.LINKEDIN_MCP_CHECK_FOR_UPDATES: raw}),
+        patch.object(update_check, "_is_source_install", return_value=False),
+        patch.object(update_check, "__version__", "1.0.0"),
+    ):
+        os.environ.pop("CI", None)
+        return not update_check._check_disabled()
+
+
+def _log_level(config: AppConfig, _: str) -> object:
+    return config.server.log_level
+
+
+def _transport(config: AppConfig, _: str) -> object:
+    return config.server.transport, config.server.transport_explicitly_set
+
+
+def _import(config: AppConfig, _: str) -> object:
+    return config.server.import_from_browser
+
+
+#: Every way each setting with a fixed set of values is given or read.
+CHOICE_PATHS: dict[str, dict[str, Reading]] = {
+    _Keys.LOG_LEVEL: {
+        _Keys.LOG_LEVEL: _through_variable(_Keys.LOG_LEVEL, _log_level),
+        "--log-level": _through_option("--log-level", _log_level),
+    },
+    _Keys.TRANSPORT: {
+        _Keys.TRANSPORT: _through_variable(_Keys.TRANSPORT, _transport),
+        "--transport": _through_option("--transport", _transport),
+    },
+    _Keys.IMPORT_FROM_BROWSER: {
+        _Keys.IMPORT_FROM_BROWSER: _through_variable(
+            _Keys.IMPORT_FROM_BROWSER, _import
+        ),
+        "--import-from-browser": _through_option("--import-from-browser", _import),
+    },
+    _Keys.HEADLESS: {
+        _Keys.HEADLESS: _through_variable(
+            _Keys.HEADLESS, lambda config, _: config.browser.headless
+        ),
+    },
+    _Keys.LINKEDIN_MCP_ALLOW_UNAUTHENTICATED_HTTP: {
+        _Keys.LINKEDIN_MCP_ALLOW_UNAUTHENTICATED_HTTP: _through_variable(
+            _Keys.LINKEDIN_MCP_ALLOW_UNAUTHENTICATED_HTTP,
+            lambda config, _: config.server.allow_unauthenticated_http,
+        ),
+    },
+    _Keys.AUTO_IMPORT_FROM_BROWSER: {
+        _Keys.AUTO_IMPORT_FROM_BROWSER: _through_variable(
+            _Keys.AUTO_IMPORT_FROM_BROWSER,
+            lambda config, _: config.browser.auto_import_from_browser,
+        ),
+    },
+    _Keys.DAEMON_ENABLED: {
+        _Keys.DAEMON_ENABLED: _through_variable(
+            _Keys.DAEMON_ENABLED, lambda config, _: config.server.daemon_enabled
+        ),
+        "remote_catalog.launch_serves": _where_used(
+            _Keys.DAEMON_ENABLED,
+            lambda raw: (
+                not remote_catalog.launch_serves([], {_Keys.DAEMON_ENABLED: raw})
+            ),
+        ),
+    },
+    _Keys.LINKEDIN_TRACE_MODE: {
+        _Keys.LINKEDIN_TRACE_MODE: _through_variable(
+            _Keys.LINKEDIN_TRACE_MODE, _parsed(_Keys.LINKEDIN_TRACE_MODE)
+        ),
+        "debug_trace": _where_used(_Keys.LINKEDIN_TRACE_MODE, _trace_mode_in_use),
+    },
+    _Keys.LINKEDIN_MCP_CHECK_FOR_UPDATES: {
+        _Keys.LINKEDIN_MCP_CHECK_FOR_UPDATES: _through_variable(
+            _Keys.LINKEDIN_MCP_CHECK_FOR_UPDATES,
+            _parsed(_Keys.LINKEDIN_MCP_CHECK_FOR_UPDATES),
+        ),
+        "update_check": _where_used(
+            _Keys.LINKEDIN_MCP_CHECK_FOR_UPDATES, _update_check_runs
+        ),
+        "remote_catalog.opted_out": _where_used(
+            _Keys.LINKEDIN_MCP_CHECK_FOR_UPDATES,
+            lambda raw: (
+                not remote_catalog.opted_out(
+                    {_Keys.LINKEDIN_MCP_CHECK_FOR_UPDATES: raw}
+                )
+            ),
+        ),
+    },
+}
+
+
+def _words(key: str) -> tuple[str, ...]:
+    parse = WITH_ENV[key].parse
+    if isinstance(parse, loaders.Choice):
+        return tuple(parse.spellings)
+    return ("auto", *SUPPORTED_BROWSERS)
+
+
+def _any_case(word: str) -> st.SearchStrategy[str]:
+    return st.lists(st.booleans(), min_size=len(word), max_size=len(word)).map(
+        lambda upper: "".join(
+            letter.upper() if up else letter for letter, up in zip(word, upper)
+        )
+    )
+
+
+def _choice_spellings(key: str) -> st.SearchStrategy[str]:
+    word = st.sampled_from(_words(key))
+    return st.one_of(
+        st.builds(
+            "{}{}{}".format,
+            st.sampled_from(("", " ", "\t")),
+            word.flatmap(_any_case),
+            st.sampled_from(("", " ", "\t")),
+        ),
+        word.map(lambda spelling: spelling + "x"),
+        _TEXT,
+    ).filter(bool)
+
+
+def test_every_setting_with_a_fixed_set_of_values_is_held_to_one_reading() -> None:
+    for setting in loaders.SETTINGS:
+        parses = [
+            part.parse
+            for part in (setting.env, setting.cli)
+            if isinstance(part, loaders.Env | loaders.Option)
+        ]
+        if not any(isinstance(parse, loaders.Choice) for parse in parses):
+            continue
+        assert setting.env is not None
+        paths = CHOICE_PATHS[setting.env.key]
+        assert setting.env.key in paths
+        if isinstance(setting.cli, loaders.Option):
+            assert setting.cli.flag in paths
+
+
+@pytest.mark.parametrize("key", CHOICE_PATHS)
+@given(data=st.data())
+def test_every_way_to_give_a_choice_reads_a_spelling_alike(
+    key: str, data: st.DataObject
+) -> None:
+    spelling = data.draw(_choice_spellings(key), label="spelling")
+
+    readings = {path: read(spelling) for path, read in CHOICE_PATHS[key].items()}
+
+    assert len(set(readings.values())) == 1, readings
