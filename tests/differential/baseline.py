@@ -170,6 +170,35 @@ def verify_checkout(checkout: Path, pinned: str = BASELINE_SHA) -> dict[str, Any
     return state
 
 
+_LOCKED = re.compile(r"^fatal: Unable to create '.*\.lock': File exists", re.MULTILINE)
+_LOCK_PATIENCE = 10.0
+_LOCK_INTERVAL = 0.5
+
+
+def _has_commit(repo: Path, pinned: str) -> bool:
+    return git(repo, "cat-file", "-e", f"{pinned}^{{commit}}") is not None
+
+
+def _fetch_pin(repo: Path, pinned: str) -> None:
+    deadline = time.monotonic() + _LOCK_PATIENCE
+    locked: subprocess.CompletedProcess[str] | None = None
+    while not _has_commit(repo, pinned):
+        if locked is not None and time.monotonic() >= deadline:
+            _checked(locked, f"fetching {pinned}")
+        fetched = _run(
+            ["git", "fetch", "--no-tags", "--depth=1", "origin", pinned],
+            cwd=repo,
+            env={**os.environ, "LC_ALL": "C"},
+            timeout=300,
+        )
+        if fetched.returncode == 0 or _has_commit(repo, pinned):
+            return
+        if not _LOCKED.search(fetched.stderr):
+            _checked(fetched, f"fetching {pinned}")
+        locked = fetched
+        time.sleep(_LOCK_INTERVAL)
+
+
 def baseline_file(
     relative: str, *, pinned: str = BASELINE_SHA, repo: Path = REPO_ROOT
 ) -> str:
@@ -178,13 +207,7 @@ def baseline_file(
     For a model control that runs the baseline's own function against doubles,
     in a job that never prepares the whole baseline.
     """
-    if git(repo, "cat-file", "-e", f"{pinned}^{{commit}}") is None:
-        fetched = _run(
-            ["git", "fetch", "--no-tags", "--depth=1", "origin", pinned],
-            cwd=repo,
-            timeout=300,
-        )
-        _checked(fetched, f"fetching {pinned}")
+    _fetch_pin(repo, pinned)
     shown = git(repo, "show", f"{pinned}:{relative}")
     if shown is None:
         raise BaselineRefused(f"{relative} is not in {pinned}")
@@ -215,13 +238,7 @@ def _pinned_checkout(directory: Path, pinned: str, repo: Path) -> Path:
     directory.mkdir(parents=True, exist_ok=True)
     checkout = directory / "checkout"
     if not checkout.exists():
-        if git(repo, "cat-file", "-e", f"{pinned}^{{commit}}") is None:
-            fetched = _run(
-                ["git", "fetch", "--no-tags", "--depth=1", "origin", pinned],
-                cwd=repo,
-                timeout=300,
-            )
-            _checked(fetched, f"fetching {pinned}")
+        _fetch_pin(repo, pinned)
         added = _run(
             ["git", "worktree", "add", "--detach", str(checkout), pinned],
             cwd=repo,

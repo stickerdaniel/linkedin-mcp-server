@@ -38,7 +38,7 @@ import psutil
 import pytest
 
 from differential import harness, lease_probe, r7_fault, unconfirmed_close
-from differential.baseline import BASELINE_SHA, git
+from differential.baseline import baseline_file
 from differential.fault_overlay import FAULT_SHA256
 from differential.signals import (
     COMPLETE,
@@ -1311,20 +1311,14 @@ def test_an_own_group_kill_that_returned_is_not_the_fatal_witness():
 # --- The source model ------------------------------------------------------------------------
 
 
-def _baseline_tree() -> str:
-    shown = git(_REPO, "show", f"{BASELINE_SHA}:linkedin_mcp_server/process_tree.py")
-    if shown is None:
-        git(_REPO, "fetch", "--no-tags", "--depth=1", "origin", BASELINE_SHA)
-        shown = git(
-            _REPO, "show", f"{BASELINE_SHA}:linkedin_mcp_server/process_tree.py"
-        )
-    assert shown is not None
-    return shown
-
-
 def test_the_fault_model_holds_on_both_exact_sources():
     candidate = Path(process_tree.__file__).read_text(encoding="utf-8")
-    model = alias_model({BASELINE: _baseline_tree(), CANDIDATE: candidate})
+    model = alias_model(
+        {
+            BASELINE: baseline_file("linkedin_mcp_server/process_tree.py"),
+            CANDIDATE: candidate,
+        }
+    )
     assert model.problems == ()
     assert set(model.sha256) == {BASELINE, CANDIDATE}
 
