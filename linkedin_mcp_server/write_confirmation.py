@@ -108,12 +108,24 @@ def _dismiss(arguments: Mapping[str, Any]) -> str:
     return f"Dismiss LinkedIn job {job} from job search? LinkedIn offers no undo."
 
 
+def _publish_post(arguments: Mapping[str, Any]) -> str | None:
+    try:
+        confirmed = _BOOL.validate_python(arguments.get("confirmed", False))
+    except ValidationError:
+        return None
+    text = arguments.get("approved_text")
+    if not confirmed or not isinstance(text, str):
+        return None
+    return f"Publish this post to Anyone on LinkedIn?\n\n{text}"
+
+
 PROMPTS: dict[str, Callable[[Mapping[str, Any]], str | None]] = {
     "connect_with_person": _connect,
     "send_message": _send,
     "reply_to_conversation": _reply,
     "archive_conversation": _archive,
     "dismiss_job": _dismiss,
+    "publish_post": _publish_post,
 }
 
 

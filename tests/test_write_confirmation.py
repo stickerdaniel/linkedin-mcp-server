@@ -17,7 +17,11 @@ _BOTH_ERAS = pytest.mark.parametrize(
     ids=["handshake era", "2026-07-28 era"],
 )
 
+_POST_TEXT = "First line\n\nSecond paragraph"
+_POST = {"draft_id": "draft-id", "approved_text": _POST_TEXT, "confirmed": True}
+
 _WRITES = [
+    ("publish_post", _POST),
     ("connect_with_person", {"linkedin_username": "someone", "note": "Hi"}),
     (
         "send_message",
@@ -33,7 +37,7 @@ _WRITES = [
 
 
 def _server(ran: list[tuple[str, dict[str, Any]]]) -> FastMCP:
-    """The five write tools as stand-ins that record each run, behind the gate."""
+    """The write tools as stand-ins that record each run, behind the gate."""
     mcp = FastMCP("writes")
     mcp.add_middleware(ErrorCodeMiddleware())
     mcp.add_middleware(WriteConfirmationMiddleware())
@@ -91,6 +95,22 @@ def _server(ran: list[tuple[str, dict[str, Any]]]) -> FastMCP:
     async def dismiss_job(job_id: str) -> dict[str, bool]:
         ran.append(("dismiss_job", {"job_id": job_id}))
         return {"done": True}
+
+    @mcp.tool
+    async def publish_post(
+        draft_id: str, approved_text: str, confirmed: bool = False
+    ) -> dict[str, bool]:
+        ran.append(
+            (
+                "publish_post",
+                {
+                    "draft_id": draft_id,
+                    "approved_text": approved_text,
+                    "confirmed": confirmed,
+                },
+            )
+        )
+        return {"done": confirmed}
 
     @mcp.tool
     async def get_inbox() -> dict[str, bool]:
@@ -209,6 +229,29 @@ async def test_a_dry_run_asks_nothing(mode: str, protocol: str, name: str):
     assert not result.is_error
     assert user.prompts == []
     assert [tool for tool, _ in ran] == [name]
+
+
+@_BOTH_ERAS
+async def test_publish_confirmation_shows_the_exact_text(mode: str, protocol: str):
+    user = _User({"confirm": True})
+
+    await _call(mode, protocol, "publish_post", _POST, user)
+
+    assert user.prompts == [f"Publish this post to Anyone on LinkedIn?\n\n{_POST_TEXT}"]
+
+
+@_BOTH_ERAS
+@pytest.mark.parametrize("confirmation", [{}, {"confirmed": False}])
+async def test_an_unconfirmed_post_asks_nothing(
+    mode: str, protocol: str, confirmation: dict[str, bool]
+):
+    user = _User(ElicitResult(action="decline"))
+    arguments = {"draft_id": "draft-id", "approved_text": _POST_TEXT, **confirmation}
+
+    result, _ = await _call(mode, protocol, "publish_post", arguments, user)
+
+    assert not result.is_error
+    assert user.prompts == []
 
 
 @_BOTH_ERAS
