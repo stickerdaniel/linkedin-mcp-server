@@ -1988,6 +1988,15 @@ class TestAnswerEasyApplyStep:
         with pytest.raises(InvalidAnswerError, match="LinkedIn would cut it"):
             job_pages_module.plan_easy_apply_answer(self.CONTACT["fields"][3], "x" * 21)
 
+    def test_an_answer_counts_its_length_the_way_the_browser_does(self):
+        why = self.CONTACT["fields"][3]
+
+        assert job_pages_module.plan_easy_apply_answer(why, "x" * 20) == [
+            job_pages_module.EasyApplyEdit("why", "fill", "x" * 20)
+        ]
+        with pytest.raises(InvalidAnswerError, match="is 21 characters"):
+            job_pages_module.plan_easy_apply_answer(why, "x" * 19 + "\U0001f600")
+
     def test_a_typeahead_answer_longer_than_the_field_holds_refuses(self):
         city = dict(self.CITY, max_length=10)
 

@@ -1047,13 +1047,18 @@ def plan_easy_apply_answer(
 
 
 def _refuse_overlong(field: dict[str, Any], answer: str) -> None:
-    """Refuse an answer longer than ``field`` holds, before it is typed."""
+    """Refuse an answer longer than ``field`` holds, before it is typed.
+
+    The browser counts ``maxlength`` in UTF-16 code units, so a character
+    outside the Basic Multilingual Plane, such as an emoji, counts twice.
+    """
     limit = field.get("max_length")
-    if limit and len(answer) > limit:
+    length = len(answer.encode("utf-16-le")) // 2
+    if limit and length > limit:
         raise InvalidAnswerError(
             easy_apply_answer_refused(
                 field,
-                f"The answer is {len(answer)} characters and the field holds "
+                f"The answer is {length} characters and the field holds "
                 f"{limit}, so LinkedIn would cut it.",
             )
         )
