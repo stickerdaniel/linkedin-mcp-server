@@ -29,11 +29,12 @@ _WRITES = [
     ),
     ("archive_conversation", {"thread_id": "2-abc"}),
     ("dismiss_job", {"job_id": "4252026496"}),
+    ("submit_easy_apply", {"job_id": "4252026496", "confirm_submit": True}),
 ]
 
 
 def _server(ran: list[tuple[str, dict[str, Any]]]) -> FastMCP:
-    """The five write tools as stand-ins that record each run, behind the gate."""
+    """The six write tools as stand-ins that record each run, behind the gate."""
     mcp = FastMCP("writes")
     mcp.add_middleware(ErrorCodeMiddleware())
     mcp.add_middleware(WriteConfirmationMiddleware())
@@ -90,6 +91,18 @@ def _server(ran: list[tuple[str, dict[str, Any]]]) -> FastMCP:
     @mcp.tool
     async def dismiss_job(job_id: str) -> dict[str, bool]:
         ran.append(("dismiss_job", {"job_id": job_id}))
+        return {"done": True}
+
+    @mcp.tool
+    async def submit_easy_apply(
+        job_id: str, follow_company: bool = False, confirm_submit: bool = False
+    ) -> dict[str, bool]:
+        arguments: dict[str, Any] = {"job_id": job_id}
+        if follow_company:
+            arguments["follow_company"] = follow_company
+        if confirm_submit:
+            arguments["confirm_submit"] = confirm_submit
+        ran.append(("submit_easy_apply", arguments))
         return {"done": True}
 
     @mcp.tool
@@ -212,6 +225,56 @@ async def test_a_dry_run_asks_nothing(mode: str, protocol: str, name: str):
 
 
 @_BOTH_ERAS
+@pytest.mark.parametrize(
+    "arguments",
+    [{"job_id": "4252026496"}, {"job_id": "4252026496", "confirm_submit": False}],
+    ids=["unconfirmed", "confirm_submit false"],
+)
+async def test_an_easy_apply_rehearsal_asks_nothing(
+    mode: str, protocol: str, arguments: dict[str, Any]
+):
+    user = _User(ElicitResult(action="decline"))
+
+    result, ran = await _call(mode, protocol, "submit_easy_apply", arguments, user)
+
+    assert not result.is_error
+    assert user.prompts == []
+    assert ran == [("submit_easy_apply", {"job_id": "4252026496"})]
+
+
+@_BOTH_ERAS
+@pytest.mark.parametrize(
+    ("follow_company", "prompt"),
+    [
+        (
+            False,
+            'Send an Easy Apply application to LinkedIn job "4252026496"? '
+            "LinkedIn offers no undo.",
+        ),
+        (
+            True,
+            'Send an Easy Apply application to LinkedIn job "4252026496"? '
+            "LinkedIn offers no undo.\n\nThis also follows the company.",
+        ),
+    ],
+    ids=["unfollowed", "followed"],
+)
+async def test_the_easy_apply_prompt_names_the_job_and_a_follow(
+    mode: str, protocol: str, follow_company: bool, prompt: str
+):
+    user = _User({"confirm": True})
+    arguments = {
+        "job_id": "4252026496",
+        "follow_company": follow_company,
+        "confirm_submit": True,
+    }
+
+    await _call(mode, protocol, "submit_easy_apply", arguments, user)
+
+    assert user.prompts == [prompt]
+
+
+@_BOTH_ERAS
 async def test_a_read_asks_nothing(mode: str, protocol: str):
     user = _User(ElicitResult(action="decline"))
 
@@ -312,6 +375,7 @@ async def test_a_client_that_cannot_be_asked_back_gets_no_write():
         ("reply_to_conversation", 'LinkedIn conversation "2-abc"'),
         ("archive_conversation", 'LinkedIn conversation "2-abc"'),
         ("dismiss_job", 'LinkedIn job "4252026496"'),
+        ("submit_easy_apply", 'LinkedIn job "4252026496"'),
     ],
 )
 async def test_the_prompt_names_what_the_write_acts_on_without_a_url(

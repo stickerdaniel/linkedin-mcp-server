@@ -108,12 +108,35 @@ def _dismiss(arguments: Mapping[str, Any]) -> str:
     return f"Dismiss LinkedIn job {job} from job search? LinkedIn offers no undo."
 
 
+def _sends_application(arguments: Mapping[str, Any]) -> bool:
+    try:
+        return _BOOL.validate_python(arguments.get("confirm_submit", False)) is True
+    except ValidationError:
+        return True
+
+
+def _apply(arguments: Mapping[str, Any]) -> str | None:
+    if not _sends_application(arguments):
+        return None
+    job = _named(arguments.get("job_id"), normalize_job_id)
+    prompt = (
+        f"Send an Easy Apply application to LinkedIn job {job}? "
+        "LinkedIn offers no undo."
+    )
+    try:
+        follow = _BOOL.validate_python(arguments.get("follow_company", False))
+    except ValidationError:
+        follow = False
+    return f"{prompt}\n\nThis also follows the company." if follow else prompt
+
+
 PROMPTS: dict[str, Callable[[Mapping[str, Any]], str | None]] = {
     "connect_with_person": _connect,
     "send_message": _send,
     "reply_to_conversation": _reply,
     "archive_conversation": _archive,
     "dismiss_job": _dismiss,
+    "submit_easy_apply": _apply,
 }
 
 
