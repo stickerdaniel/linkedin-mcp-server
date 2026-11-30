@@ -262,6 +262,18 @@ def serve_extractor(monkeypatch: pytest.MonkeyPatch) -> Callable[[Any], AsyncMoc
             },
             "profile_urn is not a LinkedIn id",
         ),
+        (
+            "messaging",
+            "search_conversations",
+            {"keywords": "  "},
+            "keywords",
+        ),
+        (
+            "messaging",
+            "search_conversations",
+            {"keywords": ""},
+            "keywords",
+        ),
     ],
 )
 async def test_invalid_reference_is_rejected_before_extractor(
