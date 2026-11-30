@@ -102,6 +102,9 @@ def register_person_tools(
             section_errors.skills.error_type "list_incomplete" means the skills
             list did not show its end, because max_scrolls ran out or LinkedIn
             throttled a request. The text is kept but may be incomplete.
+            section_errors.main_profile.error_type "page_incomplete" means the
+            main page was still loading its cards when the read stopped. The
+            text is kept but may be incomplete; calling again may return more.
             contact_info is read only from an accepted contact-overlay root. If no such root
             is found, the section is omitted and section_errors explains the failure;
             underlying profile text and links are never substituted. Existing suspected
@@ -381,6 +384,9 @@ def register_person_tools(
             section_errors.skills.error_type "list_incomplete" means the skills
             list did not show its end, because max_scrolls ran out or LinkedIn
             throttled a request. The text is kept but may be incomplete.
+            section_errors.main_profile.error_type "page_incomplete" means the
+            main page was still loading its cards when the read stopped. The
+            text is kept but may be incomplete; calling again may return more.
             contact_info is read only from an accepted contact-overlay root. If no such root
             is found, the section is omitted and section_errors explains the failure;
             underlying profile text and links are never substituted. Existing suspected

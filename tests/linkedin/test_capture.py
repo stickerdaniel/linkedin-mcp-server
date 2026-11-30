@@ -2440,3 +2440,54 @@ class TestWheelLoad:
         wheel_load.assert_awaited_once_with(None)
         assert result.text == "Skills\nPython"
         assert result.error == wheel_error
+
+
+class TestSettleResult:
+    """CaptureMode.SETTLE: a main page still loading is kept, and says so (#1563)."""
+
+    @pytest.mark.parametrize(
+        ("settled", "error_type"), [(True, None), (False, "page_incomplete")]
+    )
+    async def test_an_unsettled_page_keeps_its_text_and_says_so(
+        self, mock_page, settled, error_type
+    ):
+        mock_page.evaluate = AsyncMock(
+            return_value={
+                "source": "root",
+                "text": "Ada Lovelace\nAbout",
+                "references": [],
+            }
+        )
+        mock_page.wait_for_function = AsyncMock()
+        capture = _capture(mock_page)
+
+        with (
+            patch.object(capture, "_settle", AsyncMock(return_value=settled)) as settle,
+            patch(
+                "linkedin_mcp_server.linkedin.session.scroll_to_bottom",
+                new_callable=AsyncMock,
+            ),
+            patch(
+                "linkedin_mcp_server.linkedin.session.detect_rate_limit",
+                new_callable=AsyncMock,
+            ),
+            patch(
+                "linkedin_mcp_server.linkedin.session.handle_modal_close",
+                new_callable=AsyncMock,
+                return_value=False,
+            ),
+        ):
+            result = await capture._capture_once(
+                "https://www.linkedin.com/in/ada/",
+                section_name="main_profile",
+                plan=CapturePlan(CaptureMode.SETTLE),
+            )
+
+        settle.assert_awaited_once()
+        assert result.text == "Ada Lovelace\nAbout"
+        if settled:
+            assert result.error is None
+        else:
+            assert result.error is not None
+            assert result.error["error_type"] == error_type
+            assert "still loading after 15 s" in result.error["error_message"]
