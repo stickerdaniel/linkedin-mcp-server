@@ -486,6 +486,13 @@ async def log(page) -> list[str]:
     return await page.evaluate("() => window.log", isolated_context=False)
 
 
+async def until_logged(page, entry: str) -> None:
+    """Wait for ``entry`` to reach the dialog's log."""
+    async with asyncio.timeout(5):
+        while entry not in await log(page):
+            await asyncio.sleep(0.02)
+
+
 async def test_every_page_is_read_and_the_draft_discarded(dom_page):
     result = await read(
         dom_page, posting(pages(FILLED, CONTACT, RESUME, QUESTIONS, REVIEW))
@@ -668,19 +675,27 @@ async def test_a_read_cancelled_while_the_dialog_opens_discards_it(dom_page):
 
 
 async def test_a_read_past_the_tool_deadline_still_discards_the_draft(dom_page):
-    # A tool timeout is an AnyIO scope, which cancels the task again on every
-    # pass of the loop: an unshielded discard ends at its first await.
+    # A tool timeout is an AnyIO deadline, which cancels the task again on
+    # every pass of the loop: an unshielded discard ends at its first await.
+    # It expires once Next was clicked, however long the read took to get
+    # there, so the read is always cancelled with the dialog open.
     reader = await reader_for(
         dom_page, posting(pages(FILLED, CONTACT, RESUME, QUESTIONS, REVIEW))
     )
 
+    async def expire_after_next(scope: anyio.CancelScope) -> None:
+        await until_logged(dom_page, "next")
+        scope.deadline = anyio.current_time()
+
     with patch.object(reader._navigator, "_navigate_to_page", new_callable=AsyncMock):
         with pytest.raises(TimeoutError):
-            with anyio.fail_after(0.5):
-                await reader.read_easy_apply_form(JOB_URL, "123", JOB_APPLY_EN_US)
+            with anyio.fail_after(None) as deadline:
+                async with anyio.create_task_group() as tasks:
+                    tasks.start_soon(expire_after_next, deadline)
+                    await reader.read_easy_apply_form(JOB_URL, "123", JOB_APPLY_EN_US)
 
     events = await log(dom_page)
-    assert "open" in events
+    assert events[:2] == ["open", "next"]
     assert events[-2:] == ["escape", "discard"]
     assert not await dialog_open(dom_page)
 
