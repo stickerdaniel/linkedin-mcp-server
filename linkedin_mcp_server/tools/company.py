@@ -67,6 +67,11 @@ def register_company_tools(
             numeric id LinkedIn's people-search uses in its currentCompany
             URL facet; plain-text company names are silently ignored by
             that facet.
+
+            When the posts section is included, references["posts"] may carry kind "feed_post" permalinks read
+            from the page's payload responses (/feed/update/<urn>/ or
+            /posts/<slug>, both valid permalinks). They are not aligned to
+            post order and may include posts quoted or reshared on the page.
         """
         # Validate before starting the browser; the reader normalizes the original reference.
         normalize_company_identifier(company_name)
@@ -111,6 +116,10 @@ def register_company_tools(
         Returns:
             Dict with url, sections (name -> raw text), and optional references.
             The LLM should parse the raw text to extract individual posts.
+            references["posts"] may carry kind "feed_post" permalinks read
+            from the page's payload responses (/feed/update/<urn>/ or
+            /posts/<slug>, both valid permalinks). They are not aligned to
+            post order and may include posts quoted or reshared on the page.
         """
         company_name = normalize_company_identifier(company_name)
         extractor = await get_ready_extractor(ctx, tool_name="get_company_posts")
