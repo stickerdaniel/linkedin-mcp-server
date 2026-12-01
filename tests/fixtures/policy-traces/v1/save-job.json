@@ -70,13 +70,17 @@
           "About the job"
         ],
         "mark": "data-mcp-save",
+        "pageLanguages": [
+          "en",
+          "en-US"
+        ],
         "saveLabel": "Save",
         "savedLabel": "Saved"
       },
       "call": "save_job",
       "kind": "wait_for_function",
       "operation": "job_save_ready",
-      "program_digest": "d488317fc635",
+      "program_digest": "727a4acb4183",
       "timeout_ms": 10000.0
     },
     {
@@ -90,13 +94,17 @@
           "About the job"
         ],
         "mark": "data-mcp-save",
+        "pageLanguages": [
+          "en",
+          "en-US"
+        ],
         "saveLabel": "Save",
         "savedLabel": "Saved"
       },
       "call": "save_job",
       "kind": "evaluate",
       "operation": "job_save_control",
-      "program_digest": "0d641ff7a696"
+      "program_digest": "a050da76bc56"
     },
     {
       "call": "save_job",
@@ -128,13 +136,17 @@
           "About the job"
         ],
         "mark": "data-mcp-save",
+        "pageLanguages": [
+          "en",
+          "en-US"
+        ],
         "saveLabel": "Save",
         "savedLabel": "Saved"
       },
       "call": "save_job",
       "kind": "evaluate",
       "operation": "job_save_control",
-      "program_digest": "0d641ff7a696"
+      "program_digest": "a050da76bc56"
     },
     {
       "call": "save_job",
@@ -206,13 +218,17 @@
           "About the job"
         ],
         "mark": "data-mcp-save",
+        "pageLanguages": [
+          "en",
+          "en-US"
+        ],
         "saveLabel": "Save",
         "savedLabel": "Saved"
       },
       "call": "save_job",
       "kind": "wait_for_function",
       "operation": "job_save_ready",
-      "program_digest": "d488317fc635",
+      "program_digest": "727a4acb4183",
       "timeout_ms": 10000.0
     },
     {
@@ -226,13 +242,17 @@
           "About the job"
         ],
         "mark": "data-mcp-save",
+        "pageLanguages": [
+          "en",
+          "en-US"
+        ],
         "saveLabel": "Save",
         "savedLabel": "Saved"
       },
       "call": "save_job",
       "kind": "evaluate",
       "operation": "job_save_control",
-      "program_digest": "0d641ff7a696"
+      "program_digest": "a050da76bc56"
     }
   ],
   "result": {

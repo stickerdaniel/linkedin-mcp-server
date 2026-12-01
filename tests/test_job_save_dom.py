@@ -59,14 +59,21 @@ def control(label: str = "Save") -> str:
     )
 
 
-def posting(*top: str, below: str = control(), script: str = SAVE_SCRIPT) -> str:
-    """A posting with ``top`` above its description and a "More jobs" card below."""
+def posting(
+    *top: str, below: str = control(), script: str = SAVE_SCRIPT, lang: str = "en"
+) -> str:
+    """A posting with ``top`` above its description and a "More jobs" card below.
+
+    In the language ``lang`` names, "en" as measured on LinkedIn by default.
+    """
     return (
+        f'<html lang="{lang}"><body>'
         "<main><h1>Engineer</h1><p>Acme · Paris</p>"
         f"<div>{''.join(top)}</div>"
         "<h2>About the job</h2><p>Build things.</p>"
         '<section><h2>More jobs</h2><a href="https://www.linkedin.com/jobs/view/222/">'
         f"Other job</a>{below}</section></main><script>{script}</script>"
+        "</body></html>"
     )
 
 
@@ -210,6 +217,20 @@ async def test_a_control_replaced_after_the_read_is_not_clicked(dom_page):
             await reader.click_save_control(JOB_SAVE_EN_US)
 
     assert await clicks(dom_page) == 0
+
+
+async def test_a_page_in_another_language_is_not_read(dom_page):
+    reader = await serve(dom_page, posting(control(), lang="de"))
+    with stubbed_navigation(reader):
+        state = await reader.read_save_control("111", JOB_SAVE_EN_US)
+
+    assert state == "unreadable_language"
+    assert await dom_page.locator("button[data-mcp-save]").count() == 0
+
+
+@pytest.mark.parametrize("lang", ["en", "en-US"])
+async def test_an_english_page_is_read(dom_page, lang):
+    assert await read(dom_page, posting(control(), lang=lang)) == "unsaved"
 
 
 async def test_a_navigation_off_the_posting_is_an_error(dom_page):

@@ -950,12 +950,13 @@ SearchCardOutcome = Literal[
 # the labels come from the locale table, and only buttons above the heading
 # count, the way the apply signals are read. An applied or closed posting shows
 # no Save control, so its state lines are read too, to name why none is there.
-# More than one control is refused rather than guessed at.
+# More than one control is refused rather than guessed at, and a page whose
+# `lang` the table does not list marks nothing.
 SAVE_CONTROL_JS = (
     r"""(opts) => {
     const {
         descriptionHeadings, saveLabel, savedLabel, closedLines, appliedPattern,
-        mark,
+        pageLanguages, mark,
     } = opts;
     const main = document.querySelector('main');
     if (!main) return null;
@@ -970,9 +971,15 @@ SAVE_CONTROL_JS = (
     );
     const save = own(saveLabel);
     const saved = own(savedLabel);
-    if (save.length === 1 && saved.length === 0) save[0].setAttribute(mark, '');
+    const lang = document.documentElement.lang || '';
+    const readable = pageLanguages.includes(lang);
+    if (readable && save.length === 1 && saved.length === 0) {
+        save[0].setAttribute(mark, '');
+    }
     const applied = new RegExp(appliedPattern);
     return {
+        lang,
+        readable,
         bounded: Boolean(heading),
         save: save.length,
         saved: saved.length,
@@ -1005,11 +1012,14 @@ def _save_opts(text: JobSaveTextTable) -> dict[str, Any]:
         "savedLabel": text.saved_label,
         "closedLines": list(text.closed_lines),
         "appliedPattern": text.applied_pattern.pattern,
+        "pageLanguages": list(text.page_languages),
         "mark": _SAVE_MARK,
     }
 
 
 SaveControlState = Literal[
+    # The page's language is not one the labels hold for.
+    "unreadable_language",
     # The posting shows one Save control, and the job is not saved.
     "unsaved",
     # The posting shows one Saved control.
@@ -2867,6 +2877,8 @@ class JobPageReader:
         except PlaywrightTimeoutError:
             logger.debug("No Save control or posting state rendered for %s", job_id)
         found = await self._find_save_control(text)
+        if not found["readable"]:
+            return "unreadable_language"
         if found["save"] + found["saved"] > 1:
             return "ambiguous"
         if found["saved"]:

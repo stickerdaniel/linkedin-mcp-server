@@ -4205,6 +4205,7 @@ class TestSaveJob:
             ("closed", "no longer accepts applications"),
             ("ambiguous", "more than one Save control"),
             ("absent", "shows no Save control"),
+            ("unreadable_language", "not in English"),
         ],
     )
     async def test_a_posting_without_a_lone_save_control_is_an_error(

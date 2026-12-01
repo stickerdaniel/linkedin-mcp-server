@@ -81,6 +81,10 @@ _SAVE_REFUSALS: dict[str, str] = {
         "Job {job_id}'s posting shows more than one Save control, so none was clicked."
     ),
     "absent": "Job {job_id}'s posting shows no Save control.",
+    "unreadable_language": (
+        "Job {job_id}'s posting is not in English, the only language whose "
+        "Save labels are known, so nothing was clicked."
+    ),
 }
 
 

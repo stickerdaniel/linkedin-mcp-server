@@ -432,6 +432,8 @@ async def _dismiss_job_scenario() -> dict[str, Any]:
 
 def _save_control(*, save: int = 0, saved: int = 0) -> dict[str, Any]:
     return {
+        "lang": "en",
+        "readable": True,
         "bounded": True,
         "save": save,
         "saved": saved,

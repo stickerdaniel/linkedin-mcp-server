@@ -160,6 +160,10 @@ class JobSaveTextTable:
     # in the account's language, so the text is the only signal.
     save_label: str
     saved_label: str
+    # The values of `document.documentElement.lang` the labels hold for. A
+    # page in any other language is refused before a button is marked, since
+    # the button is found by its text alone.
+    page_languages: tuple[str, ...]
     # Taken from `JobApplyTextTable`, for the same reasons it takes the
     # heading from `JobPostingTextTable`: the control is read above the
     # description only, and an applied or closed posting, which shows no Save
@@ -173,6 +177,7 @@ _JOB_SAVE_TEXT: dict[str, JobSaveTextTable] = {
     "en-US": JobSaveTextTable(
         save_label="Save",
         saved_label="Saved",
+        page_languages=("en", "en-US"),
         description_headings=JOB_APPLY_EN_US.description_headings,
         closed_lines=JOB_APPLY_EN_US.closed_lines,
         applied_pattern=JOB_APPLY_EN_US.applied_pattern,
@@ -182,7 +187,8 @@ _JOB_SAVE_TEXT: dict[str, JobSaveTextTable] = {
 # Same locale contract as `DETAIL_CAPTURE_EN_US`. The Save label was measured on
 # 2026-12-01 on a redesigned posting: one `<button>` above the description
 # whose text is "Save" and whose aria-label is "Save the job". The "More jobs"
-# cards below the description carry no Save control.
+# cards below the description carry no Save control. The page's `lang` read
+# "en".
 JOB_SAVE_EN_US = _JOB_SAVE_TEXT["en-US"]
 
 # Patterns that mark the start of LinkedIn page chrome (sidebar/footer).
