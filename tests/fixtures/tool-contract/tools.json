@@ -821,7 +821,7 @@
       "additionalProperties": false,
       "properties": {
         "keywords": {
-          "description": "Search keywords to filter conversations",
+          "description": "Search keywords to filter conversations. Blank keywords\nare refused.",
           "type": "string"
         },
         "limit": {
