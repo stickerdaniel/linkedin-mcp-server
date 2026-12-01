@@ -990,9 +990,13 @@ SAVE_CONTROL_JS = (
 )
 
 # Ready once the description heading and either control or a state line are
-# in, for the reason `APPLY_READY_JS` waits for both.
+# in, for the reason `APPLY_READY_JS` waits for both. A page that declares a
+# language the table does not list is ready at once: its heading is not one
+# the table knows either, so waiting for it would only delay the refusal. An
+# empty `lang` is not taken as an answer, since a page mid-load can show one.
 SAVE_READY_JS = (
     "(opts) => {\n    const control = (" + SAVE_CONTROL_JS + ")(opts);\n"
+    "    if (control && control.lang && !control.readable) return true;\n"
     "    return Boolean(control && control.bounded && (control.save\n"
     "        || control.saved || control.applied || control.closed));\n}"
 )

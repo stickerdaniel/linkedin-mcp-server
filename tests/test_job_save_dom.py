@@ -17,6 +17,8 @@ Skipped automatically when chromium is not installed; run locally after
 
 from __future__ import annotations
 
+import asyncio
+
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -226,6 +228,20 @@ async def test_a_page_in_another_language_is_not_read(dom_page):
 
     assert state == "unreadable_language"
     assert await dom_page.locator("button[data-mcp-save]").count() == 0
+
+
+async def test_a_page_in_another_language_is_refused_without_waiting(
+    dom_page, monkeypatch
+):
+    monkeypatch.setattr(job_pages, "_SAVE_READY_TIMEOUT", 30.0)
+    html = posting(control(), lang="de").replace("About the job", "Info zum Job")
+    reader = await serve(dom_page, html)
+    with stubbed_navigation(reader):
+        state = await asyncio.wait_for(
+            reader.read_save_control("111", JOB_SAVE_EN_US), timeout=5
+        )
+
+    assert state == "unreadable_language"
 
 
 @pytest.mark.parametrize("lang", ["en", "en-US"])

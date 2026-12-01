@@ -80,7 +80,7 @@
       "call": "save_job",
       "kind": "wait_for_function",
       "operation": "job_save_ready",
-      "program_digest": "727a4acb4183",
+      "program_digest": "2f30e2bb6c9e",
       "timeout_ms": 10000.0
     },
     {
