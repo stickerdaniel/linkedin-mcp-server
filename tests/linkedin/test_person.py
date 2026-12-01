@@ -360,7 +360,7 @@ class TestReadPersonUrls:
             *([CaptureMode.DETAILS] * 7),
             CaptureMode.DETAILS | CaptureMode.WHEEL_LOAD,  # skills, issue #590
             CaptureMode.DETAILS,
-            CaptureMode.ACTIVITY,
+            CaptureMode.ACTIVITY | CaptureMode.POST_PERMALINKS,
         ]
         assert mock_overlay.call_args.kwargs["plan"].mode is CaptureMode.OVERLAY
         # Verify each expected suffix was navigated
@@ -588,7 +588,7 @@ class TestReadPersonUrls:
             CaptureMode.SETTLE,
             CaptureMode.OVERLAY,
             CaptureMode.DETAILS,
-            CaptureMode.ACTIVITY,
+            CaptureMode.ACTIVITY | CaptureMode.POST_PERMALINKS,
             CaptureMode.STANDARD,
         ]
         assert [plan.max_scrolls for _url, _section_name, plan in calls] == [

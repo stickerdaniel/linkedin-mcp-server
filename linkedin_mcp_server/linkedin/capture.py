@@ -109,7 +109,7 @@ def capture_plan_for_url(url: str, max_scrolls: int | None = None) -> CapturePla
     if "/recent-activity/" in path or (
         "/company/" in path and path.rstrip("/").endswith("/posts")
     ):
-        mode |= CaptureMode.ACTIVITY
+        mode |= CaptureMode.ACTIVITY | CaptureMode.POST_PERMALINKS
     if "/search/results/" in path:
         mode |= CaptureMode.SEARCH_RESULTS
     if path.startswith("/search/results/content"):

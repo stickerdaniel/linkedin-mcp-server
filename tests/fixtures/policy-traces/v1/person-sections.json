@@ -1547,6 +1547,12 @@
     {
       "call": "read_person",
       "callback_id": "callback-18",
+      "event": "response",
+      "kind": "listener.add"
+    },
+    {
+      "call": "read_person",
+      "callback_id": "callback-19",
       "event": "framenavigated",
       "kind": "listener.add"
     },
@@ -1589,7 +1595,7 @@
     },
     {
       "call": "read_person",
-      "callback_id": "callback-18",
+      "callback_id": "callback-19",
       "event": "framenavigated",
       "kind": "listener.remove"
     },
@@ -1635,6 +1641,12 @@
       "kind": "evaluate",
       "operation": "root_content",
       "program_digest": "e6b2be4ebddd"
+    },
+    {
+      "call": "read_person",
+      "callback_id": "callback-20",
+      "event": "response",
+      "kind": "listener.remove"
     },
     {
       "call": "read_person",
