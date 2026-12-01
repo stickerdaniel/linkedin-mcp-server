@@ -73,6 +73,7 @@ from linkedin_mcp_server.linkedin.navigation import PageNavigator
 from linkedin_mcp_server.linkedin.session import PageSession
 from linkedin_mcp_server.linkedin.text import (
     JobApplyTextTable,
+    JobSaveTextTable,
     filter_linkedin_noise_lines,
     truncate_linkedin_noise,
 )
@@ -940,6 +941,87 @@ SearchCardOutcome = Literal[
     "no_button",
     # The button was clicked and the card did not change.
     "not_dismissed",
+]
+
+
+# This posting's Save button, measured on 2026-12-01 on a redesigned posting:
+# one `<button>` above the description heading whose whole text is "Save", or
+# "Saved" once the job is saved. Nothing else tells the two states apart, so
+# the labels come from the locale table, and only buttons above the heading
+# count, the way the apply signals are read. An applied or closed posting shows
+# no Save control, so its state lines are read too, to name why none is there.
+# More than one control is refused rather than guessed at.
+SAVE_CONTROL_JS = (
+    r"""(opts) => {
+    const {
+        descriptionHeadings, saveLabel, savedLabel, closedLines, appliedPattern,
+        mark,
+    } = opts;
+    const main = document.querySelector('main');
+    if (!main) return null;
+    for (const old of document.querySelectorAll('[' + mark + ']')) {
+        old.removeAttribute(mark);
+    }
+"""
+    + _ABOVE_DESCRIPTION_JS
+    + _TOP_LINES_JS
+    + r"""    const own = (label) => [...main.querySelectorAll('button')].filter(
+        (el) => above(el) && (el.innerText || '').trim() === label
+    );
+    const save = own(saveLabel);
+    const saved = own(savedLabel);
+    if (save.length === 1 && saved.length === 0) save[0].setAttribute(mark, '');
+    const applied = new RegExp(appliedPattern);
+    return {
+        bounded: Boolean(heading),
+        save: save.length,
+        saved: saved.length,
+        applied: top.some((line) => applied.test(line)),
+        closed: top.some((line) => closedLines.includes(line)),
+    };
+}"""
+)
+
+# Ready once the description heading and either control or a state line are
+# in, for the reason `APPLY_READY_JS` waits for both.
+SAVE_READY_JS = (
+    "(opts) => {\n    const control = (" + SAVE_CONTROL_JS + ")(opts);\n"
+    "    return Boolean(control && control.bounded && (control.save\n"
+    "        || control.saved || control.applied || control.closed));\n}"
+)
+
+_SAVE_MARK = "data-mcp-save"
+# How long a posting gets to render its Save control, and a clicked one to
+# turn to Saved.
+_SAVE_READY_TIMEOUT = 10.0
+_SAVE_TIMEOUT = 10.0
+
+
+def _save_opts(text: JobSaveTextTable) -> dict[str, Any]:
+    """The argument `SAVE_CONTROL_JS` and `SAVE_READY_JS` take."""
+    return {
+        "descriptionHeadings": list(text.description_headings),
+        "saveLabel": text.save_label,
+        "savedLabel": text.saved_label,
+        "closedLines": list(text.closed_lines),
+        "appliedPattern": text.applied_pattern.pattern,
+        "mark": _SAVE_MARK,
+    }
+
+
+SaveControlState = Literal[
+    # The posting shows one Save control, and the job is not saved.
+    "unsaved",
+    # The posting shows one Saved control.
+    "saved",
+    # No Save control, and the posting says the account applied to it.
+    "applied",
+    # No Save control, and the posting says it takes no more applications.
+    "closed",
+    # More than one control above the description.
+    "ambiguous",
+    # No Save control, and nothing on the posting says why.
+    "absent",
 ]
 
 
@@ -2729,15 +2811,8 @@ class JobPageReader:
         posting, after offering the page to the auth-barrier check, or when
         the title never takes that shape.
         """
-        url = job_view_url(job_id, "/")
-        await self._navigator._navigate_to_page(url)
-        await self._session.check_rate_limit()
+        await self._open_posting(job_id)
         page = self._session.page
-        if job_id_from_path(route(page.url)[1]) != job_id:
-            await self._navigator._raise_if_auth_barrier(page.url)
-            raise LinkedInOperationError(
-                f"The navigation to job {job_id}'s posting ended on {page.url}"
-            )
         deadline = self._session.monotonic() + _POSTING_TITLE_TIMEOUT
         while True:
             title = await page.title()
@@ -2750,6 +2825,80 @@ class JobPageReader:
                     f"its page title read {title!r}"
                 )
             await self._session.delay(_SEARCH_POLL)
+
+    async def _open_posting(self, job_id: str) -> None:
+        """Navigate to ``job_id``'s posting and make sure that is where it ended.
+
+        Raises when the navigation ends anywhere else, after offering the page
+        to the auth-barrier check.
+        """
+        await self._navigator._navigate_to_page(job_view_url(job_id, "/"))
+        await self._session.check_rate_limit()
+        page = self._session.page
+        if job_id_from_path(route(page.url)[1]) != job_id:
+            await self._navigator._raise_if_auth_barrier(page.url)
+            raise LinkedInOperationError(
+                f"The navigation to job {job_id}'s posting ended on {page.url}"
+            )
+
+    async def _find_save_control(self, text: JobSaveTextTable) -> dict[str, Any]:
+        """Count the posting's Save and Saved controls, and mark a lone Save."""
+        found = await self._session.run_on_linkedin(SAVE_CONTROL_JS, _save_opts(text))
+        if not isinstance(found, dict):
+            await self._navigator._raise_if_auth_barrier(self._session.page.url)
+            raise LinkedInOperationError("The job posting page could not be read")
+        return found
+
+    async def read_save_control(
+        self, job_id: str, text: JobSaveTextTable
+    ) -> SaveControlState:
+        """Open ``job_id``'s posting and read its Save control, clicking nothing.
+
+        A lone Save control is left marked for `click_save_control`. A Saved
+        control answers before the state lines, since it is the job's own
+        state, and the state lines before an absent control, since they name
+        why there is none.
+        """
+        await self._open_posting(job_id)
+        try:
+            await self._session.page.wait_for_function(
+                SAVE_READY_JS, arg=_save_opts(text), timeout=_SAVE_READY_TIMEOUT * 1000
+            )
+        except PlaywrightTimeoutError:
+            logger.debug("No Save control or posting state rendered for %s", job_id)
+        found = await self._find_save_control(text)
+        if found["save"] + found["saved"] > 1:
+            return "ambiguous"
+        if found["saved"]:
+            return "saved"
+        if found["save"]:
+            return "unsaved"
+        if found["applied"]:
+            return "applied"
+        if found["closed"]:
+            return "closed"
+        # A barrier served in place of the posting shows none of the above
+        # either, and it needs the relogin path rather than a missing control.
+        await self._navigator._raise_if_auth_barrier(self._session.page.url)
+        return "absent"
+
+    async def click_save_control(self, text: JobSaveTextTable) -> bool:
+        """Click the Save control `read_save_control` marked, and wait for Saved.
+
+        The mark is set by the read and found again here, so a re-render
+        between the two fails the click rather than moving it onto another
+        control. Answers whether the control turned to Saved, which the caller
+        still confirms against a fresh load of the posting.
+        """
+        page = self._session.page
+        await page.locator(f"main button[{_SAVE_MARK}]").click(timeout=5000)
+        deadline = self._session.monotonic() + _SAVE_TIMEOUT
+        while self._session.monotonic() < deadline:
+            await self._session.delay(_SEARCH_POLL)
+            found = await self._find_save_control(text)
+            if found["saved"] == 1 and not found["save"]:
+                return True
+        return False
 
     async def _open_job_search(self, url: str) -> None:
         """Navigate to a job search and wait for its result cards to render.

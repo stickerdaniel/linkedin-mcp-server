@@ -28,13 +28,14 @@ _WRITES = [
         {"thread_id": "2-abc", "message": "Hello", "confirm_send": True},
     ),
     ("archive_conversation", {"thread_id": "2-abc"}),
+    ("save_job", {"job_id": "4252026496"}),
     ("dismiss_job", {"job_id": "4252026496"}),
     ("submit_easy_apply", {"job_id": "4252026496", "confirm_submit": True}),
 ]
 
 
 def _server(ran: list[tuple[str, dict[str, Any]]]) -> FastMCP:
-    """The six write tools as stand-ins that record each run, behind the gate."""
+    """The seven write tools as stand-ins that record each run, behind the gate."""
     mcp = FastMCP("writes")
     mcp.add_middleware(ErrorCodeMiddleware())
     mcp.add_middleware(WriteConfirmationMiddleware())
@@ -86,6 +87,11 @@ def _server(ran: list[tuple[str, dict[str, Any]]]) -> FastMCP:
     @mcp.tool
     async def archive_conversation(thread_id: str) -> dict[str, bool]:
         ran.append(("archive_conversation", {"thread_id": thread_id}))
+        return {"done": True}
+
+    @mcp.tool
+    async def save_job(job_id: str) -> dict[str, bool]:
+        ran.append(("save_job", {"job_id": job_id}))
         return {"done": True}
 
     @mcp.tool
@@ -374,6 +380,7 @@ async def test_a_client_that_cannot_be_asked_back_gets_no_write():
         ("send_message", 'LinkedIn profile "someone"'),
         ("reply_to_conversation", 'LinkedIn conversation "2-abc"'),
         ("archive_conversation", 'LinkedIn conversation "2-abc"'),
+        ("save_job", 'LinkedIn job "4252026496"'),
         ("dismiss_job", 'LinkedIn job "4252026496"'),
         ("submit_easy_apply", 'LinkedIn job "4252026496"'),
     ],

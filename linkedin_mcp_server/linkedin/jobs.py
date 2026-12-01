@@ -57,12 +57,31 @@ from linkedin_mcp_server.linkedin.session import NAV_DELAY
 from linkedin_mcp_server.linkedin.text import (
     JOB_APPLY_EN_US,
     JOB_POSTING_EN_US,
+    JOB_SAVE_EN_US,
     JOB_SEARCH_EN_US,
     JobApplyTextTable,
+    JobSaveTextTable,
     JobSearchTextTable,
 )
 
 logger = logging.getLogger(__name__)
+
+# Why a posting could not be saved, for each state that shows no lone Save
+# control. Applied and closed postings show none at all.
+_SAVE_REFUSALS: dict[str, str] = {
+    "applied": (
+        "Job {job_id} has been applied to, and an applied posting has no Save "
+        "control. The job tracker lists it under applied jobs."
+    ),
+    "closed": (
+        "Job {job_id} no longer accepts applications, and a closed posting has "
+        "no Save control."
+    ),
+    "ambiguous": (
+        "Job {job_id}'s posting shows more than one Save control, so none was clicked."
+    ),
+    "absent": "Job {job_id}'s posting shows no Save control.",
+}
 
 
 def _on_tracker_tab(url: str, stage: JobsTrackerStage) -> bool:
@@ -98,12 +117,14 @@ class JobReader:
         pages: JobPageReader,
         search_text: JobSearchTextTable = JOB_SEARCH_EN_US,
         apply_text: JobApplyTextTable = JOB_APPLY_EN_US,
+        save_text: JobSaveTextTable = JOB_SAVE_EN_US,
     ):
         self._navigator = navigator
         self._capture = capture
         self._pages = pages
         self._search_text = search_text
         self._apply_text = apply_text
+        self._save_text = save_text
 
     async def read_job(self, job_id: str) -> dict[str, Any]:
         """Read a single job posting.
@@ -954,6 +975,41 @@ class JobReader:
         if section_errors:
             result["section_errors"] = section_errors
         return result
+
+    async def save_job(self, job_id: str) -> dict[str, Any]:
+        """Save a job posting to the account's saved jobs.
+
+        Clicks the posting's Save control, which turns to Saved. That is not
+        yet a change LinkedIn kept, so the posting is loaded again and has to
+        show Saved too. A posting that already shows Saved is left alone.
+
+        Only an open posting the account has not applied to shows the control.
+        An applied or closed one raises, naming which, rather than answering
+        either way: whether such a job is saved shows only in the job tracker.
+
+        Returns:
+            {url, job_id, saved: True, already_saved}
+        """
+        job_id = normalize_job_id(job_id)
+        url = job_view_url(job_id, "/")
+        state = await self._pages.read_save_control(job_id, self._save_text)
+        if state == "unsaved":
+            if not await self._pages.click_save_control(self._save_text):
+                raise LinkedInOperationError(
+                    f"The Save control of job {job_id} was clicked, but it did "
+                    "not turn to Saved."
+                )
+            await asyncio.sleep(NAV_DELAY)
+            state = await self._pages.read_save_control(job_id, self._save_text)
+            if state != "saved":
+                raise LinkedInOperationError(
+                    f"The Save control of job {job_id} turned to Saved, but "
+                    "the posting did not show it as saved after a reload."
+                )
+            return {"url": url, "job_id": job_id, "saved": True, "already_saved": False}
+        if state == "saved":
+            return {"url": url, "job_id": job_id, "saved": True, "already_saved": True}
+        raise LinkedInOperationError(_SAVE_REFUSALS[state].format(job_id=job_id))
 
     async def dismiss_job(self, job_id: str) -> dict[str, Any]:
         """Dismiss a job from job search, so later searches no longer show it.

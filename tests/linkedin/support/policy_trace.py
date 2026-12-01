@@ -704,6 +704,8 @@ def semantic_program_id(program: str) -> str:
         ("result.dismiss = dismiss.length", "job_search_card"),
         ("return {ids: ids, scoped", "job_ids"),
         ("promoted.push(id)", "job_promoted_ids"),
+        ("control.bounded && (control.save", "job_save_ready"),
+        ("saved: saved.length", "job_save_control"),
         ("signals.bounded && (signals.easy_apply", "job_apply_ready"),
         ("descriptionHeadings, closedLines", "job_apply_signals"),
         ("const heading = document.querySelector('main h1')", "profile_display_name"),

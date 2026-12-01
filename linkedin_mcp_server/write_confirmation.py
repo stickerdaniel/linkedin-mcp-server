@@ -108,6 +108,11 @@ def _dismiss(arguments: Mapping[str, Any]) -> str:
     return f"Dismiss LinkedIn job {job} from job search? LinkedIn offers no undo."
 
 
+def _save(arguments: Mapping[str, Any]) -> str:
+    job = _named(arguments.get("job_id"), normalize_job_id)
+    return f"Save LinkedIn job {job} to your saved jobs?"
+
+
 def _sends_application(arguments: Mapping[str, Any]) -> bool:
     try:
         return _BOOL.validate_python(arguments.get("confirm_submit", False)) is True
@@ -135,6 +140,7 @@ PROMPTS: dict[str, Callable[[Mapping[str, Any]], str | None]] = {
     "send_message": _send,
     "reply_to_conversation": _reply,
     "archive_conversation": _archive,
+    "save_job": _save,
     "dismiss_job": _dismiss,
     "submit_easy_apply": _apply,
 }

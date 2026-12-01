@@ -149,6 +149,42 @@ _JOB_APPLY_TEXT: dict[str, JobApplyTextTable] = {
 # as open.
 JOB_APPLY_EN_US = _JOB_APPLY_TEXT["en-US"]
 
+
+@dataclass(frozen=True)
+class JobSaveTextTable:
+    """Visible-text policy for reading and using a job posting's Save control."""
+
+    # The whole visible text of the posting's Save button, before and after
+    # the job is saved. The button carries no icon, no pressed state and no
+    # other attribute telling the two apart, and its aria-label is a sentence
+    # in the account's language, so the text is the only signal.
+    save_label: str
+    saved_label: str
+    # Taken from `JobApplyTextTable`, for the same reasons it takes the
+    # heading from `JobPostingTextTable`: the control is read above the
+    # description only, and an applied or closed posting, which shows no Save
+    # control, is told apart from one whose control did not render.
+    description_headings: tuple[str, ...]
+    closed_lines: tuple[str, ...]
+    applied_pattern: re.Pattern[str]
+
+
+_JOB_SAVE_TEXT: dict[str, JobSaveTextTable] = {
+    "en-US": JobSaveTextTable(
+        save_label="Save",
+        saved_label="Saved",
+        description_headings=JOB_APPLY_EN_US.description_headings,
+        closed_lines=JOB_APPLY_EN_US.closed_lines,
+        applied_pattern=JOB_APPLY_EN_US.applied_pattern,
+    ),
+}
+
+# Same locale contract as `DETAIL_CAPTURE_EN_US`. The Save label was measured on
+# 2026-12-01 on a redesigned posting: one `<button>` above the description
+# whose text is "Save" and whose aria-label is "Save the job". The "More jobs"
+# cards below the description carry no Save control.
+JOB_SAVE_EN_US = _JOB_SAVE_TEXT["en-US"]
+
 # Patterns that mark the start of LinkedIn page chrome (sidebar/footer).
 # Everything from the earliest match onwards is stripped.
 _NOISE_MARKERS: list[re.Pattern[str]] = [
