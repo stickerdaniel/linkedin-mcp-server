@@ -105,6 +105,10 @@
       "description": "List job postings saved by the authenticated LinkedIn user"
     },
     {
+      "name": "save_job",
+      "description": "Save a job posting to the authenticated LinkedIn user's saved jobs"
+    },
+    {
       "name": "dismiss_job",
       "description": "Dismiss a job from job search so later searches no longer show it"
     },

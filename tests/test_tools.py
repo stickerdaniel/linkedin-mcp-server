@@ -47,6 +47,7 @@ def _make_mock_extractor(result: dict) -> MagicMock:
     mock.search_jobs = AsyncMock(return_value=result)
     mock.get_saved_jobs = AsyncMock(return_value=result)
     mock.get_job_apply_url = AsyncMock(return_value=result)
+    mock.save_job = AsyncMock(return_value=result)
     mock.dismiss_job = AsyncMock(return_value=result)
     mock.get_easy_apply_form = AsyncMock(return_value=result)
     mock.submit_easy_apply = AsyncMock(return_value=result)
@@ -163,6 +164,12 @@ def serve_extractor(monkeypatch: pytest.MonkeyPatch) -> Callable[[Any], AsyncMoc
         (
             "job",
             "get_easy_apply_form",
+            {"job_id": "/feed/"},
+            "job_id is not a LinkedIn id",
+        ),
+        (
+            "job",
+            "save_job",
             {"job_id": "/feed/"},
             "job_id is not a LinkedIn id",
         ),
@@ -329,6 +336,7 @@ _A_VALID_CALL = [
     ("job", "get_job_apply_url", {"job_id": "4252026496"}),
     ("job", "search_jobs", {"keywords": "python"}),
     ("job", "get_saved_jobs", {}),
+    ("job", "save_job", {"job_id": "4252026496"}),
     ("job", "dismiss_job", {"job_id": "4252026496"}),
     ("job", "get_easy_apply_form", {"job_id": "4252026496"}),
     ("job", "submit_easy_apply", {"job_id": "4252026496"}),
@@ -1737,6 +1745,38 @@ class TestJobTools:
         mock_extractor.get_saved_jobs.assert_awaited_once_with(
             max_pages=2, stage="saved"
         )
+
+    async def test_save_job(self, mock_context, serve_extractor):
+        expected = {
+            "url": "https://www.linkedin.com/jobs/view/12345/",
+            "job_id": "12345",
+            "saved": True,
+            "already_saved": False,
+        }
+        mock_extractor = _make_mock_extractor(expected)
+
+        from linkedin_mcp_server.tools.job import register_job_tools
+
+        mcp = FastMCP("test")
+        register_job_tools(mcp)
+
+        serve_extractor(mock_extractor)
+        tool_fn = await get_tool_fn(mcp, "save_job")
+        result = await tool_fn("12345", mock_context)
+        assert result == expected
+        mock_extractor.save_job.assert_awaited_once_with("12345")
+
+    async def test_save_job_is_an_idempotent_write_that_destroys_nothing(self):
+        from linkedin_mcp_server.tools.job import register_job_tools
+
+        mcp = FastMCP("test")
+        register_job_tools(mcp)
+
+        tool = await mcp.get_tool("save_job")
+        assert tool is not None and tool.annotations is not None
+        assert tool.annotations.read_only_hint is False
+        assert tool.annotations.destructive_hint is False
+        assert tool.annotations.idempotent_hint is True
 
     async def test_dismiss_job(self, mock_context, serve_extractor):
         expected = {

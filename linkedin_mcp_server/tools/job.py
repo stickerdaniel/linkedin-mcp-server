@@ -376,6 +376,51 @@ def register_job_tools(
 
     @mcp.tool(
         timeout=tool_timeout,
+        title="Save Job",
+        annotations={
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": True,
+        },
+        tags={"job"},
+    )
+    @tool_errors
+    async def save_job(
+        job_id: str,
+        ctx: Context,
+    ) -> dict[str, Any]:
+        """
+        Save a job posting to the authenticated user's saved jobs.
+
+        Clicks Save on the job's posting, then reloads the posting to confirm
+        it shows as saved. A job already saved is left alone. Only an open
+        posting not yet applied to has a Save button: an applied or closed
+        posting is an error that says which. get_saved_jobs lists what is
+        saved.
+
+        Args:
+            job_id: LinkedIn job ID (e.g., "4252026496", "3856789012")
+            ctx: FastMCP context for progress reporting
+
+        Returns:
+            Dict with url (the posting), job_id, saved (true) and
+            already_saved, true when the job was saved before the call.
+        """
+        job_id = normalize_job_id(job_id)
+        extractor = await get_ready_extractor(ctx, tool_name="save_job")
+        logger.info("Saving job %s", job_id)
+
+        await ctx.report_progress(progress=0, total=100, message="Opening job posting")
+
+        result = await extractor.save_job(job_id)
+
+        await ctx.report_progress(progress=100, total=100, message="Complete")
+
+        return result
+
+    @mcp.tool(
+        timeout=tool_timeout,
         title="Dismiss Job",
         annotations={
             "readOnlyHint": False,

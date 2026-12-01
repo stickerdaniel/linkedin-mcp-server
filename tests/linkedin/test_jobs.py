@@ -40,7 +40,7 @@ from linkedin_mcp_server.linkedin.jobs import JobReader
 from linkedin_mcp_server.linkedin.link_metadata import Reference
 from linkedin_mcp_server.linkedin.navigation import PageNavigator
 from linkedin_mcp_server.linkedin.session import PageSession
-from linkedin_mcp_server.linkedin.text import JOB_APPLY_EN_US
+from linkedin_mcp_server.linkedin.text import JOB_APPLY_EN_US, JOB_SAVE_EN_US
 from linkedin.support.navigation import navigate
 
 
@@ -4124,3 +4124,98 @@ class TestDismissJob:
                 await reader.dismiss_job("123")
 
         acting.assert_not_awaited()
+
+
+class TestSaveJob:
+    """save_job, over a stubbed posting reader."""
+
+    URL = "https://www.linkedin.com/jobs/view/4400000201/"
+
+    @staticmethod
+    def _stub(reader, *states, turned=True):
+        read = patch.object(
+            reader._pages,
+            "read_save_control",
+            new_callable=AsyncMock,
+            side_effect=list(states),
+        )
+        click = patch.object(
+            reader._pages,
+            "click_save_control",
+            new_callable=AsyncMock,
+            return_value=turned,
+        )
+        sleep = patch(
+            "linkedin_mcp_server.linkedin.jobs.asyncio.sleep", new_callable=AsyncMock
+        )
+        return read, click, sleep
+
+    async def test_saves_from_the_posting_and_rechecks_after_a_reload(self, mock_page):
+        reader = _reader(mock_page)
+        read, click, sleep = self._stub(reader, "unsaved", "saved")
+        with read as reading, click as clicking, sleep:
+            result = await reader.save_job("/jobs/view/4400000201/")
+
+        assert reading.await_count == 2
+        reading.assert_awaited_with("4400000201", JOB_SAVE_EN_US)
+        clicking.assert_awaited_once_with(JOB_SAVE_EN_US)
+        assert result == {
+            "url": self.URL,
+            "job_id": "4400000201",
+            "saved": True,
+            "already_saved": False,
+        }
+
+    async def test_a_saved_posting_is_left_alone(self, mock_page):
+        reader = _reader(mock_page)
+        read, click, sleep = self._stub(reader, "saved")
+        with read as reading, click as clicking, sleep:
+            result = await reader.save_job("4400000201")
+
+        reading.assert_awaited_once()
+        clicking.assert_not_awaited()
+        assert result == {
+            "url": self.URL,
+            "job_id": "4400000201",
+            "saved": True,
+            "already_saved": True,
+        }
+
+    async def test_a_control_that_did_not_turn_is_an_error(self, mock_page):
+        reader = _reader(mock_page)
+        read, click, sleep = self._stub(reader, "unsaved", turned=False)
+        with read as reading, click, sleep:
+            with pytest.raises(LinkedInOperationError, match="did not turn to Saved"):
+                await reader.save_job("123")
+
+        reading.assert_awaited_once()
+
+    @pytest.mark.parametrize("after", ["unsaved", "absent", "ambiguous"])
+    async def test_a_save_the_reload_does_not_show_is_an_error(self, mock_page, after):
+        reader = _reader(mock_page)
+        read, click, sleep = self._stub(reader, "unsaved", after)
+        with read, click, sleep:
+            with pytest.raises(LinkedInOperationError, match="after a reload"):
+                await reader.save_job("123")
+
+    @pytest.mark.parametrize(
+        ("state", "message"),
+        [
+            ("applied", "has been applied to"),
+            ("closed", "no longer accepts applications"),
+            ("ambiguous", "more than one Save control"),
+            ("absent", "shows no Save control"),
+            ("unreadable_language", "not in English"),
+        ],
+    )
+    async def test_a_posting_without_a_lone_save_control_is_an_error(
+        self, mock_page, state, message
+    ):
+        reader = _reader(mock_page)
+        read, click, sleep = self._stub(reader, state)
+        with read, click as clicking, sleep:
+            with pytest.raises(LinkedInOperationError, match=message) as raised:
+                await reader.save_job("123")
+
+        clicking.assert_not_awaited()
+        assert "123" in str(raised.value)

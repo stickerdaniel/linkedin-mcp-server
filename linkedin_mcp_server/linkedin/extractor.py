@@ -216,6 +216,10 @@ class LinkedInExtractor:
         """List the authenticated user's jobs at one job-tracker stage."""
         return await self._jobs.get_saved_jobs(max_pages, stage)
 
+    async def save_job(self, job_id: str) -> dict[str, Any]:
+        """Save a job posting to the account's saved jobs."""
+        return await self._jobs.save_job(job_id)
+
     async def dismiss_job(self, job_id: str) -> dict[str, Any]:
         """Dismiss a job from job search through its result card."""
         return await self._jobs.dismiss_job(job_id)

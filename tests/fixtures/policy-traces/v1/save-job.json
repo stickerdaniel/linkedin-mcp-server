@@ -1,0 +1,266 @@
+{
+  "call": {
+    "arguments": {
+      "job_id": "123"
+    },
+    "method": "save_job"
+  },
+  "events": [
+    {
+      "call": "save_job",
+      "callback_id": "callback-1",
+      "event": "framenavigated",
+      "kind": "listener.add"
+    },
+    {
+      "call": "save_job",
+      "extra": {
+        "target_url": "https://www.linkedin.com/jobs/view/123/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-before-goto"
+    },
+    {
+      "call": "save_job",
+      "kind": "navigate",
+      "landed_url": "https://www.linkedin.com/jobs/view/123/",
+      "requested_url": "https://www.linkedin.com/jobs/view/123/",
+      "timeout_ms": 30000,
+      "wait_until": "domcontentloaded"
+    },
+    {
+      "call": "save_job",
+      "description": "goto https://www.linkedin.com/jobs/view/123/",
+      "kind": "boundary.stabilize",
+      "result": null
+    },
+    {
+      "call": "save_job",
+      "extra": {
+        "target_url": "https://www.linkedin.com/jobs/view/123/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-after-goto"
+    },
+    {
+      "call": "save_job",
+      "kind": "boundary.auth_quick",
+      "result": null
+    },
+    {
+      "call": "save_job",
+      "callback_id": "callback-1",
+      "event": "framenavigated",
+      "kind": "listener.remove"
+    },
+    {
+      "call": "save_job",
+      "kind": "boundary.rate_limit"
+    },
+    {
+      "arg": {
+        "appliedPattern": "^(?:Application submitted|Applied \\d+ ?[a-z]+ ago)$",
+        "closedLines": [
+          "No longer accepting applications",
+          "Not currently accepting applications"
+        ],
+        "descriptionHeadings": [
+          "About the job"
+        ],
+        "mark": "data-mcp-save",
+        "pageLanguages": [
+          "en",
+          "en-US"
+        ],
+        "saveLabel": "Save",
+        "savedLabel": "Saved"
+      },
+      "call": "save_job",
+      "kind": "wait_for_function",
+      "operation": "job_save_ready",
+      "program_digest": "2f30e2bb6c9e",
+      "timeout_ms": 10000.0
+    },
+    {
+      "arg": {
+        "appliedPattern": "^(?:Application submitted|Applied \\d+ ?[a-z]+ ago)$",
+        "closedLines": [
+          "No longer accepting applications",
+          "Not currently accepting applications"
+        ],
+        "descriptionHeadings": [
+          "About the job"
+        ],
+        "mark": "data-mcp-save",
+        "pageLanguages": [
+          "en",
+          "en-US"
+        ],
+        "saveLabel": "Save",
+        "savedLabel": "Saved"
+      },
+      "call": "save_job",
+      "kind": "evaluate",
+      "operation": "job_save_control",
+      "program_digest": "a050da76bc56"
+    },
+    {
+      "call": "save_job",
+      "kind": "locator.create",
+      "locator": "save_control",
+      "parent": null,
+      "selector": "main button[data-mcp-save]"
+    },
+    {
+      "call": "save_job",
+      "kind": "locator.click",
+      "locator": "save_control",
+      "timeout_ms": 5000
+    },
+    {
+      "call": "save_job",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.25
+    },
+    {
+      "arg": {
+        "appliedPattern": "^(?:Application submitted|Applied \\d+ ?[a-z]+ ago)$",
+        "closedLines": [
+          "No longer accepting applications",
+          "Not currently accepting applications"
+        ],
+        "descriptionHeadings": [
+          "About the job"
+        ],
+        "mark": "data-mcp-save",
+        "pageLanguages": [
+          "en",
+          "en-US"
+        ],
+        "saveLabel": "Save",
+        "savedLabel": "Saved"
+      },
+      "call": "save_job",
+      "kind": "evaluate",
+      "operation": "job_save_control",
+      "program_digest": "a050da76bc56"
+    },
+    {
+      "call": "save_job",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 2.0
+    },
+    {
+      "call": "save_job",
+      "callback_id": "callback-2",
+      "event": "framenavigated",
+      "kind": "listener.add"
+    },
+    {
+      "call": "save_job",
+      "extra": {
+        "target_url": "https://www.linkedin.com/jobs/view/123/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-before-goto"
+    },
+    {
+      "call": "save_job",
+      "kind": "navigate",
+      "landed_url": "https://www.linkedin.com/jobs/view/123/",
+      "requested_url": "https://www.linkedin.com/jobs/view/123/",
+      "timeout_ms": 30000,
+      "wait_until": "domcontentloaded"
+    },
+    {
+      "call": "save_job",
+      "description": "goto https://www.linkedin.com/jobs/view/123/",
+      "kind": "boundary.stabilize",
+      "result": null
+    },
+    {
+      "call": "save_job",
+      "extra": {
+        "target_url": "https://www.linkedin.com/jobs/view/123/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-after-goto"
+    },
+    {
+      "call": "save_job",
+      "kind": "boundary.auth_quick",
+      "result": null
+    },
+    {
+      "call": "save_job",
+      "callback_id": "callback-2",
+      "event": "framenavigated",
+      "kind": "listener.remove"
+    },
+    {
+      "call": "save_job",
+      "kind": "boundary.rate_limit"
+    },
+    {
+      "arg": {
+        "appliedPattern": "^(?:Application submitted|Applied \\d+ ?[a-z]+ ago)$",
+        "closedLines": [
+          "No longer accepting applications",
+          "Not currently accepting applications"
+        ],
+        "descriptionHeadings": [
+          "About the job"
+        ],
+        "mark": "data-mcp-save",
+        "pageLanguages": [
+          "en",
+          "en-US"
+        ],
+        "saveLabel": "Save",
+        "savedLabel": "Saved"
+      },
+      "call": "save_job",
+      "kind": "wait_for_function",
+      "operation": "job_save_ready",
+      "program_digest": "2f30e2bb6c9e",
+      "timeout_ms": 10000.0
+    },
+    {
+      "arg": {
+        "appliedPattern": "^(?:Application submitted|Applied \\d+ ?[a-z]+ ago)$",
+        "closedLines": [
+          "No longer accepting applications",
+          "Not currently accepting applications"
+        ],
+        "descriptionHeadings": [
+          "About the job"
+        ],
+        "mark": "data-mcp-save",
+        "pageLanguages": [
+          "en",
+          "en-US"
+        ],
+        "saveLabel": "Save",
+        "savedLabel": "Saved"
+      },
+      "call": "save_job",
+      "kind": "evaluate",
+      "operation": "job_save_control",
+      "program_digest": "a050da76bc56"
+    }
+  ],
+  "result": {
+    "already_saved": false,
+    "job_id": "123",
+    "saved": true,
+    "url": "https://www.linkedin.com/jobs/view/123/"
+  },
+  "scenario": "save_job__saved",
+  "schema_version": 1
+}
