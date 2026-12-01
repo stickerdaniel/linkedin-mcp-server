@@ -110,6 +110,11 @@ def register_person_tools(
             underlying profile text and links are never substituted. Existing suspected
             rate-limit retry and stop behavior is retained.
             Includes unknown_sections when unrecognised names are passed.
+            When the posts section is included, references["posts"] may carry
+            kind "feed_post" permalinks read from the page's payload responses
+            (/feed/update/<urn>/ or /posts/<slug>, both valid permalinks). They
+            are not aligned to post order and may include posts quoted or
+            reshared on the page.
             The LLM should parse the raw text in each section.
         """
         linkedin_username = normalize_person_identifier(linkedin_username)
@@ -251,9 +256,6 @@ def register_person_tools(
         """
         Send a LinkedIn connection request or accept an incoming one.
 
-        Where the client supports elicitation, the user confirms the
-        invitation in the client before anything is sent.
-
         Args:
             linkedin_username: LinkedIn username (e.g., "stickerdaniel", "williamhgates"). A full profile URL is accepted too and is reduced to the username.
             ctx: FastMCP context for progress reporting
@@ -392,6 +394,11 @@ def register_person_tools(
             underlying profile text and links are never substituted. Existing suspected
             rate-limit retry and stop behavior is retained.
             Includes unknown_sections when unrecognised names are passed.
+            When the posts section is included, references["posts"] may carry
+            kind "feed_post" permalinks read from the page's payload responses
+            (/feed/update/<urn>/ or /posts/<slug>, both valid permalinks). They
+            are not aligned to post order and may include posts quoted or
+            reshared on the page.
         """
         extractor = await get_ready_extractor(ctx, tool_name="get_my_profile")
         requested, unknown = parse_person_sections(sections)

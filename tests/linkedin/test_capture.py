@@ -97,7 +97,9 @@ class TestExtractPage:
         explicit_capture.assert_awaited_once_with(
             url,
             "posts",
-            CapturePlan(CaptureMode.ACTIVITY, max_scrolls=7),
+            CapturePlan(
+                CaptureMode.ACTIVITY | CaptureMode.POST_PERMALINKS, max_scrolls=7
+            ),
         )
 
     async def test_extract_page_returns_empty_on_failure(self, mock_page):
@@ -1229,6 +1231,63 @@ class TestPostPermalinkCapture:
         )
         assert CaptureMode.POST_PERMALINKS not in plan.mode
 
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://www.linkedin.com/company/example-co/posts/",
+            "https://www.linkedin.com/company/example-co/posts/?viewAsMember=true",
+            "https://www.linkedin.com/in/jane-doe/recent-activity/all/",
+            "https://www.linkedin.com/in/jane-doe/recent-activity/shares/",
+        ],
+    )
+    def test_posts_listing_urls_select_post_permalink_mode(self, url):
+        # Posts pages render no permalink anchor per post (issue #788).
+        plan = capture_plan_for_url(url)
+        assert CaptureMode.POST_PERMALINKS in plan.mode
+        assert CaptureMode.ACTIVITY in plan.mode
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://www.linkedin.com/company/example-co/about/",
+            "https://www.linkedin.com/company/example-co/",
+            "https://www.linkedin.com/in/jane-doe/",
+            "https://www.linkedin.com/in/jane-doe/details/experience/",
+        ],
+    )
+    def test_non_posts_pages_do_not_select_post_permalink_mode(self, url):
+        assert CaptureMode.POST_PERMALINKS not in capture_plan_for_url(url).mode
+
+    async def test_company_posts_page_appends_captured_permalinks(self, mock_page):
+        url = "https://www.linkedin.com/company/example-co/posts/?viewAsMember=true"
+        _ops, listeners = self._page_with_listeners(
+            mock_page,
+            [{"href": "https://www.linkedin.com/company/example-co/", "text": "Co"}],
+        )
+        response = self._response(
+            body=(
+                b'{"postSlugUrl":"https://www.linkedin.com/posts/example-co_launch-'
+                b'activity-1234567890-ab"}'
+            )
+        )
+
+        async def scroll(*args, **kwargs):
+            for callback in list(listeners["response"]):
+                callback(response)
+
+        capture = _capture(mock_page)
+        with self._quiet_patches(scroll):
+            result = await capture.capture(
+                url, "posts", capture_plan_for_url(url, max_scrolls=2)
+            )
+
+        assert [ref["url"] for ref in result.references] == [
+            "/company/example-co/",
+            "/posts/example-co_launch-activity-1234567890-ab",
+        ]
+        assert result.references[1]["kind"] == "feed_post"
+        assert result.references[1]["context"] == "posts"
+
     async def test_listener_installs_before_navigation_and_captures_both_forms(
         self, mock_page
     ):
@@ -2011,11 +2070,11 @@ class TestCapturePlans:
             ("https://www.linkedin.com/in/ada/", CaptureMode.STANDARD),
             (
                 "https://www.linkedin.com/in/ada/recent-activity/all/",
-                CaptureMode.ACTIVITY,
+                CaptureMode.ACTIVITY | CaptureMode.POST_PERMALINKS,
             ),
             (
                 "https://www.linkedin.com/company/acme/posts/?viewAsMember=true",
-                CaptureMode.ACTIVITY,
+                CaptureMode.ACTIVITY | CaptureMode.POST_PERMALINKS,
             ),
             (
                 "https://www.linkedin.com/search/results/people/"

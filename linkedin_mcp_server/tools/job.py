@@ -188,9 +188,7 @@ def register_job_tools(
         confirm_submit is the only thing that clicks Submit, and it does so
         only once every step was reached with its required fields answered.
         Without it the form is filled, read back and the draft discarded, which
-        rehearses the application without sending it. Where the client
-        supports elicitation, the user confirms the application in the client
-        before it is sent.
+        rehearses the application without sending it.
 
         Every run writes to the LinkedIn account, submitted or not: LinkedIn
         saves Easy Apply answers and prefills them into the next application,
