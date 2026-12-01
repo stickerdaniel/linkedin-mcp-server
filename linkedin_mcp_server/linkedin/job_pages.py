@@ -47,10 +47,10 @@ from linkedin_mcp_server.linkedin.contracts import (
 )
 from linkedin_mcp_server.linkedin.identifiers import job_id_from_path, job_view_url
 from linkedin_mcp_server.linkedin.job_policy import (
-    EASY_APPLY_BUTTON_UNREAD,
     EASY_APPLY_DRAFT_LEFT,
     EASY_APPLY_NO_CONTROL,
     EASY_APPLY_SUBMIT_UNCONFIRMED,
+    EASY_APPLY_SUBMIT_UNKNOWN,
     EASY_APPLY_TYPEAHEAD_REFUSED,
     SAFETY_REDIRECT_PATH,
     SCROLL_DEADLINE_MAX,
@@ -223,6 +223,29 @@ ORGANIC_BEFORE_NOTICE_JS = (
 }"""
 )
 
+# Whether an element sits above the description heading, the boundary between
+# this posting's control area and the "More jobs" cards below it. Without the
+# heading nothing is above it. Needs `main` and `descriptionHeadings` already
+# in scope.
+#
+# The heading is found by walking text nodes rather than asking every element
+# for its text. Both find it; the walk visits fewer nodes and copies none of
+# them, and `textContent` on every element of a posting copies that posting
+# once per level of nesting. That is worth the difference because the readiness
+# poll runs this program on every frame for up to ten seconds.
+_ABOVE_DESCRIPTION_JS = r"""    const walk = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
+    let heading = null;
+    while (walk.nextNode()) {
+        if (descriptionHeadings.includes((walk.currentNode.nodeValue || '').trim())) {
+            heading = walk.currentNode;
+            break;
+        }
+    }
+    const above = (el) => Boolean(
+        heading && (heading.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_PRECEDING)
+    );
+"""
+
 # The posting's own lines: everything above its description heading, trimmed.
 # One fragment rather than one per reader, because the boundary is what keeps a
 # word in the description or on a "More jobs" card from passing for this
@@ -252,12 +275,6 @@ _TOP_LINES_JS = r"""    const lines = (main.innerText || '').split('\n').map((li
 # opened a "Share your profile?" dialog or a tab. LinkedIn counts that click as
 # an apply on the posting, and no posting has shown the button since, so it is
 # not read: a posting carrying it answers `unknown` and is never clicked.
-#
-# The heading is found by walking text nodes rather than asking every element
-# for its text. Both find it; the walk visits fewer nodes and copies none of
-# them, and `textContent` on every element of a posting copies that posting
-# once per level of nesting. That is worth the difference because the readiness
-# poll runs this program on every frame for up to ten seconds.
 APPLY_SIGNALS_JS = (
     r"""(opts) => {
     const {
@@ -273,18 +290,8 @@ APPLY_SIGNALS_JS = (
             return '';
         }
     };
-    const walk = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
-    let heading = null;
-    while (walk.nextNode()) {
-        if (descriptionHeadings.includes((walk.currentNode.nodeValue || '').trim())) {
-            heading = walk.currentNode;
-            break;
-        }
-    }
-    const above = (el) => Boolean(
-        heading && (heading.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_PRECEDING)
-    );
 """
+    + _ABOVE_DESCRIPTION_JS
     + _TOP_LINES_JS
     + r"""    const applied = new RegExp(appliedPattern);
     const anchors = [...main.querySelectorAll('a[href]')];
@@ -303,6 +310,29 @@ APPLY_SIGNALS_JS = (
 }"""
 )
 
+# The breath-before-the-click mark for the Easy Apply that is a button, found
+# the way `APPLY_SIGNALS_JS` finds it. Set the moment before the click and never
+# earlier, so that a re-render between the two fails the click rather than
+# moving it onto another posting's control.
+EASY_APPLY_MARK = "data-mcp-easy-apply"
+
+MARK_EASY_APPLY_JS = (
+    """(opts) => {
+    const {easyApplyLabel, descriptionHeadings} = opts;
+    const main = document.querySelector('main');
+    if (!main) return false;
+"""
+    + _ABOVE_DESCRIPTION_JS
+    + f"""    const button = [...main.querySelectorAll('button')].find(
+        (el) => above(el) && (el.innerText || '').trim() === easyApplyLabel
+    );
+    if (button) {{
+        button.setAttribute('{EASY_APPLY_MARK}', '');
+    }}
+    return Boolean(button);
+}}"""
+)
+
 # Ready once the description heading and a signal are both in. The Easy Apply
 # anchor is found without the heading (the button is not), but the applied and
 # closed lines are not, so a read that settled on the anchor alone could call
@@ -317,11 +347,19 @@ APPLY_READY_JS = (
 _APPLY_READY_TIMEOUT = 10.0
 _APPLY_POLL = 0.25
 
-# The Easy Apply dialog renders inside an open shadow root, which
-# `querySelectorAll` from the document never enters, so the programs below walk
-# the open roots first. Playwright locators pierce them on their own. The dialog
-# is told apart from others by an Easy Apply control inside it, and every button
-# by a LinkedIn data attribute rather than by its localized label.
+# Easy Apply opens one of two dialogs. The one an `/apply/` anchor opens
+# renders inside an open shadow root, which `querySelectorAll` from the
+# document never enters, so the programs below walk the open roots first.
+# Playwright locators pierce them on their own. It is told apart from others by
+# an Easy Apply control inside it, and every button by a LinkedIn data
+# attribute rather than by its localized label.
+#
+# The one a button opens (measured on 2026-09-25) is a native `<dialog>` in the
+# document, told apart by the Easy Apply screen it holds. Its buttons carry
+# nothing to find them by, so they are found by place: the footer's last
+# button moves forward, and it submits on the page whose progress reads 100, or
+# on a one-page form, which shows no progress (measured on 2026-10-04).
+# `docs/easy-apply-markup.md` holds the measurements.
 _SHADOW_ROOTS_JS = r"""
     const roots = [document];
     for (let i = 0; i < roots.length; i++) {
@@ -331,16 +369,23 @@ _SHADOW_ROOTS_JS = r"""
     }
 """
 
+_EASY_APPLY_SCREEN = '[data-sdui-screen$=".easyapply.EasyApply"]'
+
 _EASY_APPLY_DIALOG_JS = (
     _SHADOW_ROOTS_JS
+    + f"""
+    const screen = '{_EASY_APPLY_SCREEN}';
+"""
     + r"""
+    let dialog = [...document.querySelectorAll('dialog[open]')]
+        .find((candidate) => candidate.querySelector(screen)) || null;
+    const redesigned = Boolean(dialog);
     const marker = '[data-easy-apply-next-button], '
         + '[data-live-test-easy-apply-submit-button], [id*="easyApplyFormElement"]';
-    let dialog = null;
     for (const root of roots) {
-        dialog = [...root.querySelectorAll('[role="dialog"]')]
-            .find((candidate) => candidate.querySelector(marker));
         if (dialog) break;
+        dialog = [...root.querySelectorAll('[role="dialog"]')]
+            .find((candidate) => candidate.querySelector(marker)) || null;
     }
 """
 )
@@ -351,14 +396,33 @@ EASY_APPLY_OPEN_JS = (
 EASY_APPLY_CLOSED_JS = "() => !(" + EASY_APPLY_OPEN_JS + ")()"
 
 # One step of the open dialog. Radios and checkboxes are grouped into one field
-# per question; every other control is its own field. Footer controls (follow
-# the company) are not questions, and a file input is read although hidden
-# behind its upload button. `signature` changes when the step does.
+# per question; every other control is its own field. The follow-the-company
+# checkbox is not a question: the old dialog puts it in the footer and the
+# redesigned one outside every question's wrapper. A file input is read although
+# hidden behind its upload button. `signature` changes when the step does.
 #
 # `ids` carries the control behind each field so an answer can reach it: one
 # entry for a text, select or file input, and one per option, in the options'
 # order, for a radio or checkbox group. `_public_step` drops it again, because
 # a control id is the walk's own handle and means nothing to a caller.
+#
+# The redesigned dialog labels a question in four ways (`label[for]`,
+# `aria-label`, a `<p>` before it, the `aria-label` of a `role="radio"` or
+# `role="checkbox"` wrapper), marks it required with an attribute or only with
+# the `*` ending its title, and leaves its errors as loose `<p>` after it. An
+# option is named by its wrapper's text, and by the wrapper's `aria-label` only
+# when it has none: a question's options repeat the question there, and a
+# resume's radio holds nothing but its file name there. An option with no
+# wrapper is named by its own `aria-label`, a resume's file name, unless every
+# option repeats the question there; then the text beside it, up to the next
+# option, names it. A
+# question's block is the largest ancestor holding no other question's control,
+# below the page's own column, so the page title is never taken for one. Its
+# resume upload has no file input until the button is clicked, so the button
+# stands in for one, marked for the click and named by `EASY_APPLY_UPLOAD_ID`.
+EASY_APPLY_UPLOAD_MARK = "data-mcp-easy-apply-upload"
+EASY_APPLY_UPLOAD_ID = "mcp-easy-apply-upload"
+
 EASY_APPLY_STEP_JS = (
     "(maxOptions) => {"
     + _EASY_APPLY_DIALOG_JS
@@ -377,14 +441,43 @@ EASY_APPLY_STEP_JS = (
         return (copy.textContent || '').replace(/\s+/g, ' ').trim();
     };
     const byId = (id) => form.querySelector(`[id="${CSS.escape(id)}"]`);
-    const labelOf = (el) =>
+    const wrapperOf = (el) => el.closest('[role="radio"], [role="checkbox"]');
+    // An option's own block: its largest ancestor holding no other option of
+    // its group. Only an option among others has one.
+    const ownBlock = (el, group) => {
+        if (!group || group.length < 2) return null;
+        let node = el;
+        while (node.parentElement
+            && !group.some((other) => other !== el && node.parentElement.contains(other))) {
+            node = node.parentElement;
+        }
+        return node;
+    };
+    const ariaLabel = (el) => (el.getAttribute('aria-label') || '').trim();
+    // An aria-label another option of the group wears too is the question's.
+    const sharedLabel = (el, group) => Boolean(group) && group.some(
+        (other) => other !== el && ariaLabel(other) === ariaLabel(el)
+    );
+    const labelOf = (el, group) =>
         (el.id && text(form.querySelector(`label[for="${CSS.escape(el.id)}"]`)))
         || text(el.closest('label'))
-        || (el.getAttribute('aria-label') || '').trim();
+        || (wrapperOf(el) && (
+            text(wrapperOf(el)).slice(0, 300)
+            || (wrapperOf(el).getAttribute('aria-label') || '').trim()
+        ))
+        || (!sharedLabel(el, group) && ariaLabel(el))
+        || text(ownBlock(el, group)).slice(0, 300)
+        || ariaLabel(el)
+        || '';
     const isChoice = (el) => el.type === 'radio' || el.type === 'checkbox';
-    const controls = [...form.querySelectorAll('input, select, textarea')].filter(
+    const question = (el) => !redesigned || !(
+        el.type === 'checkbox' && !el.closest('[componentkey^="easyApplyFieldFocus"]')
+    );
+    const everyControl = [...form.querySelectorAll('input, select, textarea')]
+        .filter((el) => el.type !== 'hidden');
+    const controls = everyControl.filter(
         (el) => !(footer && footer.contains(el))
-            && el.type !== 'hidden'
+            && question(el)
             && (el.type === 'file' || shown(el))
     );
     const groups = new Map();
@@ -395,6 +488,25 @@ EASY_APPLY_STEP_JS = (
         if (!groups.has(key)) groups.set(key, []);
         groups.get(key).push(el);
     }
+    const column = dialog.querySelector('[data-testid="lazy-column"]');
+    const top = (el) => el === dialog || el === column
+        || Boolean(column && el.parentElement === column);
+    const blockOf = (key, group) => {
+        let block = key;
+        while (block.parentElement && !top(block.parentElement)
+            && !everyControl.some((el) => !group.includes(el)
+                && block.parentElement.contains(el))) {
+            block = block.parentElement;
+        }
+        return block;
+    };
+    const loose = (p) => !p.closest(
+        '[role="radio"], [role="checkbox"], [role="button"], label, [aria-live]'
+    );
+    const follows = (a, b) => Boolean(
+        a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING
+    );
+    const starred = /\s*\*\s*$/;
     const fields = [];
     for (const [key, group] of groups) {
         const first = group[0];
@@ -406,11 +518,38 @@ EASY_APPLY_STEP_JS = (
             type: first.tagName === 'SELECT' ? 'select'
                 : first.tagName === 'TEXTAREA' ? 'textarea'
                 : first.getAttribute('role') === 'combobox' ? 'typeahead'
+                : first.getAttribute('aria-autocomplete') === 'list' ? 'typeahead'
                 : first.type || 'text',
             required: group.some(
                 (el) => el.required || el.getAttribute('aria-required') === 'true'
             ) || Boolean(fieldset && fieldset.getAttribute('aria-required') === 'true'),
         };
+        let block = null;
+        let title = null;
+        if (redesigned) {
+            block = blockOf(key, group);
+            title = [...block.querySelectorAll('p')]
+                .find((p) => loose(p) && !key.contains(p) && follows(p, key)) || null;
+            // A group's title can sit beside an ancestor its block stops short
+            // of, one it shares with the next question: the resume list's does.
+            // The nearest earlier sibling holding a paragraph gives it, and one
+            // holding a control belongs to another question and ends the look.
+            for (let node = block; !title && key !== first && node.parentElement
+                && !top(node); node = node.parentElement) {
+                let sibling = node.previousElementSibling;
+                for (; sibling && !title; sibling = sibling.previousElementSibling) {
+                    if (sibling.querySelector('input, select, textarea')) break;
+                    title = [...sibling.querySelectorAll('p')].find(loose)
+                        || (sibling.matches('p') && loose(sibling) ? sibling : null);
+                }
+                if (sibling && !title) break;
+            }
+            const own = key === first ? labelOf(first) : '';
+            const label = own || text(title) || field.label;
+            field.required = field.required || starred.test(label)
+                || starred.test(text(title));
+            field.label = label.replace(starred, '');
+        }
         if (first.tagName === 'SELECT') {
             const options = [...first.options].map((option) => option.text.trim());
             field.options = options.slice(0, maxOptions);
@@ -429,41 +568,103 @@ EASY_APPLY_STEP_JS = (
                 field.placeholder = true;
             }
         } else if (isChoice(first)) {
-            const options = group.map(labelOf);
+            const options = group.map((el) => labelOf(el, group));
             field.options = options.slice(0, maxOptions);
             if (options.length > maxOptions) field.options_total = options.length;
-            field.selected = group.filter((el) => el.checked).map(labelOf);
+            field.selected = group.filter((el) => el.checked)
+                .map((el) => labelOf(el, group));
         } else if (first.type !== 'file' && first.value) {
             field.value = first.value;
         }
         field.ids = group.map((el) => el.id || '');
         if (first.maxLength > 0) field.max_length = first.maxLength;
-        // Hints are described too. Which text is an error is the walk's to
-        // say, by what a refused Next added (`_refused_step`).
-        const errors = group
-            .flatMap((el) => (el.getAttribute('aria-describedby') || '').split(/\s+/))
-            .filter(Boolean)
-            .map((id) => text(byId(id)))
-            .filter(Boolean);
+        let errors;
+        if (redesigned) {
+            const last = group[group.length - 1];
+            // A paragraph holding a link is the question's fine print, such
+            // as a privacy policy under a consent box, never an error.
+            errors = [...block.querySelectorAll('p')]
+                .filter((p) => p !== title && loose(p) && !key.contains(p)
+                    && follows(last, p) && !p.querySelector('a'))
+                .map(text);
+            // The only account of a text field's limit is its counter, "0/127".
+            const helper = first.id && byId(`${first.id}-info`);
+            const counter = helper
+                && helper.querySelector('[aria-live] [aria-hidden="true"]');
+            const limit = counter && /\/\s*(\d+)\s*$/.exec(counter.textContent || '');
+            if (limit && !field.max_length) field.max_length = Number(limit[1]);
+        } else {
+            // Hints are described too. Which text is an error is the walk's
+            // to say, by what a refused Next added (`_refused_step`).
+            errors = group
+                .flatMap((el) => (el.getAttribute('aria-describedby') || '').split(/\s+/))
+                .filter(Boolean)
+                .map((id) => text(byId(id)));
+        }
+        errors = errors.filter(Boolean);
         if (errors.length) field.error = [...new Set(errors)].join(' ');
         fields.push(field);
+        if (redesigned && key.matches('fieldset[role="radiogroup"]')) {
+            let scope = key;
+            let upload = null;
+            while (!upload && scope.parentElement && !top(scope.parentElement)) {
+                scope = scope.parentElement;
+                upload = [...scope.querySelectorAll('button')].find(
+                    (el) => !key.contains(el) && !(footer && footer.contains(el))
+                        && !el.hasAttribute('aria-label') && !el.hasAttribute('role')
+                ) || null;
+            }
+            if (upload) {
+                upload.setAttribute('"""
+    + EASY_APPLY_UPLOAD_MARK
+    + r"""', '');
+                fields.push({
+                    label: text(upload),
+                    type: 'file',
+                    required: false,
+                    ids: ['"""
+    + EASY_APPLY_UPLOAD_ID
+    + r"""'],
+                });
+            }
+        }
     }
-    const heading = dialog.querySelector('h3');
+    const heading = dialog.querySelector('h3')
+        || (redesigned && column && column.querySelector('p'));
     const progress = dialog.querySelector('progress');
-    const value = progress && progress.getAttribute('value');
+    const bar = dialog.querySelector('[role="progressbar"][aria-valuenow]');
+    const value = progress ? progress.getAttribute('value')
+        : redesigned && bar ? bar.getAttribute('aria-valuenow') : null;
+    const buttons = footer ? [...footer.querySelectorAll('button')] : [];
+    const forward = buttons[buttons.length - 1];
+    // The follow-the-company box, which only the last page carries.
+    const followBox = redesigned && [...form.querySelectorAll('input[type="checkbox"]')]
+        .some((el) => !el.closest('[componentkey^="easyApplyFieldFocus"]'));
     return {
-        heading: text(heading),
+        heading: text(heading).replace(starred, ''),
         progress: value === null ? null : Number(value),
         fields,
-        next: Boolean(dialog.querySelector('[data-easy-apply-next-button]')),
+        // A page with no reading of its progress is never taken for one with
+        // pages after it: moving forward from the last page submits.
+        next: redesigned
+            ? Boolean(forward) && value !== null && Number(value) < 100
+            : Boolean(dialog.querySelector('[data-easy-apply-next-button]')),
+        // Whether the redesigned footer's last button is Submit for certain:
+        // on the page whose progress reads 100, or on a form of one page,
+        // which shows no progress, no Back, and the follow box.
+        submit: redesigned && Boolean(forward) && (value !== null
+            ? Number(value) === 100
+            : buttons.length === 1 && followBox),
+        redesigned,
         signature: [text(heading), value, ...controls.map((el) => el.id || el.type)]
             .join('\n'),
     };
 }"""
 )
 
-# The follow-the-company checkbox, which LinkedIn ships checked and puts in the
-# footer the step program skips: it is not one of the form's questions, and
+# The follow-the-company checkbox, which LinkedIn ships checked where the step
+# program does not read: the old dialog's footer, and the redesigned dialog's
+# last page outside every question. It is not one of the form's questions, and
 # nobody answering a job application means to follow the company by omission.
 EASY_APPLY_FOLLOW_JS = (
     "() => {"
@@ -472,7 +673,11 @@ EASY_APPLY_FOLLOW_JS = (
     if (!dialog) return null;
     const form = dialog.querySelector('form') || dialog;
     const footer = form.querySelector('footer');
-    const box = footer && footer.querySelector('input[type="checkbox"]');
+    const box = redesigned
+        ? [...form.querySelectorAll('input[type="checkbox"]')].find(
+            (el) => !el.closest('[componentkey^="easyApplyFieldFocus"]')
+        )
+        : footer && footer.querySelector('input[type="checkbox"]');
     if (!box) return null;
     // Whether the control can be clicked at all. LinkedIn styles the box with
     // a label and may leave the input itself with nothing to click, which a
@@ -483,7 +688,9 @@ EASY_APPLY_FOLLOW_JS = (
     const labelled = Boolean(
         box.id && form.querySelector(`label[for="${CSS.escape(box.id)}"]`)
     );
-    return {id: box.id || '', checked: box.checked, shown, labelled};
+    // The redesigned box takes no click of its own, only its wrapper's.
+    const wrapped = Boolean(box.closest('[role="checkbox"]'));
+    return {id: box.id || '', checked: box.checked, shown, labelled, wrapped};
 }"""
 )
 
@@ -495,7 +702,10 @@ EASY_APPLY_CONFIRMATION_JS = (
     + _SHADOW_ROOTS_JS
     + r"""
     for (const root of roots) {
-        for (const box of root.querySelectorAll('[role="dialog"], [role="alertdialog"]')) {
+        const boxes = root.querySelectorAll(
+            '[role="dialog"], [role="alertdialog"], dialog[open]'
+        );
+        for (const box of boxes) {
             const text = (box.textContent || '').replace(/\s+/g, ' ').trim();
             if (text) return text.slice(0, 400);
         }
@@ -523,7 +733,15 @@ APPLIED_LINE_JS = (
 
 EASY_APPLY_NEXT_SELECTOR = "[data-easy-apply-next-button]"
 EASY_APPLY_SUBMIT_SELECTOR = "[data-live-test-easy-apply-submit-button]"
-EASY_APPLY_DISCARD_SELECTOR = '[data-control-name="discard_application_confirm_btn"]'
+# "Save this application?" names none of its buttons. In the redesigned dialog
+# it is a second `<dialog>` without the Easy Apply screen, and Discard is the
+# first of its two buttons, Save the second: order is the one thing between them.
+EASY_APPLY_DISCARD_SELECTOR = (
+    '[data-control-name="discard_application_confirm_btn"], '
+    f"dialog[open]:not(:has({_EASY_APPLY_SCREEN})) "
+    '[data-testid="dialog-content"] button:first-of-type'
+)
+EASY_APPLY_REDESIGNED_DIALOG = f"dialog[open]:has({_EASY_APPLY_SCREEN})"
 
 # The open dialog, named the same way the programs above name it. A control is
 # addressed through it rather than by its id alone, because the posting behind
@@ -532,7 +750,18 @@ _EASY_APPLY_DIALOG_PARTS = (
     '[role="dialog"]:has([data-easy-apply-next-button])',
     '[role="dialog"]:has([data-live-test-easy-apply-submit-button])',
     '[role="dialog"]:has([id*="easyApplyFormElement"])',
+    EASY_APPLY_REDESIGNED_DIALOG,
 )
+
+
+def _css_string(value: str) -> str:
+    """``value`` as a quoted CSS string.
+
+    JSON's quoting is CSS's for quotes and backslashes, but not for what it
+    escapes as `\\uXXXX`, which CSS reads as the letter u. The redesigned
+    dialog's ids are React's `«r8»`, so they go through as they are.
+    """
+    return json.dumps(value, ensure_ascii=False)
 
 
 def easy_apply_control_selector(control_id: str) -> str:
@@ -541,7 +770,7 @@ def easy_apply_control_selector(control_id: str) -> str:
     CSS locators pierce open shadow roots on their own, which is how this
     reaches a dialog the document's own `querySelector` never sees.
     """
-    inside = f"[id={json.dumps(control_id)}]"
+    inside = f"[id={_css_string(control_id)}]"
     return ", ".join(f"{part} {inside}" for part in _EASY_APPLY_DIALOG_PARTS)
 
 
@@ -554,7 +783,7 @@ EASY_APPLY_FOLLOW_SELECTOR = ", ".join(
 
 def easy_apply_label_selector(control_id: str) -> str:
     """A selector for the label that stands in for one control of the dialog."""
-    inside = f"label[for={json.dumps(control_id)}]"
+    inside = f"label[for={_css_string(control_id)}]"
     return ", ".join(f"{part} {inside}" for part in _EASY_APPLY_DIALOG_PARTS)
 
 
@@ -572,7 +801,7 @@ def easy_apply_option_selector(list_id: str | None) -> str:
     one.
     """
     if list_id:
-        return f'[id={json.dumps(list_id)}] [role="option"]:visible'
+        return f'[id={_css_string(list_id)}] [role="option"]:visible'
     return '[role="listbox"] [role="option"]:visible'
 
 
@@ -585,6 +814,9 @@ EASY_APPLY_OPTION_TEXT_JS = r"""(nodes) => nodes.map((node) => {
     return (copy.textContent || '').replace(/\s+/g, ' ').trim();
 })"""
 
+
+# The redesigned dialog's radio or checkbox wrapper, from its input.
+_CHOICE_WRAPPER = 'xpath=ancestor::*[@role="radio" or @role="checkbox"][1]'
 
 _EASY_APPLY_OPEN_TIMEOUT = 10.0
 _EASY_APPLY_STEP_TIMEOUT = 8.0
@@ -602,7 +834,9 @@ _EASY_APPLY_DISCARD_TIMEOUT = 5.0
 # Discard click and the wait for the dialog to go, with room for the reads
 # between them.
 _EASY_APPLY_CLOSE_GRACE = 4 * _EASY_APPLY_DISCARD_TIMEOUT
-_EASY_APPLY_MAX_STEPS = 8
+# A guard against a dialog that never ends, not a form size: the redesigned
+# dialog puts one question per page, and a live form ran to ten.
+_EASY_APPLY_MAX_STEPS = 20
 # How long a typeahead's list gets to arrive. It is a round trip to LinkedIn
 # behind a debounce, so longer than setting a control and shorter than a step.
 _EASY_APPLY_SUGGEST_TIMEOUT = 8.0
@@ -804,6 +1038,16 @@ def _step_identity(step: dict[str, Any]) -> tuple[str, Any]:
     because it types nothing; a walk that answers cannot.
     """
     return step["heading"], step["progress"]
+
+
+def _reaches_submit(step: dict[str, Any]) -> bool:
+    """Whether ``step``, a page with nothing after it, can be sent from.
+
+    The old dialog's Submit is found by its attribute when it is clicked. The
+    redesigned one has none, so its last page has to say for certain that the
+    footer's last button is Submit, or the form is not complete.
+    """
+    return not step.get("redesigned") or bool(step.get("submit"))
 
 
 def _kept_step(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
@@ -1073,9 +1317,12 @@ def plan_easy_apply_step(
     step does not carry is left for another step to claim; what becomes of one
     no step claims is the walk's to decide, once every step has been seen.
 
-    An empty typeahead no answer names refuses here rather than at the end of
-    the step, because no prefill means there is nothing to keep and LinkedIn
-    will not take the step without it. Naming it is what makes it answerable.
+    An empty required typeahead no answer names refuses here rather than at
+    the end of the step, because no prefill means there is nothing to keep and
+    LinkedIn will not take the step without it. Naming it is what makes it
+    answerable. An optional one is left empty: the redesigned dialog's
+    location field reads empty while LinkedIn holds the profile's own place
+    behind it, and shows that place on its review page.
 
     Picks come back first. Every other answer is resolved before the first one
     is carried out, so a refusal cannot leave a half-filled step; a pick only
@@ -1087,6 +1334,7 @@ def plan_easy_apply_step(
     for field in step["fields"]:
         if (
             field["type"] == "typeahead"
+            and field["required"]
             and not field.get("value")
             and field["label"] not in answers
         ):
@@ -1236,7 +1484,7 @@ class JobPageReader:
 
         steps: list[dict[str, Any]] = []
         try:
-            complete = await self._walk_easy_apply(job_id, steps)
+            complete = await self._walk_easy_apply(job_id, text, steps)
         except asyncio.CancelledError:
             # A cancel can land between the click on Easy Apply and the dialog
             # rendering, and the click goes on without the task that sent it.
@@ -1249,13 +1497,27 @@ class JobPageReader:
         discarded = await self._close_easy_apply()
         return EasyApplyFormRead("easy_apply", tuple(steps), complete, discarded)
 
-    async def _walk_easy_apply(self, job_id: str, steps: list[dict[str, Any]]) -> bool:
-        """Open the dialog and read its steps into ``steps``; True when all were read."""
+    async def _open_easy_apply(self, job_id: str, text: JobApplyTextTable) -> None:
+        """Click this posting's Easy Apply and wait for its dialog.
+
+        The anchor is found by its URL. The button is marked in the page by the
+        read that finds it, and the mark is what gets clicked, as with the
+        external Apply.
+        """
         page = self._session.page
         route = page.locator(f'main a[href*="/jobs/view/{job_id}/apply"]')
-        if not await route.count():
-            raise RuntimeError(EASY_APPLY_BUTTON_UNREAD)
-        await route.first.click(timeout=5000)
+        if await route.count():
+            await route.first.click(timeout=5000)
+        else:
+            opts = {
+                "easyApplyLabel": text.easy_apply_label,
+                "descriptionHeadings": list(text.description_headings),
+            }
+            if not await page.evaluate(MARK_EASY_APPLY_JS, opts):
+                raise RuntimeError("The Easy Apply control is gone from the posting")
+            await page.locator(f"main button[{EASY_APPLY_MARK}]").first.click(
+                timeout=5000
+            )
         try:
             await page.wait_for_function(
                 EASY_APPLY_OPEN_JS, timeout=_EASY_APPLY_OPEN_TIMEOUT * 1000
@@ -1263,18 +1525,56 @@ class JobPageReader:
         except PlaywrightTimeoutError:
             raise RuntimeError("The Easy Apply dialog did not open") from None
 
+    async def _click_easy_apply_next(self, step: dict[str, Any]) -> None:
+        """Move the dialog on from ``step``, which has a step after it.
+
+        The old dialog's Next is found by its attribute: a one-step form holds
+        Submit in the same footer slot. The redesigned one names neither, and
+        its Next is the footer's last button on a step whose progress is short
+        of 100, which ``step["next"]`` already stands for.
+        """
+        page = self._session.page
+        if not step.get("redesigned"):
+            await page.locator(EASY_APPLY_NEXT_SELECTOR).click(timeout=5000)
+            return
+        await self._dismiss_easy_apply_toasts()
+        await (
+            page.locator(EASY_APPLY_REDESIGNED_DIALOG)
+            .locator("footer button")
+            .last.click(timeout=5000)
+        )
+
+    async def _dismiss_easy_apply_toasts(self) -> None:
+        """Close the redesigned dialog's notifications.
+
+        One follows an upload, sits over the footer and takes the click meant
+        for Next, and it was still up ten seconds later when measured.
+        """
+        page = self._session.page
+        toasts = page.locator(EASY_APPLY_REDESIGNED_DIALOG).locator(
+            '[role="alert"] button'
+        )
+        for _ in range(await toasts.count()):
+            with suppress(PlaywrightTimeoutError):
+                await toasts.first.click(timeout=_EASY_APPLY_SET_TIMEOUT * 1000)
+
+    async def _walk_easy_apply(
+        self, job_id: str, text: JobApplyTextTable, steps: list[dict[str, Any]]
+    ) -> bool:
+        """Open the dialog and read its steps into ``steps``; True when all were read."""
+        await self._open_easy_apply(job_id, text)
+
         step = await self._read_easy_apply_step(None)
         while True:
             # Nothing has been asked of this step yet, so nothing on it is an
             # answer to a click.
             steps.append(_public_step(_unrefused_step(step)))
             if not step["next"]:
-                return True
+                return _reaches_submit(step)
             if len(steps) >= _EASY_APPLY_MAX_STEPS:
                 return False
-            # The only control ever clicked in the dialog. Found by its
-            # attribute: a one-step form holds Submit in the same footer slot.
-            await page.locator(EASY_APPLY_NEXT_SELECTOR).click(timeout=5000)
+            # The only control ever clicked in the dialog.
+            await self._click_easy_apply_next(step)
             after = await self._read_easy_apply_step(step)
             if after["signature"] == step["signature"]:
                 # Refused: the same step, now carrying LinkedIn's errors.
@@ -1354,17 +1654,7 @@ class JobPageReader:
         follow_company: bool,
     ) -> _WalkOutcome:
         """Open the dialog, answer it step by step, and end on the last one."""
-        page = self._session.page
-        route = page.locator(f'main a[href*="/jobs/view/{job_id}/apply"]')
-        if not await route.count():
-            raise RuntimeError(EASY_APPLY_BUTTON_UNREAD)
-        await route.first.click(timeout=5000)
-        try:
-            await page.wait_for_function(
-                EASY_APPLY_OPEN_JS, timeout=_EASY_APPLY_OPEN_TIMEOUT * 1000
-            )
-        except PlaywrightTimeoutError:
-            raise RuntimeError("The Easy Apply dialog did not open") from None
+        await self._open_easy_apply(job_id, text)
 
         used: set[str] = set()
         step = await self._read_easy_apply_step(None)
@@ -1388,7 +1678,7 @@ class JobPageReader:
                 break
             if len(steps) >= _EASY_APPLY_MAX_STEPS:
                 return _WalkOutcome(complete=False)
-            await page.locator(EASY_APPLY_NEXT_SELECTOR).click(timeout=5000)
+            await self._click_easy_apply_next(step)
             after = await self._read_easy_apply_step(step)
             if _step_identity(after) == _step_identity(step):
                 # Refused, or standing still and saying nothing about why. A
@@ -1402,11 +1692,15 @@ class JobPageReader:
         # is a stale answers file, and this is the last moment to say so: the
         # draft is still discardable and nothing has been sent.
         refuse_unused_easy_apply_answers(answers, used)
+        # Before anything else is touched, and whether or not this run sends:
+        # a rehearsal that passes where the send would refuse proves nothing.
+        if not _reaches_submit(step):
+            raise RuntimeError(EASY_APPLY_SUBMIT_UNKNOWN)
 
         follow = await self._set_follow_company(follow_company)
         if not confirm_submit:
             return _WalkOutcome(complete=True, follow=follow)
-        confirmation = await self._click_easy_apply_submit(text)
+        confirmation = await self._click_easy_apply_submit(text, step)
         return _WalkOutcome(
             complete=True, submitted=True, follow=follow, confirmation=confirmation
         )
@@ -1437,7 +1731,13 @@ class JobPageReader:
                 name
                 for name in names
                 if not any(
-                    _names_file(field["label"], name) for field in step["fields"]
+                    _names_file(field["label"], name)
+                    # The redesigned dialog names it on a radio it checks.
+                    or any(
+                        _names_file(picked, name)
+                        for picked in field.get("selected") or []
+                    )
+                    for field in step["fields"]
                 )
             )
             if not missing:
@@ -1489,6 +1789,10 @@ class JobPageReader:
         """
         page = self._session.page
         timeout = _EASY_APPLY_SET_TIMEOUT * 1000
+        if box.get("wrapped") and box["id"]:
+            control = page.locator(easy_apply_control_selector(box["id"])).first
+            await control.locator(_CHOICE_WRAPPER).click(timeout=timeout)
+            return
         label = page.locator(easy_apply_label_selector(box["id"])).first
         if attempt and box["labelled"]:
             await label.click(timeout=timeout)
@@ -1509,18 +1813,31 @@ class JobPageReader:
         else:
             await control.check(timeout=timeout)
 
-    async def _click_easy_apply_submit(self, text: JobApplyTextTable) -> str:
-        """Send the application; answers with what LinkedIn showed afterwards.
+    async def _click_easy_apply_submit(
+        self, text: JobApplyTextTable, step: dict[str, Any]
+    ) -> str:
+        """Send the application from ``step``, the last one; answers with what
+        LinkedIn showed afterwards.
 
         The one click that cannot be taken back. A dialog still holding the
         form after it is a submission that did not happen, and it is raised
         rather than reported, so that nothing downstream records an application
         on the strength of a click alone.
+
+        The redesigned dialog's Submit carries nothing to find it by. It is the
+        footer's last button where ``step["submit"]`` says so, and on no other
+        page: anywhere else the same slot holds Next or Review.
         """
         page = self._session.page
-        await page.locator(EASY_APPLY_SUBMIT_SELECTOR).first.click(
-            timeout=_EASY_APPLY_SET_TIMEOUT * 1000
-        )
+        timeout = _EASY_APPLY_SET_TIMEOUT * 1000
+        if step.get("redesigned"):
+            if not _reaches_submit(step):
+                raise RuntimeError(EASY_APPLY_SUBMIT_UNKNOWN)
+            await self._dismiss_easy_apply_toasts()
+            submit = page.locator(EASY_APPLY_REDESIGNED_DIALOG).locator("footer button")
+            await submit.last.click(timeout=timeout)
+        else:
+            await page.locator(EASY_APPLY_SUBMIT_SELECTOR).first.click(timeout=timeout)
         try:
             await page.wait_for_function(
                 EASY_APPLY_CLOSED_JS, timeout=_EASY_APPLY_SUBMIT_TIMEOUT * 1000
@@ -1607,10 +1924,26 @@ class JobPageReader:
                 )
             elif edit.action == "select":
                 await control.select_option(label=edit.value, timeout=timeout)
-            elif edit.action == "check":
-                await control.check(timeout=timeout)
-            elif edit.action == "uncheck":
-                await control.uncheck(timeout=timeout)
+            elif edit.action in ("check", "uncheck"):
+                checked = edit.action == "check"
+                if step.get("redesigned"):
+                    await self._set_redesigned_choice(
+                        by_control[edit.control_id], edit.control_id, checked
+                    )
+                elif checked:
+                    await control.check(timeout=timeout)
+                else:
+                    await control.uncheck(timeout=timeout)
+            elif edit.control_id == EASY_APPLY_UPLOAD_ID:
+                # The redesigned dialog has no file input until its upload
+                # button is clicked, and then only one outside the dialog, in
+                # the body, that the click opens a chooser from.
+                button = page.locator(
+                    f"{EASY_APPLY_REDESIGNED_DIALOG} button[{EASY_APPLY_UPLOAD_MARK}]"
+                )
+                async with page.expect_file_chooser(timeout=timeout) as chooser:
+                    await button.first.click(timeout=timeout)
+                await (await chooser.value).set_files(edit.value, timeout=timeout)
             else:
                 # The one control set while invisible: LinkedIn hides the file
                 # input behind an upload button, and an upload is the one thing
@@ -1619,6 +1952,49 @@ class JobPageReader:
         return used, {
             Path(edit.value).name for edit in edits if edit.action == "upload"
         }
+
+    async def _set_redesigned_choice(
+        self, field: dict[str, Any], control_id: str, checked: bool
+    ) -> None:
+        """Leave one option of the redesigned dialog's ``field`` as ``checked``
+        asks, the option ``control_id`` stood for when the step was read.
+
+        A radio or checkbox in a `role="radio"` or `role="checkbox"` wrapper
+        has `tabindex="-1"` on the input, and `check` timed out on it when
+        measured while a click on the wrapper took. One with no wrapper is not
+        visible at all, and takes the click on its `<label for>`. The click re-mounts the
+        input under React's next id, so an id read before it names nothing
+        after it, and one read before an earlier click may name nothing
+        already. The option is therefore found by its label in a fresh read,
+        both to click it and to confirm the click took.
+        """
+        page = self._session.page
+        label = field["label"]
+        option = field["options"][field["ids"].index(control_id)]
+
+        async def current() -> dict[str, Any]:
+            step = await page.evaluate(EASY_APPLY_STEP_JS, _EASY_APPLY_MAX_OPTIONS)
+            for candidate in (step or {}).get("fields") or []:
+                if candidate["label"] == label and option in candidate["options"]:
+                    return candidate
+            raise RuntimeError(f"The Easy Apply field {label!r} is gone")
+
+        now = await current()
+        if (option in now["selected"]) == checked:
+            return
+        current_id = now["ids"][now["options"].index(option)]
+        control = page.locator(easy_apply_control_selector(current_id)).first
+        target = control.locator(_CHOICE_WRAPPER)
+        if not await target.count():
+            target = page.locator(easy_apply_label_selector(current_id)).first
+        await target.click(timeout=_EASY_APPLY_SET_TIMEOUT * 1000)
+        deadline = self._session.monotonic() + _EASY_APPLY_SET_TIMEOUT
+        while (option in (await current())["selected"]) != checked:
+            if self._session.monotonic() >= deadline:
+                raise RuntimeError(
+                    f"The Easy Apply field {label!r} did not take its click"
+                )
+            await self._session.delay(_APPLY_POLL)
 
     async def _pick_easy_apply_suggestion(
         self, field: dict[str, Any], control: Locator, answer: str
