@@ -823,6 +823,50 @@ class BrowserManager:
         self._page_crashed = True
         logger.warning("The browser page crashed; the next tool call shuts it down")
 
+    async def renew_page(self) -> bool:
+        """Replace :attr:`page` with a fresh tab and close the old one.
+
+        A tab keeps its renderer process for as long as it lives, and a
+        renderer gives little of what a LinkedIn page took back to the system
+        when the tab navigates on. Measured in the server's own image against
+        a page that loads 300 list rows: one tab reading it six times held
+        490 to 725 MB of renderer memory between reads, while a tab replaced
+        after each read held 175 MB. In a long-running server that stays busy,
+        the idle close never comes, and the container's memory limit did. A
+        new tab gets a new renderer and the old one exits with its tab.
+
+        The new tab exists before the old one closes, because a context left
+        with no page may take Chromium down with it. Returns whether the old
+        tab was closed; when it would not close in time it is left to the
+        browser's own teardown, and the new tab is used regardless, since a
+        renderer too busy to close is the one no call should land on again.
+        """
+        if self._context is None or self._page is None:
+            return False
+        old = self._page
+        if self._windowless:
+            # Creates the hidden page first and closes *old* itself.
+            self._page = await open_hidden_page(self._context, old)
+            closed = old.is_closed()
+        else:
+            self._page = await self._context.new_page()
+            closed = False
+        self._page_crashed = False
+        self._page.on("crash", self._note_page_crash)
+        watch_responses(self._page)
+        if not closed:
+            try:
+                await asyncio.wait_for(old.close(), timeout=_CLEANUP_TIMEOUT_SECONDS)
+                closed = True
+            except TimeoutError:
+                logger.warning(
+                    "The previous tab did not close within %ss; using a new one",
+                    _CLEANUP_TIMEOUT_SECONDS,
+                )
+            except Exception as exc:
+                logger.warning("Could not close the previous tab: %s", exc)
+        return closed
+
     @property
     def context(self) -> BrowserContext:
         if not self._context:

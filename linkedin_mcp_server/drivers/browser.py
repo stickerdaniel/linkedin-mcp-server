@@ -1148,6 +1148,41 @@ def note_call_started() -> None:
     _calls_in_flight += 1
 
 
+#: The whole renewal, both tabs included. ``renew_page`` bounds the old tab's
+#: close itself; this also bounds opening the new one on a wedged browser.
+_RENEW_TAB_TIMEOUT_SECONDS = 20.0
+
+
+async def renew_tab_after_call() -> bool:
+    """Give the next tool call a fresh tab, so no renderer outlives one call.
+
+    Called by the tool middleware while the call still counts as in flight,
+    so the idle and handoff closes cannot run beside it, and under the
+    lifecycle lock, so no other close or launch can either. A browser that is
+    gone or crashed is left alone: the next call's own checks replace it.
+
+    A cancel is held back until the renewal ends, because the caller runs this
+    in a ``finally`` that still has the lease to release; it returns whether
+    one arrived, for the caller to raise once that is done. Never raises
+    otherwise; a renewal that fails leaves the old tab in place.
+    """
+
+    async def renew() -> None:
+        async with _browser_lifecycle_lock:
+            browser = _browser
+            if browser is None or browser.page_crashed:
+                return
+            try:
+                await asyncio.wait_for(
+                    browser.renew_page(), timeout=_RENEW_TAB_TIMEOUT_SECONDS
+                )
+            except Exception:
+                logger.warning("Could not renew the browser tab", exc_info=True)
+
+    _, cancelled = await await_deferring_cancels(renew())
+    return cancelled
+
+
 def note_activity() -> None:
     """Record that a tool call just finished, for the idle timer."""
     global _last_activity, _calls_in_flight
