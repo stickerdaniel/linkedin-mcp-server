@@ -40,7 +40,8 @@ from linkedin_mcp_server.core.destination import (
     linkedin_handle,
     raise_if_off_linkedin,
 )
-from linkedin_mcp_server.core.exceptions import OffLinkedInLandingError
+from linkedin_mcp_server.config import get_config
+from linkedin_mcp_server.core.exceptions import OffLinkedInLandingError, PageReadError
 import linkedin_mcp_server.linkedin.connection as connection
 from linkedin_mcp_server.linkedin.connection import ActionSignals
 from linkedin_mcp_server.linkedin.identifiers import (
@@ -393,7 +394,6 @@ MENU_LABELS_JS = (
 )
 
 
-
 # Incoming invitations (measured live 2026-11-26). A profile with an incoming
 # invitation shows Accept and Ignore in its top card, labelled
 # "Accept NAME's request to connect" / "Ignore NAME's request to connect",
@@ -484,6 +484,23 @@ INCOMING_TOP_CARD_JS = (
 })
 """
 )
+
+#: One page script on the invitation manager. A list read runs dozens of
+#: them, and a renderer busy with a long list can leave one unanswered, which
+#: the driver would wait on until the tool timeout cut the whole call off with
+#: nothing to say. Long enough for a row scan of a few hundred rows.
+_MANAGER_SCRIPT_SECONDS = 20.0
+#: Kept back from the tool timeout by every search of the invitation manager:
+#: the profile reads and checks around it have to fit too.
+_MANAGER_RESERVE_SECONDS = 40.0
+
+
+def invitation_manager_budget() -> float:
+    """Seconds a call may spend in the invitation manager, from the tool timeout."""
+    return max(
+        30.0, get_config().server.tool_timeout_seconds - _MANAGER_RESERVE_SECONDS
+    )
+
 
 RECEIVED_INVITATIONS_URL = (
     "https://www.linkedin.com/mynetwork/invitation-manager/received/"
@@ -617,7 +634,6 @@ COUNT_RECEIVED_JS = (
 )
 
 
-
 @dataclass(frozen=True)
 class InvitationButtons:
     """One incoming invitation's Accept / Ignore pair as a page shows it.
@@ -646,6 +662,7 @@ class InvitationButtons:
             accept=str(data.get("accept") or ""),
             ignore=str(data.get("ignore") or ""),
         )
+
 
 def invitation_sent_at(urn: str) -> str | None:
     """When an invitation was created, from its URN, as ISO 8601 UTC.
@@ -1027,33 +1044,58 @@ class ConnectionActions:
             data = None
         return InvitationButtons.from_page(data)
 
-    async def _open_received_invitations(self) -> bool:
+    async def _on_manager(self, script: str, arg: Any = None) -> Any:
+        """Run *script* on the invitation manager, bounded.
+
+        Raises:
+            PageReadError: when the page did not answer in time.
+        """
+        try:
+            return await asyncio.wait_for(
+                self._session.run_on_linkedin(script, arg),
+                timeout=_MANAGER_SCRIPT_SECONDS,
+            )
+        except TimeoutError:
+            raise PageReadError(
+                "The invitation manager stopped responding "
+                f"(no answer within {_MANAGER_SCRIPT_SECONDS:.0f}s). Nothing was "
+                "clicked; try again."
+            ) from None
+
+    async def _open_received_invitations(self, *, deadline: float) -> bool:
         """Open the received-invitations manager; True once a row is shown."""
-        await self._navigator._navigate_to_page(RECEIVED_INVITATIONS_URL)
+        await self._navigator._navigate_to_page(
+            RECEIVED_INVITATIONS_URL, deadline=deadline
+        )
         try:
             await self._session.page.wait_for_selector(
-                _RECEIVED_ROW_SELECTOR, timeout=10000
+                _RECEIVED_ROW_SELECTOR,
+                timeout=max(1000, min(10000, (deadline - time.monotonic()) * 1000)),
             )
             return True
         except PlaywrightTimeoutError:
             return False
 
     async def _read_received_rows(self) -> dict[str, Any]:
-        data = await self._session.run_on_linkedin(RECEIVED_ROWS_JS)
+        data = await self._on_manager(RECEIVED_ROWS_JS)
         if not isinstance(data, dict):
             return {"rows": [], "total": None}
         rows = [r for r in data.get("rows") or [] if isinstance(r, dict)]
         return {"rows": rows, "total": data.get("total")}
 
-    async def _load_more_received(self, loaded: int, *, wait: float = 3.0) -> int:
-        """Scroll the list's end into view and wait up to ``wait`` seconds for
-        more rows. Returns the number of rows loaded afterwards."""
-        await self._session.run_on_linkedin(SCROLL_RECEIVED_JS)
-        end = time.monotonic() + wait
+    async def _load_more_received(
+        self, loaded: int, *, deadline: float, wait: float = 3.0
+    ) -> int:
+        """Scroll the list's end into view and wait up to ``wait`` seconds, and
+        never past *deadline*, for more rows. Returns the number of rows
+        loaded afterwards."""
+        await self._on_manager(SCROLL_RECEIVED_JS)
+        end = min(time.monotonic() + wait, deadline)
         count = loaded
         while time.monotonic() < end:
             await asyncio.sleep(0.3)
-            count = int(await self._session.run_on_linkedin(COUNT_RECEIVED_JS) or 0)
+            answer = await self._on_manager(COUNT_RECEIVED_JS)
+            count = answer if isinstance(answer, int) else loaded
             if count > loaded:
                 break
         return count
@@ -1066,13 +1108,18 @@ class ConnectionActions:
         deadline: float,
     ) -> InvitationButtons:
         """Find ``username``'s row in the received-invitations manager, loading
-        more rows until it shows up or the list ends; click its Accept or
-        Ignore if asked."""
-        if not await self._open_received_invitations():
-            return InvitationButtons()
+        more rows until it shows up, the list ends or *deadline* passes; click
+        its Accept or Ignore if asked.
+
+        A list that never showed a row says nothing about this member unless
+        LinkedIn's own count says the list is empty, so it answers
+        ``complete=False`` rather than "not there"."""
+        if not await self._open_received_invitations(deadline=deadline):
+            data = await self._read_received_rows()
+            return InvitationButtons(complete=data["total"] == 0)
         stalls = 0
         while True:
-            data = await self._session.run_on_linkedin(
+            data = await self._on_manager(
                 RECEIVED_ROW_ACTION_JS, {"username": username, "click": click}
             )
             row = InvitationButtons.from_page(data)
@@ -1081,7 +1128,7 @@ class ConnectionActions:
             if time.monotonic() > deadline:
                 return InvitationButtons(complete=False)
             loaded = int(data.get("rows") or 0) if isinstance(data, dict) else 0
-            if await self._load_more_received(loaded) > loaded:
+            if await self._load_more_received(loaded, deadline=deadline) > loaded:
                 stalls = 0
             else:
                 stalls += 1
@@ -1116,7 +1163,9 @@ class ConnectionActions:
             accepted_via = "profile"
         else:
             row = await self._incoming_in_manager(
-                username, click="accept", deadline=time.monotonic() + 60
+                username,
+                click="accept",
+                deadline=time.monotonic() + invitation_manager_budget(),
             )
             if row.clicked:
                 accepted_via = "invitation_manager"
@@ -1211,7 +1260,9 @@ class ConnectionActions:
                 )
 
         row = await self._incoming_in_manager(
-            username, click=click, deadline=time.monotonic() + 100
+            username,
+            click=click,
+            deadline=time.monotonic() + invitation_manager_budget(),
         )
         if not row.found:
             if not row.complete:
@@ -1243,7 +1294,7 @@ class ConnectionActions:
             )
         for attempt in range(3):
             await asyncio.sleep(2.5 if not attempt else 3.0)
-            again = await self._session.run_on_linkedin(
+            again = await self._on_manager(
                 RECEIVED_ROW_ACTION_JS, {"username": username, "click": None}
             )
             if not (isinstance(again, dict) and again.get("usable")):
@@ -1263,16 +1314,18 @@ class ConnectionActions:
         self,
         *,
         max_invitations: int | None = None,
-        budget_seconds: float = 150.0,
+        budget_seconds: float | None = None,
     ) -> dict[str, Any]:
         """Read the received-invitations manager, loading rows to the end.
 
         Read-only: scrolls and reads, clicks nothing. ``complete`` is False
         when ``max_invitations`` or the time budget stopped it first.
         """
+        if budget_seconds is None:
+            budget_seconds = invitation_manager_budget()
         deadline = time.monotonic() + budget_seconds
         url = RECEIVED_INVITATIONS_URL
-        loaded_any = await self._open_received_invitations()
+        loaded_any = await self._open_received_invitations(deadline=deadline)
         seen: dict[str, dict[str, Any]] = {}
         total = None
         complete = False
@@ -1291,7 +1344,7 @@ class ConnectionActions:
             if time.monotonic() > deadline:
                 break
             loaded = len(data["rows"])
-            if await self._load_more_received(loaded) > loaded:
+            if await self._load_more_received(loaded, deadline=deadline) > loaded:
                 stalls = 0
             else:
                 stalls += 1
@@ -1723,9 +1776,7 @@ class ConnectionActions:
             if opened:
                 signals = await self._read_action_signals(username)
                 try:
-                    menu = await self._session.run_on_linkedin(
-                        MENU_LABELS_JS, username
-                    )
+                    menu = await self._session.run_on_linkedin(MENU_LABELS_JS, username)
                 except OffLinkedInLandingError:
                     raise
                 except Exception:

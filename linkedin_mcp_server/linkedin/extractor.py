@@ -140,7 +140,7 @@ class LinkedInExtractor:
         self,
         *,
         max_invitations: int | None = None,
-        budget_seconds: float = 150.0,
+        budget_seconds: float | None = None,
     ) -> dict[str, Any]:
         """List the connection invitations the user has received."""
         return await self._connection.list_incoming_invitations(
