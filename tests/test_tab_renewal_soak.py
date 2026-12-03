@@ -20,7 +20,9 @@ longer; the default keeps it a regular test.
 
 from __future__ import annotations
 
+import asyncio
 import os
+import time
 import sys
 from typing import Any, cast
 from unittest.mock import MagicMock
@@ -121,6 +123,25 @@ def _renderers(marker: str) -> dict[int, int]:
     return found
 
 
+#: How long a closed tab's renderer may take to exit. The close returns once
+#: the browser has the request; the process ends on its own time, which on a
+#: loaded CI runner was long enough to be measured while still there.
+_EXIT_GRACE_SECONDS = 15.0
+
+
+async def _settled(marker: str, baseline: dict[int, int]) -> dict[int, int]:
+    """The renderers once they are back within bounds, or the last reading."""
+    deadline = time.monotonic() + _EXIT_GRACE_SECONDS
+    while True:
+        now = _renderers(marker)
+        within = len(now) <= len(baseline) and sum(now.values()) <= (
+            sum(baseline.values()) + _MARGIN_MB
+        )
+        if within or time.monotonic() >= deadline:
+            return now
+        await asyncio.sleep(0.25)
+
+
 @pytest.fixture
 async def browser(tmp_path, monkeypatch):
     launch_options, viewport = build_launch_options(BrowserConfig())
@@ -180,7 +201,7 @@ async def test_renderer_processes_and_memory_return_to_baseline_after_every_call
     for call in range(_CALLS):
         tabs_seen.add(id(browser.page))
         assert await _one_call(middleware) == _ROWS
-        now = _renderers(marker)
+        now = await _settled(marker, baseline)
         assert len(browser.context.pages) == 1, f"call {call}: tabs pile up"
         assert len(now) <= len(baseline), (
             f"call {call}: {len(now)} renderers, {len(baseline)} before any call"
