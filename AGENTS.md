@@ -260,10 +260,15 @@ jobs waiting, the maintainer approves them in one call. When the run ends,
 confirm four targets: the tag `vX.Y.Z`, the PyPI release, the Docker Hub tags
 `X.Y.Z` and `latest`, and the GitHub Release with its `.mcpb` asset.
 
+The run is the one for the bump PR's squash commit: a later push that touches
+`pyproject.toml` without a new version starts a run of its own, which skips
+both jobs.
+
 ```bash
-run=$(gh run list --workflow release.yml --limit 1 --json databaseId --jq '.[0].databaseId')
+sha=$(gh pr view <bump PR> --json mergeCommit --jq .mergeCommit.oid)
+run=$(gh run list --workflow release.yml --commit "$sha" --json databaseId --jq '.[0].databaseId')
 gh api "repos/stickerdaniel/linkedin-mcp-server/actions/runs/$run/pending_deployments" \
-  --jq '.[].environment.id' | sed 's/^/-F environment_ids[]=/' | xargs \
+  --jq '.[].environment.id' | sed 's/^/-F environment_ids[]=/' | xargs -r \
   gh api -X POST "repos/stickerdaniel/linkedin-mcp-server/actions/runs/$run/pending_deployments" \
   -f state=approved -f comment="Release $(uv version --short)"
 gh run watch "$run" --exit-status
