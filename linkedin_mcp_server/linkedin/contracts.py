@@ -236,18 +236,23 @@ def reply_action_result(
     }
 
 
-def _invalid_message_reason(message: str) -> str | None:
+def _invalid_message_reason(message: str, subject: str = "Message") -> str | None:
     if not message.strip():
-        return "Message must contain non-whitespace characters."
+        return f"{subject} must contain non-whitespace characters."
     if any(_refused_character(character) for character in message):
         # Keep the browser-side insertion contract to plain message text and
         # line breaks. Reject every other C0 control, DEL and the Unicode
         # separators before a session is acquired, so no control input can
         # reach the contenteditable surface.
-        return "Message must not contain control characters other than line breaks."
+        return f"{subject} must not contain control characters other than line breaks."
     if not normalize_message_text(message):
-        return "Message must contain non-whitespace characters."
+        return f"{subject} must contain non-whitespace characters."
     return None
+
+
+def invalid_note_reason(note: str) -> str | None:
+    """Why an invitation note would be refused, by the rules for a message."""
+    return _invalid_message_reason(note, "Note")
 
 
 def refuse_an_invalid_message(

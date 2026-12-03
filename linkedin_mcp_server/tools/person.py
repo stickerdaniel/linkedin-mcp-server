@@ -14,10 +14,14 @@ from pydantic import BeforeValidator, Field
 
 from linkedin_mcp_server.callbacks import MCPContextProgressCallback
 from linkedin_mcp_server.config.schema import DEFAULT_TOOL_TIMEOUT_SECONDS
+from linkedin_mcp_server.core.exceptions import InvalidReferenceError
 from linkedin_mcp_server.dependencies import get_ready_extractor, tool_errors
 from linkedin_mcp_server.error_handler import CodedToolError, ErrorCode
 from linkedin_mcp_server.linkedin import parse_person_sections
-from linkedin_mcp_server.linkedin.contracts import FilterValidationError
+from linkedin_mcp_server.linkedin.contracts import (
+    FilterValidationError,
+    invalid_note_reason,
+)
 from linkedin_mcp_server.linkedin.identifiers import normalize_person_identifier
 from linkedin_mcp_server.linkedin.search_urls import build_people_search_url
 
@@ -259,7 +263,9 @@ def register_person_tools(
         Args:
             linkedin_username: LinkedIn username (e.g., "stickerdaniel", "williamhgates"). A full profile URL is accepted too and is reduced to the username.
             ctx: FastMCP context for progress reporting
-            note: Optional note to include with the invitation
+            note: Optional note to include with the invitation. A note of only
+                whitespace, or with control characters other than line breaks,
+                is refused before the browser starts.
 
         Returns:
             Dict with url, status, message, and note_sent.
@@ -287,6 +293,8 @@ def register_person_tools(
             before calling again, because a repeat may invite twice.
         """
         linkedin_username = normalize_person_identifier(linkedin_username)
+        if note and (reason := invalid_note_reason(note)):
+            raise InvalidReferenceError(reason)
         extractor = await get_ready_extractor(ctx, tool_name="connect_with_person")
         logger.info(
             "Connecting with person: %s (note=%s)",
