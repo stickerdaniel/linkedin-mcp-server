@@ -197,7 +197,7 @@
                 }
               ],
               "default": null,
-              "description": "Optional note to include with the invitation"
+              "description": "Optional note to include with the invitation. A note of only\nwhitespace, or with control characters other than line breaks,\nis refused before the browser starts."
             }
           },
           "required": [
