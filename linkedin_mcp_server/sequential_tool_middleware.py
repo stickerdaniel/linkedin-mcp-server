@@ -200,7 +200,7 @@ class SequentialToolExecutionMiddleware(Middleware):
             # close or other call can reach the browser while the tab is
             # swapped. A call that timed out needs this most, since its tab
             # may be the one stuck.
-            cancelled = await renew_tab_after_call()
+            cancel = await renew_tab_after_call()
             hold_seconds = time.perf_counter() - hold_started
             logger.debug(
                 "Released browser lock for tool '%s' after %.3fs",
@@ -215,5 +215,5 @@ class SequentialToolExecutionMiddleware(Middleware):
                 await release_profile_if_idle_or_requested()
             except Exception:
                 logger.debug("Profile handoff check failed", exc_info=True)
-            if cancelled:
-                raise asyncio.CancelledError
+            if cancel is not None:
+                raise cancel

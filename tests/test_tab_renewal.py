@@ -11,6 +11,7 @@ import asyncio
 from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock
 
+import anyio
 import pytest
 
 import linkedin_mcp_server.drivers.browser as driver
@@ -112,6 +113,39 @@ async def test_a_cancel_during_renewal_waits_for_it_and_for_the_lease(held):
     assert events == ["tab renewed", "call ended", "lease released"]
 
 
+async def test_a_cancel_during_renewal_stays_the_cancel_scopes_own(held):
+    events, browser = held
+    renewing = asyncio.Event()
+    finish = asyncio.Event()
+
+    async def slow_renew() -> bool:
+        renewing.set()
+        await finish.wait()
+        events.append("tab renewed")
+        return True
+
+    browser.renew_page = slow_renew
+
+    async def call_next(_context):
+        return "ok"
+
+    with anyio.CancelScope() as scope:
+        async with anyio.create_task_group() as group:
+
+            async def cancel_once_renewing() -> None:
+                await renewing.wait()
+                asyncio.get_running_loop().call_later(0.05, finish.set)
+                scope.cancel()
+
+            group.start_soon(cancel_once_renewing)
+            await SequentialToolExecutionMiddleware().on_call_tool(
+                _context(), cast(Any, call_next)
+            )
+
+    assert scope.cancelled_caught
+    assert events == ["tab renewed", "call ended", "lease released"]
+
+
 async def test_a_crashed_browser_is_left_for_the_next_call_to_replace(held):
     events, browser = held
     browser.page_crashed = True
@@ -145,8 +179,7 @@ async def test_a_renewal_that_fails_does_not_fail_the_call(held):
     assert events == ["call ended", "lease released"]
 
 
-@pytest.mark.parametrize("windowless", [False, True])
-async def test_a_tab_that_will_not_close_is_never_used_again(monkeypatch, windowless):
+async def test_a_tab_that_will_not_close_is_never_used_again(monkeypatch):
     """The new tab is adopted before the old one's close, which can hang.
 
     The driver cuts a hanging renewal short with a timeout; if the manager
@@ -156,6 +189,7 @@ async def test_a_tab_that_will_not_close_is_never_used_again(monkeypatch, window
 
     monkeypatch.setattr(core, "_CLEANUP_TIMEOUT_SECONDS", 30)
     monkeypatch.setattr(core, "watch_responses", lambda _page: None)
+    monkeypatch.setattr(core, "unwatch_responses", lambda _page: None)
 
     async def hang() -> None:
         await asyncio.sleep(3600)
@@ -166,25 +200,75 @@ async def test_a_tab_that_will_not_close_is_never_used_again(monkeypatch, window
     new = MagicMock()
     context = MagicMock()
     context.new_page = AsyncMock(return_value=new)
-    opened: list[bool] = []
-
-    async def open_hidden(_context, startup, *, close_startup=True):
-        opened.append(close_startup)
-        if close_startup:
-            await startup.close()
-        return new
-
-    monkeypatch.setattr(core, "open_hidden_page", open_hidden)
     manager = core.BrowserManager.__new__(core.BrowserManager)
     manager._context = context
     manager._page = old
     manager._page_crashed = False
     monkeypatch.setattr(
-        core.BrowserManager, "_windowless", property(lambda _self: windowless)
+        core.BrowserManager, "_windowless", property(lambda _self: False)
     )
 
     with pytest.raises(TimeoutError):
         await asyncio.wait_for(manager.renew_page(), timeout=0.2)
 
     assert manager.page is new
-    assert opened == ([False] if windowless else [])
+
+
+async def test_a_windowless_browser_keeps_its_tab(monkeypatch):
+    from linkedin_mcp_server.core import browser as core
+
+    page = MagicMock()
+    context = MagicMock()
+    context.new_page = AsyncMock()
+    manager = core.BrowserManager.__new__(core.BrowserManager)
+    manager._context = context
+    manager._page = page
+    monkeypatch.setattr(
+        core.BrowserManager, "_windowless", property(lambda _self: True)
+    )
+
+    assert await manager.renew_page() is False
+    assert manager.page is page
+    context.new_page.assert_not_awaited()
+
+
+def test_a_retired_tab_no_longer_counts_toward_the_call():
+    from linkedin_mcp_server.core import throttle
+
+    class Page:
+        def __init__(self) -> None:
+            self.listeners: dict[str, list[Any]] = {}
+
+        def on(self, event: str, handler: Any) -> None:
+            self.listeners.setdefault(event, []).append(handler)
+
+        def remove_listener(self, event: str, handler: Any) -> None:
+            self.listeners[event].remove(handler)
+
+        def emit(self, event: str, payload: Any) -> None:
+            for handler in list(self.listeners.get(event, [])):
+                handler(payload)
+
+    def refused(url: str) -> MagicMock:
+        response = MagicMock()
+        response.status = 429
+        response.url = url
+        response.request = MagicMock()
+        response.headers = {}
+        return response
+
+    retired, current = Page(), Page()
+    throttle.watch_responses(retired)
+    throttle.watch_responses(current)
+    throttle.unwatch_responses(retired)
+
+    with throttle.browser_call_record():
+        stale = refused("https://www.linkedin.com/feed/poll")
+        retired.emit("request", stale.request)
+        retired.emit("response", stale)
+        assert throttle.throttled_count() == 0
+
+        live = refused("https://www.linkedin.com/in/someone/")
+        current.emit("request", live.request)
+        current.emit("response", live)
+        assert throttle.throttled_count() == 1

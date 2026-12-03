@@ -141,16 +141,12 @@ def attaching_to_other_targets():
                 _flag_previous = None
 
 
-async def open_hidden_page(
-    context: "BrowserContext", startup: "Page", *, close_startup: bool = True
-) -> "Page":
+async def open_hidden_page(context: "BrowserContext", startup: "Page") -> "Page":
     """Return a page with no window, and close the visible startup page.
 
     *startup* is the page Chromium opened by itself. It is closed once the
     hidden one exists, not before: closing it first would leave the context
-    with nothing and Chromium may exit. With *close_startup* false it is left
-    open, for a caller that must adopt the hidden page before a close that
-    may hang.
+    with nothing and Chromium may exit.
     """
     browser = context.browser
     if browser is None:
@@ -197,7 +193,6 @@ async def open_hidden_page(
             f"{ATTACH_TO_OTHER} set in the driver process environment."
         )
 
-    if close_startup:
-        await startup.close()
-        logger.debug("Working in a hidden target; the startup window is closed")
+    await startup.close()
+    logger.debug("Working in a hidden target; the startup window is closed")
     return hidden

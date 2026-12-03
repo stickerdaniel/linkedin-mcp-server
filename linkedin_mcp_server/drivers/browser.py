@@ -1156,7 +1156,7 @@ def note_call_started() -> None:
 _RENEW_TAB_TIMEOUT_SECONDS = 20.0
 
 
-async def renew_tab_after_call() -> bool:
+async def renew_tab_after_call() -> asyncio.CancelledError | None:
     """Give the next tool call a fresh tab, so no renderer outlives one call.
 
     Called by the tool middleware while the call still counts as in flight,
@@ -1165,9 +1165,11 @@ async def renew_tab_after_call() -> bool:
     gone or crashed is left alone: the next call's own checks replace it.
 
     A cancel is held back until the renewal ends, because the caller runs this
-    in a ``finally`` that still has the lease to release; it returns whether
-    one arrived, for the caller to raise once that is done. Never raises
-    otherwise; a renewal that fails leaves the old tab in place.
+    in a ``finally`` that still has the lease to release. The first one is
+    returned, not a flag: the caller raises that same exception once the
+    lease is settled, so a request's cancel scope still recognises it as its
+    own. Never raises otherwise; a renewal that fails leaves the old tab in
+    place.
     """
 
     async def renew() -> None:
@@ -1182,8 +1184,14 @@ async def renew_tab_after_call() -> bool:
             except Exception:
                 logger.warning("Could not renew the browser tab", exc_info=True)
 
-    _, cancelled = await await_deferring_cancels(renew())
-    return cancelled
+    renewal = asyncio.ensure_future(renew())
+    cancel: asyncio.CancelledError | None = None
+    while not renewal.done():
+        try:
+            await asyncio.shield(renewal)
+        except asyncio.CancelledError as exc:
+            cancel = cancel or exc
+    return cancel
 
 
 def note_activity() -> None:

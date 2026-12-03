@@ -43,7 +43,7 @@ from linkedin_mcp_server.process_tree import (
 )
 
 from .exceptions import NetworkError, ProxyConnectionError
-from .throttle import watch_responses
+from .throttle import unwatch_responses, watch_responses
 
 logger = logging.getLogger(__name__)
 
@@ -840,33 +840,34 @@ class BrowserManager:
         tab was closed; when it would not close in time it is left to the
         browser's own teardown, and the new tab is used regardless, since a
         renderer too busy to close is the one no call should land on again.
+
+        A windowless browser keeps its tab. Its page is a hidden target that
+        takes a browser-level session to create, and nothing here could close
+        that session or a target that failed to attach.
         """
-        if self._context is None or self._page is None:
+        if self._context is None or self._page is None or self._windowless:
             return False
         old = self._page
-        # The new tab is adopted before *old* is closed, on both paths: a close
-        # that hangs is cut short by the caller's timeout, and by then no
-        # later call may still be pointed at the tab that would not close.
-        if self._windowless:
-            self._page = await open_hidden_page(self._context, old, close_startup=False)
-        else:
-            self._page = await self._context.new_page()
-        closed = False
+        # The new tab is adopted before *old* is closed: a close that hangs is
+        # cut short by the caller's timeout, and by then no later call may
+        # still be pointed at the tab that would not close.
+        self._page = await self._context.new_page()
         self._page_crashed = False
         self._page.on("crash", self._note_page_crash)
         watch_responses(self._page)
-        if not closed:
-            try:
-                await asyncio.wait_for(old.close(), timeout=_CLEANUP_TIMEOUT_SECONDS)
-                closed = True
-            except TimeoutError:
-                logger.warning(
-                    "The previous tab did not close within %ss; using a new one",
-                    _CLEANUP_TIMEOUT_SECONDS,
-                )
-            except Exception as exc:
-                logger.warning("Could not close the previous tab: %s", exc)
-        return closed
+        unwatch_responses(old)
+        try:
+            await asyncio.wait_for(old.close(), timeout=_CLEANUP_TIMEOUT_SECONDS)
+        except TimeoutError:
+            logger.warning(
+                "The previous tab did not close within %ss; using a new one",
+                _CLEANUP_TIMEOUT_SECONDS,
+            )
+        except Exception as exc:
+            logger.warning("Could not close the previous tab: %s", exc)
+        else:
+            return True
+        return False
 
     @property
     def context(self) -> BrowserContext:
