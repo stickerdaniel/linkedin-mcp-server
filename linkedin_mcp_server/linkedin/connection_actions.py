@@ -928,7 +928,11 @@ class ConnectionActions:
             return False
 
     async def _read_top_card_labels(self, username: str) -> dict[str, bool]:
-        """Return ``{"connect", "pending"}`` read from the top card's labels."""
+        """Return ``{"connect", "pending", "read"}`` from the top card's labels.
+
+        ``read`` is False when the probe could not run or found no top card,
+        so its silence says nothing about the page.
+        """
         try:
             data = await self._session.run_on_linkedin(TOP_CARD_LABELS_JS, username)
         except OffLinkedInLandingError:
@@ -936,11 +940,13 @@ class ConnectionActions:
         except Exception:
             logger.debug("Top-card label probe failed", exc_info=True)
             data = None
+        read = isinstance(data, dict) and {"connect", "pending"} <= data.keys()
         if not isinstance(data, dict):
             data = {}
         return {
             "connect": bool(data.get("connect")),
             "pending": bool(data.get("pending")),
+            "read": read,
         }
 
     async def _read_more_menu(self, username: str) -> dict[str, bool] | None:
@@ -1157,9 +1163,11 @@ class ConnectionActions:
     ) -> dict[str, Any]:
         """Accept ``username``'s invitation and verify the connection.
 
-        On the profile's top card first (Accept found by its label; the
-        structural fingerprint when the labels cannot be read), then in the
-        invitation manager. Verified by re-reading the profile: the
+        On the profile's top card first: Accept found by its label, or the
+        structural fingerprint when the labels cannot be read. A labelled pair
+        that cannot be told apart is accepted in the invitation manager
+        instead; a fingerprint click that fails is reported, and nothing else
+        is tried, as before the redesign. Verified by re-reading the profile: the
         Accept / Ignore pair has gone and the card shows a 1st-degree
         connection (see ``_is_connected``).
         """
@@ -1167,8 +1175,9 @@ class ConnectionActions:
         accepted_via = None
         if probe.clicked:
             accepted_via = "profile"
-        elif not probe.found and await self._click_incoming_accept():
-            accepted_via = "profile"
+        elif not probe.found:
+            if await self._click_incoming_accept():
+                accepted_via = "profile"
         else:
             row = await self._incoming_in_manager(
                 username,
@@ -1183,8 +1192,7 @@ class ConnectionActions:
                 url,
                 "send_failed",
                 "The profile shows an incoming invitation, but no Accept button "
-                "could be identified on it or in the invitation manager. "
-                "Nothing was clicked.",
+                "could be identified or clicked. Nothing else was clicked.",
                 profile=page_text,
             )
         logger.info("Clicked Accept for %s via %s", username, accepted_via)
@@ -1193,7 +1201,7 @@ class ConnectionActions:
         # re-read can still render the old top card (observed live
         # 2026-06-11), so the check settles for a few seconds.
         verified_text = ""
-        for attempt in range(3):
+        for attempt in range(2):
             if attempt:
                 await asyncio.sleep(3.0)
             verified = await self._read_main_profile(username)
@@ -1739,9 +1747,14 @@ class ConnectionActions:
         connect_via: str | None = None
         # Whether a control said Pending (or the sent list has the member).
         pending_seen = False
+        # Whether the top card's labels could be read at all. Only then is
+        # the structural Pending below in doubt; a page whose labels cannot
+        # be read keeps the structural answer, as before the redesign.
+        labels_read = False
         if not signals.has_invite_anchor:
             labels = await self._read_top_card_labels(username)
             logger.info("Top-card labels for %s: %s", username, labels)
+            labels_read = labels["read"]
             if labels["pending"]:
                 state = "pending"
                 pending_seen = True
@@ -1750,7 +1763,7 @@ class ConnectionActions:
                 state = "connectable"
                 connect_via = "top_card"
 
-        if state == "pending" and not pending_seen:
+        if state == "pending" and not pending_seen and labels_read:
             # The structural Pending signal is any labelled anchor in the
             # action root, and the redesigned top card has one on every
             # profile (the notification bell). Pending is reported only when a
@@ -1909,15 +1922,23 @@ class ConnectionActions:
             await asyncio.sleep(3.0)
             retry = await self._read_main_profile(username)
             retry_signals = await self._read_action_signals(username)
+            # Connect gone is not enough on its own: a re-read that rendered
+            # nothing readable offers no Connect either. As before the
+            # redesign, only a pending or accepted invitation is evidence it
+            # landed, read structurally or from a label saying Pending.
             if not await self._connect_still_offered(
                 username, retry_signals, connect_via
+            ) and (
+                connection.detect_connection_state(retry_signals)
+                in ("pending", "already_connected")
+                or (await self._read_top_card_labels(username))["pending"]
             ):
                 verified, verified_signals = retry, retry_signals
                 still_offered = False
         verified_text = verified.get("sections", {}).get("main_profile", "")
         verified_state = connection.detect_connection_state(verified_signals)
         if (
-            verified_state != "pending"
+            verified_state == "already_connected"
             and not still_offered
             and await self._invitation_is_pending(username)
         ):
