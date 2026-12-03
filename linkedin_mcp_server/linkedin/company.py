@@ -45,6 +45,7 @@ class CompanyReader:
         company_name: str,
         requested: set[str],
         callbacks: ProgressCallback | None = None,
+        max_scrolls: int | None = None,
     ) -> dict[str, Any]:
         """Read a company profile with configurable sections.
 
@@ -61,7 +62,7 @@ class CompanyReader:
 
         requested_ordered = [
             spec
-            for spec in _company_section_specs(COMPANY_SECTIONS)
+            for spec in _company_section_specs(COMPANY_SECTIONS, max_scrolls)
             if spec.name in requested
         ]
         total = len(requested_ordered)

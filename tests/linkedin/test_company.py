@@ -183,6 +183,29 @@ class TestReadCompany:
         assert any("/jobs/" in u for u in urls)
         assert set(result["sections"]) == {"about", "posts", "jobs"}
 
+    @pytest.mark.parametrize("max_scrolls", [None, 25])
+    async def test_max_scrolls_reaches_every_section_plan(self, mock_page, max_scrolls):
+        reader = _reader(mock_page)
+        with (
+            patch.object(
+                reader._capture,
+                "capture",
+                new_callable=AsyncMock,
+                return_value=extracted("text"),
+            ) as mock_extract,
+            patch(
+                "linkedin_mcp_server.linkedin.session.asyncio.sleep",
+                new_callable=AsyncMock,
+            ),
+        ):
+            await reader.read_company(
+                "testcorp", {"about", "posts", "jobs"}, max_scrolls=max_scrolls
+            )
+
+        plans = [call.args[2] for call in mock_extract.call_args_list]
+        assert len(plans) == 3
+        assert all(plan.max_scrolls == max_scrolls for plan in plans)
+
     async def test_the_walk_follows_the_section_table_not_the_caller(self, mock_page):
         """Order comes from ``COMPANY_SECTIONS``, and the caller cannot move it.
 
