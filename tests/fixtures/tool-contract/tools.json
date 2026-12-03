@@ -777,23 +777,23 @@
       "openWorldHint": true,
       "readOnlyHint": true
     },
-    "description": "List the connection invitations the user has received and not answered.\n\nReads LinkedIn's received-invitations manager\n(linkedin.com/mynetwork/invitation-manager/received/), loading more\nrows until the end of the list. Read-only: it clicks nothing, so no\ninvitation is accepted or ignored. Takes up to about two minutes for a\nfew hundred invitations.\n\nTo act on one, only when the user says so for that person:\nconnect_with_person accepts it, ignore_incoming_invitation ignores it.",
+    "description": "List the connection invitations the user has received and not answered.\n\nReads one page of LinkedIn's received-invitations manager\n(linkedin.com/mynetwork/invitation-manager/received/), newest first.\nRead-only: it clicks nothing, so no invitation is accepted or ignored.\nThe first page answers in seconds; a page further down takes longer,\nabout a second per ten invitations before it. To see more, call again\nwith offset=next_offset.\n\nTo act on one, only when the user says so for that person:\nconnect_with_person accepts it, ignore_incoming_invitation ignores it.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
         "max_invitations": {
-          "anyOf": [
-            {
-              "maximum": 2000,
-              "minimum": 1,
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Stop after this many (newest first). Default\n(None) reads them all."
+          "default": 25,
+          "description": "Page size (default 25, at most 200).",
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "description": "How many of the newest invitations to skip (default 0).",
+          "maximum": 5000,
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "type": "object"

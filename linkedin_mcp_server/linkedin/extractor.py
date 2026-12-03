@@ -139,12 +139,15 @@ class LinkedInExtractor:
     async def list_incoming_invitations(
         self,
         *,
-        max_invitations: int | None = None,
+        max_invitations: int | None = 25,
+        offset: int = 0,
         budget_seconds: float | None = None,
     ) -> dict[str, Any]:
-        """List the connection invitations the user has received."""
+        """List one page of the connection invitations the user has received."""
         return await self._connection.list_incoming_invitations(
-            max_invitations=max_invitations, budget_seconds=budget_seconds
+            max_invitations=max_invitations,
+            offset=offset,
+            budget_seconds=budget_seconds,
         )
 
     async def ignore_incoming_invitation(

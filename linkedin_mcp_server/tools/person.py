@@ -328,31 +328,35 @@ def register_person_tools(
     @tool_errors
     async def list_incoming_invitations(
         ctx: Context,
-        max_invitations: Annotated[int, Field(ge=1, le=2000)] | None = None,
+        max_invitations: Annotated[int, Field(ge=1, le=200)] = 25,
+        offset: Annotated[int, Field(ge=0, le=5000)] = 0,
     ) -> dict[str, Any]:
         """
         List the connection invitations the user has received and not answered.
 
-        Reads LinkedIn's received-invitations manager
-        (linkedin.com/mynetwork/invitation-manager/received/), loading more
-        rows until the end of the list. Read-only: it clicks nothing, so no
-        invitation is accepted or ignored. Takes up to about two minutes for a
-        few hundred invitations.
+        Reads one page of LinkedIn's received-invitations manager
+        (linkedin.com/mynetwork/invitation-manager/received/), newest first.
+        Read-only: it clicks nothing, so no invitation is accepted or ignored.
+        The first page answers in seconds; a page further down takes longer,
+        about a second per ten invitations before it. To see more, call again
+        with offset=next_offset.
 
         To act on one, only when the user says so for that person:
         connect_with_person accepts it, ignore_incoming_invitation ignores it.
 
         Args:
             ctx: FastMCP context for progress reporting
-            max_invitations: Stop after this many (newest first). Default
-                (None) reads them all.
+            max_invitations: Page size (default 25, at most 200).
+            offset: How many of the newest invitations to skip (default 0).
 
         Returns:
-            Dict with url, count (invitations returned),
+            Dict with url, offset, count (invitations returned), next_offset
+            (where the next page starts; None when this page reached the end),
             total_shown_by_linkedin (the number LinkedIn prints on its "All"
-            filter; it can differ from count), complete (False when the time
-            limit or max_invitations stopped the read before the end; then a
-            message says so) and invitations, newest first. Each invitation:
+            filter; it can differ from what the list holds), complete (True
+            when the end of the list was reached), message (how to get the
+            next page, or why the page is short) and invitations, newest
+            first. Each invitation:
             name, username (the /in/ identifier, None for an invitation that
             is not from a person), profile_url, headline, mutual_connections,
             message (the note the sender wrote, or None), sent_at (ISO 8601
@@ -362,12 +366,15 @@ def register_person_tools(
         extractor = await get_ready_extractor(
             ctx, tool_name="list_incoming_invitations"
         )
-        logger.info("Listing incoming invitations (max=%s)", max_invitations)
+        logger.info(
+            "Listing incoming invitations (max=%s, offset=%s)", max_invitations, offset
+        )
         await ctx.report_progress(
             progress=0, total=100, message="Reading received invitations"
         )
         result = await extractor.list_incoming_invitations(
             max_invitations=max_invitations,
+            offset=offset,
             budget_seconds=max(30.0, tool_timeout - 40.0),
         )
         await ctx.report_progress(progress=100, total=100, message="Complete")

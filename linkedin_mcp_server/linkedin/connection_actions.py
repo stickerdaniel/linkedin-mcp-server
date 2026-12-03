@@ -502,6 +502,14 @@ def invitation_manager_budget() -> float:
     )
 
 
+#: Invitations one list call returns unless asked for more. The manager loads
+#: ten rows per scroll and a long list costs about a second per scroll, so a
+#: page of this size answers in seconds where the whole list of a few hundred
+#: took a minute and a quarter of a megabyte, long enough for a client to give
+#: up on it.
+DEFAULT_INVITATION_PAGE = 25
+
+
 RECEIVED_INVITATIONS_URL = (
     "https://www.linkedin.com/mynetwork/invitation-manager/received/"
 )
@@ -1313,16 +1321,22 @@ class ConnectionActions:
     async def list_incoming_invitations(
         self,
         *,
-        max_invitations: int | None = None,
+        max_invitations: int | None = DEFAULT_INVITATION_PAGE,
+        offset: int = 0,
         budget_seconds: float | None = None,
     ) -> dict[str, Any]:
-        """Read the received-invitations manager, loading rows to the end.
+        """Read one page of the received-invitations manager, newest first.
 
-        Read-only: scrolls and reads, clicks nothing. ``complete`` is False
-        when ``max_invitations`` or the time budget stopped it first.
+        Loads rows only until ``offset + max_invitations`` are on the page (all
+        of them when ``max_invitations`` is None), so the first page costs a
+        few seconds however long the list is. Read-only: scrolls and reads,
+        clicks nothing. ``complete`` says the list's end was reached;
+        ``next_offset`` is where the next page starts, or None at the end.
         """
         if budget_seconds is None:
             budget_seconds = invitation_manager_budget()
+        offset = max(0, offset)
+        wanted = None if max_invitations is None else offset + max_invitations
         deadline = time.monotonic() + budget_seconds
         url = RECEIVED_INVITATIONS_URL
         loaded_any = await self._open_received_invitations(deadline=deadline)
@@ -1339,7 +1353,7 @@ class ConnectionActions:
             if not loaded_any:
                 complete = total == 0
                 break
-            if max_invitations and len(seen) >= max_invitations:
+            if wanted is not None and len(seen) > wanted:
                 break
             if time.monotonic() > deadline:
                 break
@@ -1352,8 +1366,11 @@ class ConnectionActions:
                     complete = True
                     break
 
+        rows = list(seen.values())
+        page = rows[offset:wanted]
+        more = len(rows) > (wanted if wanted is not None else len(rows)) or not complete
         invitations = []
-        for row in list(seen.values())[: max_invitations or None]:
+        for row in page:
             urn = str(row.get("urn") or "")
             member = row.get("username") or None
             invitations.append(
@@ -1370,9 +1387,12 @@ class ConnectionActions:
                     "invitation_id": urn.rsplit(":", 1)[-1] or None,
                 }
             )
+        next_offset = offset + len(invitations) if more and invitations else None
         result: dict[str, Any] = {
             "url": url,
+            "offset": offset,
             "count": len(invitations),
+            "next_offset": next_offset,
             "total_shown_by_linkedin": total,
             "complete": complete,
             "invitations": invitations,
@@ -1382,12 +1402,16 @@ class ConnectionActions:
                 "The invitation list did not load (no rows appeared); the "
                 "result may be incomplete."
             )
-        elif not complete:
-            reached_max = bool(max_invitations and len(seen) >= max_invitations)
+        elif not complete and (wanted is None or len(rows) < wanted):
             result["message"] = (
-                "Stopped before the end of the list ("
-                + ("max_invitations reached" if reached_max else "time limit")
-                + "); these are the newest invitations."
+                "Stopped at the time limit before this page was full; "
+                f"call again with offset={next_offset} for the rest."
+                if next_offset is not None
+                else "Stopped at the time limit before reaching this page."
+            )
+        elif next_offset is not None:
+            result["message"] = (
+                f"More invitations follow; call again with offset={next_offset}."
             )
         return result
 

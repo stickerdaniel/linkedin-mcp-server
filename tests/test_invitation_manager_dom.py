@@ -117,9 +117,12 @@ async def test_the_whole_list_is_read_to_its_end(manager):
     page, served = manager
     served["html"] = manager_page(47)
 
-    result = await _actions(page).list_incoming_invitations(budget_seconds=60)
+    result = await _actions(page).list_incoming_invitations(
+        max_invitations=None, budget_seconds=60
+    )
 
     assert result["complete"] is True
+    assert result["next_offset"] is None
     assert result["count"] == 47
     assert result["total_shown_by_linkedin"] == 47
     first = result["invitations"][0]
@@ -139,7 +142,8 @@ async def test_a_capped_read_stops_and_says_so(manager):
 
     assert result["count"] == 15
     assert result["complete"] is False
-    assert "max_invitations" in result["message"]
+    assert result["next_offset"] == 15
+    assert "offset=15" in result["message"]
 
 
 async def test_a_read_that_runs_out_of_time_returns_what_it_has(manager):
@@ -147,11 +151,14 @@ async def test_a_read_that_runs_out_of_time_returns_what_it_has(manager):
     served["html"] = manager_page(500)
 
     started = time.monotonic()
-    result = await _actions(page).list_incoming_invitations(budget_seconds=3)
+    result = await _actions(page).list_incoming_invitations(
+        max_invitations=None, budget_seconds=3
+    )
 
     assert time.monotonic() - started < 15
     assert result["complete"] is False
     assert 0 < result["count"] < 500
+    assert result["next_offset"] == result["count"]
     assert "time limit" in result["message"]
 
 
@@ -164,7 +171,9 @@ async def test_a_page_that_stops_answering_fails_the_call_instead_of_hanging(
 
     started = time.monotonic()
     with pytest.raises(PageReadError, match="stopped responding"):
-        await _actions(page).list_incoming_invitations(budget_seconds=60)
+        await _actions(page).list_incoming_invitations(
+            max_invitations=None, budget_seconds=60
+        )
 
     assert time.monotonic() - started < 15
 
@@ -209,3 +218,46 @@ async def test_an_empty_list_is_read_as_no_invitation(manager):
 
     assert row.found is False
     assert row.complete is True
+
+
+async def test_the_first_page_of_a_long_list_answers_in_seconds(manager):
+    # The reported hang: a call with no page size read all ~300 invitations,
+    # which took about a minute and returned a quarter of a megabyte, and the
+    # client gave up before it answered. The default page loads only the
+    # rows it returns.
+    page, served = manager
+    served["html"] = manager_page(300)
+
+    started = time.monotonic()
+    result = await _actions(page).list_incoming_invitations(budget_seconds=120)
+    elapsed = time.monotonic() - started
+
+    assert result["count"] == 25
+    assert result["next_offset"] == 25
+    assert result["complete"] is False
+    assert result["total_shown_by_linkedin"] == 300
+    assert [i["username"] for i in result["invitations"]][:2] == [
+        "member-0",
+        "member-1",
+    ]
+    assert elapsed < 12, f"the first page took {elapsed:.1f}s"
+    assert await page.locator('[role="listitem"]').count() < 60
+
+
+async def test_pages_follow_one_another_to_the_end(manager):
+    page, served = manager
+    served["html"] = manager_page(47)
+    actions = _actions(page)
+
+    seen: list[str] = []
+    offset: int | None = 0
+    while offset is not None:
+        result = await actions.list_incoming_invitations(
+            max_invitations=20, offset=offset, budget_seconds=60
+        )
+        assert result["offset"] == offset
+        seen += [i["username"] for i in result["invitations"]]
+        offset = result["next_offset"]
+
+    assert seen == [f"member-{n}" for n in range(47)]
+    assert result["complete"] is True
