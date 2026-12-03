@@ -1141,6 +1141,79 @@ async def _connect_scenario() -> dict[str, Any]:
     )
 
 
+_RECEIVED_URL = "https://www.linkedin.com/mynetwork/invitation-manager/received/"
+
+
+def _received_row(n: int) -> dict[str, Any]:
+    return {
+        "urn": f"urn:li:invitation:{7400000000000000000 - n * 4194304}",
+        "href": f"https://www.linkedin.com/in/member-{n}/",
+        "username": f"member-{n}",
+        "name": f"Member {n}",
+        "headline": "Engineer",
+        "mutual": "",
+        "message": "",
+        "canAccept": True,
+        "canIgnore": True,
+    }
+
+
+async def _list_invitations_scenario() -> dict[str, Any]:
+    recorder = TraceRecorder("list_incoming_invitations__page", _COMMON_ALLOWED)
+    clock = FakeClock(recorder)
+    page = _page(recorder)
+    page.goto_landings.append(_RECEIVED_URL)
+    rows = [_received_row(n) for n in range(3)]
+    page.script("wait_for_selector:received_invitation_rows", None)
+    page.script(
+        "evaluate:received_invitation_list",
+        {"rows": rows[:2], "total": 3},
+        {"rows": rows, "total": 3},
+    )
+    page.script("evaluate:received_invitation_scroll", 2)
+    page.script("evaluate:received_invitation_count", 3)
+    extractor = _extractor(page)
+    arguments = {"max_invitations": 2}
+    async with boundaries(recorder, clock):
+        with recorder.context("list_incoming_invitations"):
+            result = await extractor.list_incoming_invitations(**arguments)
+    page.assert_clean()
+    return recorder.trace(
+        {"method": "list_incoming_invitations", "arguments": arguments}, result
+    )
+
+
+async def _ignore_invitation_scenario() -> dict[str, Any]:
+    recorder = TraceRecorder(
+        "ignore_incoming_invitation__dry_run_on_profile", _COMMON_ALLOWED
+    )
+    clock = FakeClock(recorder)
+    page = _page(recorder)
+    page.script("evaluate:root_content", _root("Member profile"))
+    page.script("evaluate:settle_text_length", *([1500] * 10))
+    page.script(
+        "evaluate:incoming_top_card",
+        {
+            "found": True,
+            "usable": True,
+            "clicked": False,
+            "accept": "Accept Ada's request to connect",
+            "ignore": "Ignore Ada's request to connect",
+        },
+    )
+    extractor = _extractor(page)
+    arguments = {"username": "ada-lovelace", "dry_run": True}
+    async with boundaries(recorder, clock):
+        with recorder.context("ignore_incoming_invitation", "main_profile"):
+            result = await extractor.ignore_incoming_invitation(
+                "ada-lovelace", dry_run=True
+            )
+    page.assert_clean()
+    return recorder.trace(
+        {"method": "ignore_incoming_invitation", "arguments": arguments}, result
+    )
+
+
 async def _sidebar_scenario() -> dict[str, Any]:
     name = "get_sidebar_profiles__baseline"
     recorder = TraceRecorder(name, _COMMON_ALLOWED)
@@ -1339,6 +1412,8 @@ async def _facade_contract_trace() -> dict[str, Any]:
 
 TOOL_FACADE_METHODS = {
     "connect_with_person",
+    "ignore_incoming_invitation",
+    "list_incoming_invitations",
     "dismiss_job",
     "extract_feed",
     "save_job",
@@ -1434,6 +1509,8 @@ async def build_policy_traces() -> dict[str, dict[str, Any]]:
         "connect.json": await _connect_scenario(),
         "get-my-profile.json": await _get_my_profile_scenario(),
         "sidebar-profiles.json": await _sidebar_scenario(),
+        "list-incoming-invitations.json": await _list_invitations_scenario(),
+        "ignore-incoming-invitation.json": await _ignore_invitation_scenario(),
         "company-employees.json": await _single_capture_facade_scenario(
             "get_company_employees"
         ),

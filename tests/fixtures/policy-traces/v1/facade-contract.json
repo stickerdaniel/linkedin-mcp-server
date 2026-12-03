@@ -72,6 +72,14 @@
         "coroutine": true,
         "signature": "(self, username: 'str') -> 'dict[str, Any]'"
       },
+      "ignore_incoming_invitation": {
+        "coroutine": true,
+        "signature": "(self, username: 'str', *, dry_run: 'bool' = False) -> 'dict[str, Any]'"
+      },
+      "list_incoming_invitations": {
+        "coroutine": true,
+        "signature": "(self, *, max_invitations: 'int | None' = 25, offset: 'int' = 0, budget_seconds: 'float | None' = None) -> 'dict[str, Any]'"
+      },
       "read_company": {
         "coroutine": true,
         "signature": "(self, company_name: 'str', requested: 'set[str]', callbacks: 'ProgressCallback | None' = None) -> 'dict[str, Any]'"
@@ -135,6 +143,8 @@
       "get_my_profile",
       "get_saved_jobs",
       "get_sidebar_profiles",
+      "ignore_incoming_invitation",
+      "list_incoming_invitations",
       "read_company",
       "read_job",
       "read_person",
@@ -197,7 +207,7 @@
                 }
               ],
               "default": null,
-              "description": "Optional note to include with the invitation"
+              "description": "Optional note to include with the invitation (ignored when\naccepting an incoming invitation)"
             }
           },
           "required": [
@@ -611,6 +621,56 @@
           "required": [
             "linkedin_username"
           ],
+          "type": "object"
+        },
+        "output": {
+          "additionalProperties": true,
+          "type": "object"
+        }
+      },
+      "ignore_incoming_invitation": {
+        "input": {
+          "additionalProperties": false,
+          "properties": {
+            "dry_run": {
+              "default": false,
+              "description": "Find the Ignore button and stop before clicking it.",
+              "type": "boolean"
+            },
+            "linkedin_username": {
+              "description": "LinkedIn username (e.g., \"stickerdaniel\"). A\nfull profile URL is accepted too and is reduced to the username.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "linkedin_username"
+          ],
+          "type": "object"
+        },
+        "output": {
+          "additionalProperties": true,
+          "type": "object"
+        }
+      },
+      "list_incoming_invitations": {
+        "input": {
+          "additionalProperties": false,
+          "properties": {
+            "max_invitations": {
+              "default": 25,
+              "description": "Page size (default 25, at most 200).",
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "offset": {
+              "default": 0,
+              "description": "How many of the newest invitations to skip (default 0).",
+              "maximum": 5000,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
           "type": "object"
         },
         "output": {

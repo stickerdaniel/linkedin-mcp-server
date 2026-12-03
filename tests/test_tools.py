@@ -53,6 +53,8 @@ def _make_mock_extractor(result: dict) -> MagicMock:
     mock.submit_easy_apply = AsyncMock(return_value=result)
     mock.search_people = AsyncMock(return_value=result)
     mock.get_sidebar_profiles = AsyncMock(return_value=result)
+    mock.list_incoming_invitations = AsyncMock(return_value=result)
+    mock.ignore_incoming_invitation = AsyncMock(return_value=result)
     mock.get_inbox = AsyncMock(return_value=result)
     mock.get_conversation = AsyncMock(return_value=result)
     mock.search_conversations = AsyncMock(return_value=result)
@@ -328,6 +330,8 @@ _A_VALID_CALL = [
     ("person", "connect_with_person", {"linkedin_username": "alice"}),
     ("person", "get_sidebar_profiles", {"linkedin_username": "alice"}),
     ("person", "get_my_profile", {}),
+    ("person", "list_incoming_invitations", {}),
+    ("person", "ignore_incoming_invitation", {"linkedin_username": "alice"}),
     ("company", "get_company_profile", {"company_name": "anthropic"}),
     ("company", "get_company_posts", {"company_name": "anthropic"}),
     ("company", "search_companies", {"keywords": "fintech"}),
