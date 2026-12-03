@@ -82,7 +82,7 @@
       "call": "send_message",
       "kind": "wait_for_function",
       "operation": "profile_message_target_ready",
-      "program_digest": "d1a5e2e36028",
+      "program_digest": "3c56b91a9540",
       "section": "message",
       "timeout_ms": 10000
     },
@@ -90,7 +90,7 @@
       "call": "send_message",
       "kind": "evaluate",
       "operation": "profile_message_target",
-      "program_digest": "7066647aa4f4",
+      "program_digest": "9c9e4e130c2c",
       "section": "message"
     }
   ],

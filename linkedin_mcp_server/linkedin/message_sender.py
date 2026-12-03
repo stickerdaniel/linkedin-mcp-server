@@ -122,6 +122,32 @@ _PROFILE_MESSAGE_TARGET_JS = r"""() => {
     ) {
         return {status: 'unresolved'};
     }
+    // A card that wraps a bare section is accepted only when its heading
+    // links to the profile this page shows. Without that, an earlier block
+    // with a cover image could pass for the top card and offer another
+    // member's Message action.
+    if (section.querySelector('section')) {
+        const profileSlug = path => {
+            const match = /^\/in\/([^/]+)/.exec(path);
+            if (!match) return null;
+            try {
+                return decodeURIComponent(match[1]).toLowerCase();
+            } catch {
+                return null;
+            }
+        };
+        const link = headings[0].closest('a[href]');
+        let linked = null;
+        try {
+            linked = link
+                ? profileSlug(new URL(link.getAttribute('href'), window.location.href).pathname)
+                : null;
+        } catch {
+            linked = null;
+        }
+        const shown = profileSlug(window.location.pathname);
+        if (!linked || linked !== shown) return {status: 'unresolved'};
+    }
     if (composeAnchors.length === 0) {
         return visibleComposeAnchors.length === 0
             ? {status: 'unavailable', pageUrl: window.location.href}
