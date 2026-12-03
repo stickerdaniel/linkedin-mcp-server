@@ -1294,6 +1294,31 @@ class TestASlowFeedKeepsTheSession:
             await _feed_auth_succeeds(browser)
 
     @pytest.mark.asyncio
+    async def test_a_timeout_on_the_retry_after_remember_me_keeps_the_session(self):
+        browser = self._timing_out_on("https://www.linkedin.com/feed/")
+        time_out = browser.page.goto.side_effect
+        loads = [None]
+
+        async def load_once_then_time_out(*args, **kwargs):
+            if loads:
+                return loads.pop()
+            return await time_out(*args, **kwargs)
+
+        browser.page.goto = AsyncMock(side_effect=load_once_then_time_out)
+
+        with (
+            patch(
+                "linkedin_mcp_server.drivers.browser.resolve_remember_me_prompt",
+                new_callable=AsyncMock,
+                side_effect=[True, False],
+            ),
+            pytest.raises(NetworkError, match="session was not changed"),
+        ):
+            await _feed_auth_succeeds(browser)
+
+        assert browser.page.goto.await_count == 2
+
+    @pytest.mark.asyncio
     async def test_a_timeout_after_a_login_redirect_still_fails_the_session(self):
         browser = self._timing_out_on(
             "https://www.linkedin.com/login?session_redirect=%2Ffeed%2F"

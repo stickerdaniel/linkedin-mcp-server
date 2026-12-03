@@ -22,7 +22,6 @@ from linkedin_mcp_server.core import (
     AuthenticationError,
     BrowserManager,
     NetworkError,
-    OffLinkedInLandingError,
     await_deferring_cancels,
     detect_auth_barrier_quick,
     detect_rate_limit,
@@ -265,8 +264,11 @@ async def _feed_auth_succeeds(
             await _log_feed_failure_context(browser, barrier)
             return False
         return True
-    except OffLinkedInLandingError:
-        # Also the recursive retries' refusal, which runs inside this try.
+    except NetworkError:
+        # Also the recursive retries' verdicts, which run inside this try: an
+        # off-LinkedIn landing, a proxy fault and a feed that did not finish
+        # loading are each already classified, and none of them is a dead
+        # session.
         raise
     except Exception as exc:
         # Before anything else: a proxy fault is not a dead session. Returning
