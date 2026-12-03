@@ -253,6 +253,22 @@ gt submit                        # merge PR to trigger release workflow
 
 `scripts/prepare_release.py` writes the version from `pyproject.toml` into `manifest.json`, `docker-compose.yml`, `.github/mcp/server.json` and the Codex, Claude Code, and Cursor plugin manifests under `plugins/linkedin-mcp-server/`. The bump pull request carries those files, and the release publishes and tags the merged commit without committing anything. `prepare_release.py --check` runs in `lint-and-check` and again in the release workflow before anything is published, and fails on any of those files or `uv.lock` that disagrees with `pyproject.toml`.
 
+The workflow then pauses at `publish-pypi` and `docker`. They run in the
+`pypi` and `docker` environments, whose required reviewer is the maintainer,
+so a write collaborator cannot publish. Once `gh run view "$run"` shows both
+jobs waiting, the maintainer approves them in one call. When the run ends,
+confirm four targets: the tag `vX.Y.Z`, the PyPI release, the Docker Hub tags
+`X.Y.Z` and `latest`, and the GitHub Release with its `.mcpb` asset.
+
+```bash
+run=$(gh run list --workflow release.yml --limit 1 --json databaseId --jq '.[0].databaseId')
+gh api "repos/stickerdaniel/linkedin-mcp-server/actions/runs/$run/pending_deployments" \
+  --jq '.[].environment.id' | sed 's/^/-F environment_ids[]=/' | xargs \
+  gh api -X POST "repos/stickerdaniel/linkedin-mcp-server/actions/runs/$run/pending_deployments" \
+  -f state=approved -f comment="Release $(uv version --short)"
+gh run watch "$run" --exit-status
+```
+
 After the workflow completes, file a PR against
 [`docker/mcp-registry`](https://github.com/docker/mcp-registry) updating
 `servers/linkedin-mcp-server/server.yaml`. Docker's own sweep refreshes
