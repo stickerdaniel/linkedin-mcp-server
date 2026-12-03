@@ -143,3 +143,48 @@ async def test_a_renewal_that_fails_does_not_fail_the_call(held):
 
     assert result == "ok"
     assert events == ["call ended", "lease released"]
+
+
+@pytest.mark.parametrize("windowless", [False, True])
+async def test_a_tab_that_will_not_close_is_never_used_again(monkeypatch, windowless):
+    """The new tab is adopted before the old one's close, which can hang.
+
+    The driver cuts a hanging renewal short with a timeout; if the manager
+    still pointed at the old tab then, every later call would land on it.
+    """
+    from linkedin_mcp_server.core import browser as core
+
+    monkeypatch.setattr(core, "_CLEANUP_TIMEOUT_SECONDS", 30)
+    monkeypatch.setattr(core, "watch_responses", lambda _page: None)
+
+    async def hang() -> None:
+        await asyncio.sleep(3600)
+
+    old = MagicMock()
+    old.close = AsyncMock(side_effect=hang)
+    old.is_closed.return_value = False
+    new = MagicMock()
+    context = MagicMock()
+    context.new_page = AsyncMock(return_value=new)
+    opened: list[bool] = []
+
+    async def open_hidden(_context, startup, *, close_startup=True):
+        opened.append(close_startup)
+        if close_startup:
+            await startup.close()
+        return new
+
+    monkeypatch.setattr(core, "open_hidden_page", open_hidden)
+    manager = core.BrowserManager.__new__(core.BrowserManager)
+    manager._context = context
+    manager._page = old
+    manager._page_crashed = False
+    monkeypatch.setattr(
+        core.BrowserManager, "_windowless", property(lambda _self: windowless)
+    )
+
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(manager.renew_page(), timeout=0.2)
+
+    assert manager.page is new
+    assert opened == ([False] if windowless else [])

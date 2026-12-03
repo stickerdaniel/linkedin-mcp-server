@@ -844,13 +844,14 @@ class BrowserManager:
         if self._context is None or self._page is None:
             return False
         old = self._page
+        # The new tab is adopted before *old* is closed, on both paths: a close
+        # that hangs is cut short by the caller's timeout, and by then no
+        # later call may still be pointed at the tab that would not close.
         if self._windowless:
-            # Creates the hidden page first and closes *old* itself.
-            self._page = await open_hidden_page(self._context, old)
-            closed = old.is_closed()
+            self._page = await open_hidden_page(self._context, old, close_startup=False)
         else:
             self._page = await self._context.new_page()
-            closed = False
+        closed = False
         self._page_crashed = False
         self._page.on("crash", self._note_page_crash)
         watch_responses(self._page)

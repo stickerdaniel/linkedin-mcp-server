@@ -148,6 +148,9 @@ def experimental_persist_derived_runtime() -> bool:
 def _apply_browser_settings(browser: BrowserManager) -> None:
     """Apply settings to an authenticated browser."""
     config = get_config()
+    # On the context too: tool calls replace the page after each call
+    # (``renew_page``), and a new page takes its default from the context.
+    browser.context.set_default_timeout(config.browser.default_timeout)
     browser.page.set_default_timeout(config.browser.default_timeout)
 
 
