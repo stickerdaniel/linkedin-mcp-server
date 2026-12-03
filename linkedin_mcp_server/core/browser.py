@@ -589,8 +589,9 @@ class BrowserManager:
             # detached browser. This is idempotent with the two launch checkpoints
             # above and must run before cleanup can make ancestry disappear. A
             # cancel arriving meanwhile is held like one during the close below,
-            # and this handler raises anyway once the profile is settled.
-            await self._remember_detached_groups()
+            # and is raised as a cancel once the profile is settled, never as
+            # the launch failure it interrupted.
+            registration_cancelled = await self._remember_detached_groups()
             # BaseException so a cancelled launch is cleaned up too: Chromium may
             # already be running, and leaving it would hold the profile.
             #
@@ -602,7 +603,7 @@ class BrowserManager:
             # real (a tool timeout racing server shutdown), and a second one
             # landing on the shield would discard the very result that decides
             # whether the profile may be handed on.
-            closed, _ = await await_deferring_cancels(self.close())
+            closed, close_cancelled = await await_deferring_cancels(self.close())
             # The same field ``__aexit__`` writes, because this is the same
             # answer and there is no exit to write it: a failing ``start()``
             # means ``__aenter__`` raised, and Python then never calls
@@ -614,6 +615,8 @@ class BrowserManager:
             # skipped the guardian release and left the retired session in
             # quarantine for the life of the process.
             self._close_confirmed = closed
+            if registration_cancelled or close_cancelled:
+                raise asyncio.CancelledError from e
             if isinstance(e, BrowserDowngradeError):
                 # Through untouched, and ahead of the shutdown check rather than
                 # after it. Both wrappings below carry a recovery that would
