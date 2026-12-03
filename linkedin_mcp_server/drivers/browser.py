@@ -13,12 +13,15 @@ import time
 from pathlib import Path
 from collections.abc import Coroutine, Mapping, Sequence
 from typing import Any, TypeVar
+from urllib.parse import urlsplit
+
+from patchright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from linkedin_mcp_server.common_utils import harden_linkedin_tree, secure_mkdir
 from linkedin_mcp_server.core import (
     AuthenticationError,
     BrowserManager,
-    OffLinkedInLandingError,
+    NetworkError,
     await_deferring_cancels,
     detect_auth_barrier_quick,
     detect_rate_limit,
@@ -261,8 +264,11 @@ async def _feed_auth_succeeds(
             await _log_feed_failure_context(browser, barrier)
             return False
         return True
-    except OffLinkedInLandingError:
-        # Also the recursive retries' refusal, which runs inside this try.
+    except NetworkError:
+        # Also the recursive retries' verdicts, which run inside this try: an
+        # off-LinkedIn landing, a proxy fault and a feed that did not finish
+        # loading are each already classified, and none of them is a dead
+        # session.
         raise
     except Exception as exc:
         # Before anything else: a proxy fault is not a dead session. Returning
@@ -315,7 +321,23 @@ async def _feed_auth_succeeds(
             # caller an AuthenticationError, whose recovery moves the stored
             # profile aside and starts a login through the same broken proxy.
             raise_if_proxy_configured(exc)
+            # A feed that LinkedIn served but that did not finish loading in
+            # time is a slow page, not a dead session. A signed-out session is
+            # redirected to a login or an auth wall, which the barrier check
+            # above reads from the URL. Retiring the profile here would throw a
+            # working session away and open a login nobody needs.
+            if isinstance(exc, PlaywrightTimeoutError) and _on_the_feed(
+                browser.page.url
+            ):
+                raise NetworkError(
+                    "LinkedIn's feed did not finish loading in time. The saved "
+                    "LinkedIn session was not changed. Run the tool again."
+                ) from exc
         return False
+
+
+def _on_the_feed(url: object) -> bool:
+    return is_linkedin_landing(url) and urlsplit(str(url)).path.rstrip("/") == "/feed"
 
 
 def _launch_options() -> tuple[dict[str, Any], dict[str, int]]:
