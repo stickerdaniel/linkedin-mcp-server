@@ -329,6 +329,34 @@ class TestProfileMessageTargetDom:
 
         assert result == {"status": "unresolved"}
 
+    @pytest.mark.parametrize(
+        "inner",
+        [
+            '<section style="height:83px"><p>Open to volunteer for: Education</p>'
+            "</section>",
+            '<section style="height:158px"><img alt="" width="400" height="158">'
+            "</section>",
+        ],
+        ids=["volunteer-causes", "cover-image"],
+    )
+    async def test_resolves_top_card_around_a_section_without_heading_or_message(
+        self, dom_page, inner
+    ):
+        await _set_composer_content(
+            dom_page,
+            self._nested_page(
+                f"""{inner}
+                <div><a href="/in/testuser/"><h2>Test User</h2></a></div>
+                <div><a href="/messaging/compose/?recipient=ACoAAB">Message</a></div>"""
+            ),
+        )
+
+        result = await dom_page.evaluate(_PROFILE_MESSAGE_TARGET_JS)
+
+        assert result["status"] == "resolved"
+        assert result["displayName"] == "Test User"
+        assert result["composeHrefs"] == ["/messaging/compose/?recipient=ACoAAB"]
+
     async def test_nested_top_card_with_two_headings_fails_closed(self, dom_page):
         await _set_composer_content(
             dom_page,

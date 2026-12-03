@@ -90,17 +90,24 @@ _PROFILE_MESSAGE_TARGET_JS = r"""() => {
     const main = document.querySelector('main');
     if (!main) return {status: 'unresolved'};
 
-    // The top card is the first section that wraps no other section. LinkedIn
-    // nests it inside a wrapper section and has moved the name between h1 and
-    // h2, so neither its depth nor its heading level is pinned. It is chosen
-    // before its heading is checked, so a card whose name has not rendered yet
-    // stays unresolved instead of yielding to the next section. Sidebar
-    // sections are skipped: they carry other people's Message links.
+    // The top card is the first section that wraps no section with a heading
+    // or a Message link of its own. LinkedIn nests it inside a wrapper section
+    // and has moved the name between h1 and h2, so neither its depth nor its
+    // heading level is pinned. A section with neither, such as a volunteer
+    // causes card or a cover image, can sit inside the top card and does not
+    // make it a wrapper. The card is chosen before its heading is checked, so
+    // a card whose name has not rendered yet stays unresolved instead of
+    // yielding to the next section. Sidebar sections are skipped: they carry
+    // other people's Message links.
+    const wraps = element =>
+        Array.from(element.querySelectorAll('section')).some(inner =>
+            inner.querySelector('h1, h2, h3, a[href*="/messaging/compose/"]')
+        );
     const section = Array.from(main.querySelectorAll('section')).find(
         element =>
             visible(element) &&
             !element.closest('aside') &&
-            !element.querySelector('section')
+            !wraps(element)
     );
     if (!section) return {status: 'unresolved'};
     const headings = Array.from(section.querySelectorAll('h1, h2, h3')).filter(visible);

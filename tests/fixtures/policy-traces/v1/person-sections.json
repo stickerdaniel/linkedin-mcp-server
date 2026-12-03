@@ -265,14 +265,14 @@
       "call": "read_person",
       "kind": "wait_for_function",
       "operation": "profile_message_target_ready",
-      "program_digest": "d156e406f6bb",
+      "program_digest": "d1a5e2e36028",
       "timeout_ms": 1000
     },
     {
       "call": "read_person",
       "kind": "evaluate",
       "operation": "profile_message_target",
-      "program_digest": "c7804bf22e53"
+      "program_digest": "7066647aa4f4"
     },
     {
       "call": "read_person",
