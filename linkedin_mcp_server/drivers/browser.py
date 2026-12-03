@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 from collections.abc import Coroutine, Mapping, Sequence
 from typing import Any, TypeVar
+from urllib.parse import urlparse
 
 from linkedin_mcp_server.common_utils import harden_linkedin_tree, secure_mkdir
 from linkedin_mcp_server.core import (
@@ -23,6 +24,7 @@ from linkedin_mcp_server.core import (
     detect_auth_barrier_quick,
     detect_rate_limit,
     goto_reporting_proxy_errors,
+    has_signed_in_nav,
     is_another_site,
     is_linkedin_landing,
     is_logged_in,
@@ -213,6 +215,21 @@ async def _refuse_a_landing_off_linkedin(
     raise_if_off_linkedin(url)
 
 
+async def _feed_shows_signed_in_nav(browser: BrowserManager) -> bool:
+    """Whether a failed feed navigation still left the signed-in feed behind.
+
+    Unreadable counts as no: the caller then keeps its verdict for a failed
+    navigation.
+    """
+    if not urlparse(browser.page.url).path.startswith("/feed"):
+        return False
+    try:
+        return await has_signed_in_nav(browser.page)
+    except Exception:
+        logger.debug("Could not read the feed's navigation", exc_info=True)
+        return False
+
+
 async def _feed_auth_succeeds(
     browser: BrowserManager,
     *,
@@ -305,6 +322,11 @@ async def _feed_auth_succeeds(
         # and both destinations here outlive the call -- the trace is written to
         # disk and the log is what users paste into issue reports.
         await _log_feed_failure_context(browser, detail)
+        if barrier is None and await _feed_shows_signed_in_nav(browser):
+            # LinkedIn served the feed signed in and the navigation only missed
+            # its load event, as on a busy machine (#1582). That is the session
+            # working, so it must not be retired, whatever sits in front of it.
+            return True
         if barrier is None:
             # Nothing loaded and no barrier, so nothing proves the session is
             # dead -- and with a proxy in front, the most likely cause is the

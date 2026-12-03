@@ -297,7 +297,7 @@ def test_a_substituted_text_selector_value_fails(
     )
     report = _report(tree, capsys)
     assert 'text-selector: :has-text("Start")' in report
-    assert ':has-text("Home") in is_logged_in: registered 1, found 0' in report
+    assert ':has-text("Home") in has_signed_in_nav: registered 1, found 0' in report
 
 
 def test_a_removed_occurrence_fails_as_a_stale_count(

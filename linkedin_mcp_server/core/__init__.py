@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 from .auth import (
     detect_auth_barrier,
     detect_auth_barrier_quick,
+    has_signed_in_nav,
     is_logged_in,
     resolve_remember_me_prompt,
     wait_for_manual_login,
@@ -80,6 +81,7 @@ __all__ = [
     "handle_modal_close",
     "is_another_site",
     "is_linkedin_landing",
+    "has_signed_in_nav",
     "is_logged_in",
     "raise_if_off_linkedin",
     "resolve_remember_me_prompt",

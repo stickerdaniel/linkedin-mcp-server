@@ -60,6 +60,19 @@ _MANUAL_LOGIN_STATUS_INTERVAL_SECONDS = 30
 _AUTH_COOKIE_URL = "https://www.linkedin.com/feed/"
 
 
+async def has_signed_in_nav(page: Page) -> bool:
+    """Whether LinkedIn's signed-in global navigation is on *page*."""
+    old_selectors = '.global-nav__primary-link, [data-control-name="nav.settings"]'
+    old_count = await page.locator(old_selectors).count()
+
+    new_selectors = (
+        'nav a[href*="/feed"], nav button:has-text("Home"), nav a[href*="/mynetwork"]'
+    )
+    new_count = await page.locator(new_selectors).count()
+
+    return old_count > 0 or new_count > 0
+
+
 async def is_logged_in(page: Page) -> bool:
     """Check if currently logged in to LinkedIn.
 
@@ -80,13 +93,7 @@ async def is_logged_in(page: Page) -> bool:
             return False
 
         # Step 2: Selector check (PRIMARY)
-        old_selectors = '.global-nav__primary-link, [data-control-name="nav.settings"]'
-        old_count = await page.locator(old_selectors).count()
-
-        new_selectors = 'nav a[href*="/feed"], nav button:has-text("Home"), nav a[href*="/mynetwork"]'
-        new_count = await page.locator(new_selectors).count()
-
-        has_nav_elements = old_count > 0 or new_count > 0
+        has_nav_elements = await has_signed_in_nav(page)
 
         # Step 3: URL fallback
         authenticated_only_pages = [

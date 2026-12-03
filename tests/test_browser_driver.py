@@ -1312,6 +1312,53 @@ class TestAmbiguousProxyFailureKeepsTheSession:
         ):
             assert await _feed_auth_succeeds(browser) is False
 
+    @pytest.mark.parametrize("proxy_server", [None, "http://gate.example:7000"])
+    @pytest.mark.asyncio
+    async def test_a_timeout_on_the_signed_in_feed_keeps_the_session(
+        self, monkeypatch, proxy_server
+    ):
+        # The feed was served signed in and only missed the load event (#1582),
+        # so the session is valid whatever sits in front of it.
+        browser_module.get_config().browser.proxy_server = proxy_server
+        monkeypatch.setattr(
+            "linkedin_mcp_server.config.get_config", browser_module.get_config
+        )
+        browser = _make_mock_browser()
+        browser.page.goto = AsyncMock(
+            side_effect=Exception("Page.goto: Timeout 30000ms exceeded.")
+        )
+        browser.page.locator.return_value.count = AsyncMock(return_value=1)
+
+        with patch(
+            "linkedin_mcp_server.drivers.browser.resolve_remember_me_prompt",
+            new_callable=AsyncMock,
+            return_value=False,
+        ):
+            assert await _feed_auth_succeeds(browser) is True
+
+    @pytest.mark.asyncio
+    async def test_signed_in_navigation_off_the_feed_still_returns_false(
+        self, monkeypatch
+    ):
+        # The navigation and nothing else stand behind the verdict: a page that
+        # never reached the feed proves nothing about this navigation.
+        monkeypatch.setattr(
+            "linkedin_mcp_server.config.get_config", browser_module.get_config
+        )
+        browser = _make_mock_browser()
+        browser.page.url = "https://www.linkedin.com/mynetwork/"
+        browser.page.goto = AsyncMock(
+            side_effect=Exception("Page.goto: Timeout 30000ms exceeded.")
+        )
+        browser.page.locator.return_value.count = AsyncMock(return_value=1)
+
+        with patch(
+            "linkedin_mcp_server.drivers.browser.resolve_remember_me_prompt",
+            new_callable=AsyncMock,
+            return_value=False,
+        ):
+            assert await _feed_auth_succeeds(browser) is False
+
     @pytest.mark.asyncio
     async def test_an_auth_barrier_under_a_proxy_still_reports_false(self, monkeypatch):
         # A barrier means a page loaded and LinkedIn refused it, which is real
