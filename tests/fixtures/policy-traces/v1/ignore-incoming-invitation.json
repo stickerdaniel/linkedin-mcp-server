@@ -302,7 +302,7 @@
       "call": "ignore_incoming_invitation",
       "kind": "evaluate",
       "operation": "incoming_top_card",
-      "program_digest": "7264f4d07972",
+      "program_digest": "2c5dad700cf4",
       "section": "main_profile"
     }
   ],

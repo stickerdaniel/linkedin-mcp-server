@@ -274,7 +274,8 @@ OPEN_MORE_BUTTON_JS = (
 # inverse of dialogs, where the primary button renders last). Clicking the
 # second button would silently and irreversibly Ignore the request, so the
 # click only fires when the full fingerprint matched, and never on a button
-# whose English label says Ignore. This is the fallback for a page whose
+# whose label says Ignore in a language the guard has a word for (keyed by
+# the page's language). This is the fallback for a page whose
 # labels INCOMING_TOP_CARD_JS cannot read; an English page goes through that.
 CLICK_INCOMING_ACCEPT_JS = (
     r"""
@@ -292,8 +293,14 @@ CLICK_INCOMING_ACCEPT_JS = (
     (b) => shown(b) && !b.hasAttribute('aria-expanded')
   )[0];
   if (!target) return false;
+  // A guard, never a reason to click: where the page's language has an
+  // Ignore word, a first button that says it is refused. Other languages
+  // keep the structural answer this fallback has always given.
+  const IGNORE_WORDS = { en: /^\s*Ignore\b/i };
+  const pageLanguage = (document.documentElement.lang || '').toLowerCase().split('-')[0];
+  const ignoreWord = IGNORE_WORDS[pageLanguage];
   const said = `${target.getAttribute('aria-label') || ''} ${target.innerText || ''}`;
-  if (/^\s*Ignore\b/i.test(said)) return false;
+  if (ignoreWord && ignoreWord.test(said)) return false;
   target.click();
   return true;
 })
@@ -318,13 +325,32 @@ _LABEL_HELPERS_JS = r"""
     !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
   const label = (el) => (el.getAttribute('aria-label') || '').trim();
   const text = (el) => (el.innerText || el.textContent || '').trim().replace(/\s+/g, ' ');
-  const isConnect = (el) =>
-    /^Invite .+ to connect$/i.test(label(el)) || text(el) === 'Connect';
-  const isPending = (el) =>
-    /^Pending\b/i.test(label(el)) || text(el) === 'Pending' ||
-    /withdraw invitation/i.test(label(el));
-  const isRemoveConnection = (el) =>
-    label(el) === 'Remove connection' || text(el) === 'Remove connection';
+  // Text is the only signal for these controls, so their words come from a
+  // table keyed by the page's language. A language without an entry matches
+  // nothing: the structural answer stands and nothing is clicked.
+  const LABEL_WORDS = {
+    en: {
+      connectLabel: /^Invite .+ to connect$/i,
+      connectText: 'Connect',
+      pendingLabel: /^Pending\b/i,
+      pendingText: 'Pending',
+      withdrawLabel: /withdraw invitation/i,
+      removeConnection: 'Remove connection',
+      acceptLabel: /^Accept\b/i,
+      acceptText: 'Accept',
+      ignoreLabel: /^Ignore\b/i,
+      ignoreText: 'Ignore',
+    },
+  };
+  const pageLanguage = (document.documentElement.lang || '').toLowerCase().split('-')[0];
+  const words = LABEL_WORDS[pageLanguage] || null;
+  const isConnect = (el) => !!words &&
+    (words.connectLabel.test(label(el)) || text(el) === words.connectText);
+  const isPending = (el) => !!words &&
+    (words.pendingLabel.test(label(el)) || text(el) === words.pendingText ||
+      words.withdrawLabel.test(label(el)));
+  const isRemoveConnection = (el) => !!words &&
+    (label(el) === words.removeConnection || text(el) === words.removeConnection);
   const pointsAtUser = (el, username) => {
     const href = el.getAttribute && el.getAttribute('href');
     if (!href) return false;
@@ -355,9 +381,8 @@ TOP_CARD_LABELS_JS = (
     if (isPending(el)) pending = true;
     else if (isConnect(el)) connect = true;
   }
-  // Labels are matched in English only, so only an English page's silence
-  // says something.
-  const english = /^en\b/i.test(document.documentElement.lang || '');
+  // Only a page whose language has words in the table can be silent.
+  const english = !!words;
   return { connect, pending, english };
 })
 """
@@ -410,8 +435,10 @@ MENU_LABELS_JS = (
 # another locale matches nothing and nothing is clicked. Accept and Ignore are
 # never told apart by position, because the two surfaces order them oppositely.
 _INVITE_HELPERS_JS = r"""
-  const isAccept = (el) => /^Accept\b/i.test(label(el)) || text(el) === 'Accept';
-  const isIgnore = (el) => /^Ignore\b/i.test(label(el)) || text(el) === 'Ignore';
+  const isAccept = (el) => !!words &&
+    (words.acceptLabel.test(label(el)) || text(el) === words.acceptText);
+  const isIgnore = (el) => !!words &&
+    (words.ignoreLabel.test(label(el)) || text(el) === words.ignoreText);
   // The /in/ identifier a link points at, percent-decoded, or null.
   const slugOf = (href) => {
     if (!href) return null;

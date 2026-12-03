@@ -292,3 +292,18 @@ async def test_top_card_labels_count_as_read_only_on_an_english_page(
     labels = await _actions(page)._read_top_card_labels("member-1")
 
     assert labels == {"connect": False, "pending": False, "read": understood}
+
+
+async def test_a_page_in_a_language_without_words_is_never_clicked(manager):
+    # The Accept and Ignore words come from a table keyed by the page's
+    # language. On a page whose language has no entry the row is found, but
+    # neither button is identified, so nothing is clicked.
+    page, served = manager
+    served["html"] = manager_page(5).replace('<html lang="en">', '<html lang="de">')
+
+    row = await _actions(page)._incoming_in_manager(
+        "member-2", click="ignore", deadline=time.monotonic() + 30
+    )
+
+    assert (row.found, row.usable, row.clicked) == (True, False, False)
+    assert await page.locator('a[href*="/in/member-2/"]').count() == 1
