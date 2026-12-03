@@ -211,8 +211,14 @@ class SequentialToolExecutionMiddleware(Middleware):
             lease.release()
             # Hand the browser over now if someone is waiting, rather than
             # holding it for the rest of this process's lifetime.
+            # A handoff close holds back the same cancel and raises its own
+            # once the browser is gone; the one the renewal kept is the one
+            # the request's cancel scope can recognise.
             try:
                 await release_profile_if_idle_or_requested()
+            except asyncio.CancelledError:
+                if cancel is None:
+                    raise
             except Exception:
                 logger.debug("Profile handoff check failed", exc_info=True)
             if cancel is not None:

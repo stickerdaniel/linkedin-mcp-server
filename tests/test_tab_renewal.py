@@ -146,6 +146,46 @@ async def test_a_cancel_during_renewal_stays_the_cancel_scopes_own(held):
     assert events == ["tab renewed", "call ended", "lease released"]
 
 
+async def test_a_cancel_survives_the_handoff_after_renewal(held, monkeypatch):
+    events, browser = held
+    renewing = asyncio.Event()
+    finish = asyncio.Event()
+
+    async def slow_renew() -> bool:
+        renewing.set()
+        await finish.wait()
+        events.append("tab renewed")
+        return True
+
+    async def handoff_that_defers_the_cancel() -> None:
+        events.append("handed off")
+        raise asyncio.CancelledError
+
+    browser.renew_page = slow_renew
+    monkeypatch.setattr(
+        driver, "release_profile_if_idle_or_requested", handoff_that_defers_the_cancel
+    )
+
+    async def call_next(_context):
+        return "ok"
+
+    with anyio.CancelScope() as scope:
+        async with anyio.create_task_group() as group:
+
+            async def cancel_once_renewing() -> None:
+                await renewing.wait()
+                asyncio.get_running_loop().call_later(0.05, finish.set)
+                scope.cancel()
+
+            group.start_soon(cancel_once_renewing)
+            await SequentialToolExecutionMiddleware().on_call_tool(
+                _context(), cast(Any, call_next)
+            )
+
+    assert scope.cancelled_caught
+    assert events == ["tab renewed", "call ended", "lease released", "handed off"]
+
+
 async def test_a_crashed_browser_is_left_for_the_next_call_to_replace(held):
     events, browser = held
     browser.page_crashed = True
