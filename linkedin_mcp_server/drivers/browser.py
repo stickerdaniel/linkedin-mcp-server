@@ -215,13 +215,31 @@ async def _refuse_a_landing_off_linkedin(
     raise_if_off_linkedin(url)
 
 
-async def _feed_shows_signed_in_nav(browser: BrowserManager) -> bool:
+async def _document_origin(browser: BrowserManager) -> Any:
+    """The current document's ``performance.timeOrigin``, or None if unreadable.
+
+    A new document gets a new one, so a change across a navigation shows the
+    navigation committed.
+    """
+    try:
+        return await browser.page.evaluate("() => performance.timeOrigin")
+    except Exception:
+        logger.debug("Could not read the document's time origin", exc_info=True)
+        return None
+
+
+async def _feed_shows_signed_in_nav(browser: BrowserManager, before: Any) -> bool:
     """Whether a failed feed navigation still left the signed-in feed behind.
 
-    Unreadable counts as no: the caller then keeps its verdict for a failed
-    navigation.
+    Only a document this navigation committed counts: one it never replaced,
+    such as an earlier feed, says nothing about the session now. Unreadable
+    counts as no, and the caller then keeps its verdict for a failed navigation.
     """
-    if not urlparse(browser.page.url).path.startswith("/feed"):
+    path = urlparse(browser.page.url).path
+    if path != "/feed" and not path.startswith("/feed/"):
+        return False
+    origin_after = await _document_origin(browser)
+    if before is None or origin_after is None or origin_after == before:
         return False
     try:
         return await has_signed_in_nav(browser.page)
@@ -241,6 +259,7 @@ async def _feed_auth_succeeds(
         OffLinkedInLandingError: When the navigation ended on a page LinkedIn
             did not serve, which says nothing about the session.
     """
+    origin_before = await _document_origin(browser)
     try:
         await goto_reporting_proxy_errors(
             browser.page,
@@ -322,7 +341,7 @@ async def _feed_auth_succeeds(
         # and both destinations here outlive the call -- the trace is written to
         # disk and the log is what users paste into issue reports.
         await _log_feed_failure_context(browser, detail)
-        if barrier is None and await _feed_shows_signed_in_nav(browser):
+        if barrier is None and await _feed_shows_signed_in_nav(browser, origin_before):
             # LinkedIn served the feed signed in and the navigation only missed
             # its load event, as on a busy machine (#1582). That is the session
             # working, so it must not be retired, whatever sits in front of it.

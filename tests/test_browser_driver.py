@@ -1261,6 +1261,22 @@ class TestProxyFailureIsNotAnAuthFailure:
             assert await _feed_auth_succeeds(browser) is False
 
 
+def _documents(browser: MagicMock, *, committed: bool) -> None:
+    """Give each read of ``performance.timeOrigin`` the document it would see.
+
+    A committed navigation replaces the document, so the read after it
+    differs from the one before; one that never committed reads the same.
+    """
+    origins = iter([1.0, 2.0 if committed else 1.0])
+
+    async def evaluate(expression, *args):
+        if "timeOrigin" in expression:
+            return next(origins)
+        return "Feed"
+
+    browser.page.evaluate = AsyncMock(side_effect=evaluate)
+
+
 class TestAmbiguousProxyFailureKeepsTheSession:
     """A navigation that fails outright under a proxy is not a dead session.
 
@@ -1328,6 +1344,7 @@ class TestAmbiguousProxyFailureKeepsTheSession:
             side_effect=Exception("Page.goto: Timeout 30000ms exceeded.")
         )
         browser.page.locator.return_value.count = AsyncMock(return_value=1)
+        _documents(browser, committed=True)
 
         with patch(
             "linkedin_mcp_server.drivers.browser.resolve_remember_me_prompt",
@@ -1335,6 +1352,29 @@ class TestAmbiguousProxyFailureKeepsTheSession:
             return_value=False,
         ):
             assert await _feed_auth_succeeds(browser) is True
+
+    @pytest.mark.asyncio
+    async def test_a_feed_the_navigation_never_replaced_still_returns_false(
+        self, monkeypatch
+    ):
+        # An earlier signed-in feed left on screen by a navigation that never
+        # committed says nothing about the session being checked now.
+        monkeypatch.setattr(
+            "linkedin_mcp_server.config.get_config", browser_module.get_config
+        )
+        browser = _make_mock_browser()
+        browser.page.goto = AsyncMock(
+            side_effect=Exception("Page.goto: Timeout 30000ms exceeded.")
+        )
+        browser.page.locator.return_value.count = AsyncMock(return_value=1)
+        _documents(browser, committed=False)
+
+        with patch(
+            "linkedin_mcp_server.drivers.browser.resolve_remember_me_prompt",
+            new_callable=AsyncMock,
+            return_value=False,
+        ):
+            assert await _feed_auth_succeeds(browser) is False
 
     @pytest.mark.asyncio
     async def test_signed_in_navigation_off_the_feed_still_returns_false(
@@ -1346,11 +1386,12 @@ class TestAmbiguousProxyFailureKeepsTheSession:
             "linkedin_mcp_server.config.get_config", browser_module.get_config
         )
         browser = _make_mock_browser()
-        browser.page.url = "https://www.linkedin.com/mynetwork/"
+        browser.page.url = "https://www.linkedin.com/feedback/"
         browser.page.goto = AsyncMock(
             side_effect=Exception("Page.goto: Timeout 30000ms exceeded.")
         )
         browser.page.locator.return_value.count = AsyncMock(return_value=1)
+        _documents(browser, committed=True)
 
         with patch(
             "linkedin_mcp_server.drivers.browser.resolve_remember_me_prompt",
