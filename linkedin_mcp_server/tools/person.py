@@ -375,7 +375,8 @@ def register_person_tools(
         result = await extractor.list_incoming_invitations(
             max_invitations=max_invitations,
             offset=offset,
-            budget_seconds=max(30.0, tool_timeout - 40.0),
+            # Inside the tool timeout, as invitation_manager_budget() is.
+            budget_seconds=max(tool_timeout * 0.75, tool_timeout - 40.0),
         )
         await ctx.report_progress(progress=100, total=100, message="Complete")
         return result

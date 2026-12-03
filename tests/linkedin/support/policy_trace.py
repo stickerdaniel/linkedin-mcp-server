@@ -684,7 +684,7 @@ def semantic_program_id(program: str) -> str:
         ("urn:li:invitation:\"]').length)", "received_invitation_count"),
         ("/overlay/contact-info", "incoming_top_card"),
         ("return { connect, pending, connected, menus }", "profile_more_menu_labels"),
-        ("return { connect, pending }", "top_card_labels"),
+        ("return { connect, pending, english }", "top_card_labels"),
         ("element.ownerDocument.location.href", "owner_document_address"),
         ("MAX_HEADING_CONTAINERS", "root_content"),
         ("wheelLoadMain", "wheel_load_text_length"),

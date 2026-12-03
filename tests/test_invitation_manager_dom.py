@@ -261,3 +261,34 @@ async def test_pages_follow_one_another_to_the_end(manager):
 
     assert seen == [f"member-{n}" for n in range(47)]
     assert result["complete"] is True
+
+
+async def test_the_call_deadline_bounds_a_wedged_page_too(manager):
+    # Each page script waits at most for what is left of the call, not its
+    # own 20 seconds, so a short tool timeout still gets an answer.
+    page, served = manager
+    served["html"] = manager_page(47, wedge_on_scroll=True)
+
+    started = time.monotonic()
+    with pytest.raises(PageReadError, match="stopped responding"):
+        await _actions(page).list_incoming_invitations(
+            max_invitations=None, budget_seconds=3
+        )
+
+    assert time.monotonic() - started < 10
+
+
+@pytest.mark.parametrize(("lang", "understood"), [("en", True), ("de", False)])
+async def test_top_card_labels_count_as_read_only_on_an_english_page(
+    manager, lang, understood
+):
+    page, served = manager
+    served["html"] = (
+        f'<!DOCTYPE html><html lang="{lang}"><body><main><section>'
+        '<a href="/in/member-1/">Member 1</a></section></main></body></html>'
+    )
+    await page.goto("https://www.linkedin.com/in/member-1/")
+
+    labels = await _actions(page)._read_top_card_labels("member-1")
+
+    assert labels == {"connect": False, "pending": False, "read": understood}

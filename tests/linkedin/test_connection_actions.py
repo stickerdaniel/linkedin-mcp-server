@@ -1357,3 +1357,62 @@ class TestInviteDialog:
         # primary button (index 1) to send.
         assert clicks == [0, 1]
         textarea_locator.fill.assert_awaited_once()
+
+
+class TestIgnoreVerification:
+    async def test_an_unreadable_check_after_ignore_is_not_reported_as_ignored(
+        self, mock_page
+    ):
+        """The click happened, but no later read could see the profile: that
+        proves nothing, so the call says it could not verify the ignore."""
+        from linkedin_mcp_server.linkedin.connection_actions import (
+            InvitationButtons,
+        )
+
+        actions = _actions(mock_page, _reads("Profile"))
+        probes = [
+            InvitationButtons(found=True, usable=True, clicked=True),
+            InvitationButtons(read=False),
+            InvitationButtons(read=False),
+            InvitationButtons(read=False),
+        ]
+        with (
+            patch.object(
+                actions,
+                "_incoming_on_top_card",
+                new_callable=AsyncMock,
+                side_effect=probes,
+            ),
+            patch(
+                "linkedin_mcp_server.linkedin.connection_actions.asyncio.sleep",
+                new_callable=AsyncMock,
+            ),
+        ):
+            result = await actions.ignore_incoming_invitation("testuser")
+
+        assert result["status"] == "ignore_unverified"
+
+    async def test_a_read_without_the_pair_after_ignore_is_ignored(self, mock_page):
+        from linkedin_mcp_server.linkedin.connection_actions import (
+            InvitationButtons,
+        )
+
+        actions = _actions(mock_page, _reads("Profile"))
+        with (
+            patch.object(
+                actions,
+                "_incoming_on_top_card",
+                new_callable=AsyncMock,
+                side_effect=[
+                    InvitationButtons(found=True, usable=True, clicked=True),
+                    InvitationButtons(),
+                ],
+            ),
+            patch(
+                "linkedin_mcp_server.linkedin.connection_actions.asyncio.sleep",
+                new_callable=AsyncMock,
+            ),
+        ):
+            result = await actions.ignore_incoming_invitation("testuser")
+
+        assert result["status"] == "ignored"

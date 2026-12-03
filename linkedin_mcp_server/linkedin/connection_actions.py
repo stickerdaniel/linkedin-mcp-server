@@ -355,7 +355,10 @@ TOP_CARD_LABELS_JS = (
     if (isPending(el)) pending = true;
     else if (isConnect(el)) connect = true;
   }
-  return { connect, pending };
+  // Labels are matched in English only, so only an English page's silence
+  // says something.
+  const english = /^en\b/i.test(document.documentElement.lang || '');
+  return { connect, pending, english };
 })
 """
 )
@@ -490,16 +493,19 @@ INCOMING_TOP_CARD_JS = (
 #: the driver would wait on until the tool timeout cut the whole call off with
 #: nothing to say. Long enough for a row scan of a few hundred rows.
 _MANAGER_SCRIPT_SECONDS = 20.0
-#: Kept back from the tool timeout by every search of the invitation manager:
-#: the profile reads and checks around it have to fit too.
+#: Kept back from the tool timeout for the profile reads and checks after the
+#: manager: 40 seconds, or a quarter of a timeout too short to spare that.
 _MANAGER_RESERVE_SECONDS = 40.0
 
 
 def invitation_manager_budget() -> float:
-    """Seconds a call may spend in the invitation manager, from the tool timeout."""
-    return max(
-        30.0, get_config().server.tool_timeout_seconds - _MANAGER_RESERVE_SECONDS
-    )
+    """Seconds from the start of a call until its manager work must stop.
+
+    Always inside the tool timeout, so a long list returns its partial page
+    instead of being cancelled with nothing.
+    """
+    timeout = get_config().server.tool_timeout_seconds
+    return max(timeout * 0.75, timeout - _MANAGER_RESERVE_SECONDS)
 
 
 #: Invitations one list call returns unless asked for more. The manager loads
@@ -650,6 +656,8 @@ class InvitationButtons:
     Ignore, so which is which is known. ``clicked``: the requested one was
     clicked. ``accept`` / ``ignore``: their labels. ``complete``: False when
     a search of the invitation manager ran out of time before its end.
+    ``read``: the page answered at all; an unread page is not one without
+    an invitation.
     """
 
     found: bool = False
@@ -658,11 +666,12 @@ class InvitationButtons:
     accept: str = ""
     ignore: str = ""
     complete: bool = True
+    read: bool = True
 
     @classmethod
     def from_page(cls, data: Any) -> InvitationButtons:
         if not isinstance(data, dict):
-            return cls()
+            return cls(read=False)
         return cls(
             found=bool(data.get("found")),
             usable=bool(data.get("usable")),
@@ -746,6 +755,8 @@ class ConnectionActions:
         read_main_profile: ReadMainProfile,
     ):
         self._session = session
+        #: When the current call's manager work must stop; set on opening it.
+        self._manager_deadline: float | None = None
         self._navigator = navigator
         self._read_main_profile = read_main_profile
 
@@ -930,8 +941,8 @@ class ConnectionActions:
     async def _read_top_card_labels(self, username: str) -> dict[str, bool]:
         """Return ``{"connect", "pending", "read"}`` from the top card's labels.
 
-        ``read`` is False when the probe could not run or found no top card,
-        so its silence says nothing about the page.
+        ``read`` is False when the probe could not run, found no top card, or
+        ran on a page that is not in English, so its silence says nothing.
         """
         try:
             data = await self._session.run_on_linkedin(TOP_CARD_LABELS_JS, username)
@@ -940,7 +951,9 @@ class ConnectionActions:
         except Exception:
             logger.debug("Top-card label probe failed", exc_info=True)
             data = None
-        read = isinstance(data, dict) and {"connect", "pending"} <= data.keys()
+        # Read means understood: the labels are matched in English only, so on
+        # a page in another language no Connect and no Pending says nothing.
+        read = isinstance(data, dict) and data.get("english") is True
         if not isinstance(data, dict):
             data = {}
         return {
@@ -1064,20 +1077,26 @@ class ConnectionActions:
         Raises:
             PageReadError: when the page did not answer in time.
         """
+        limit = _MANAGER_SCRIPT_SECONDS
+        if self._manager_deadline is not None:
+            limit = min(limit, max(1.0, self._manager_deadline - time.monotonic()))
         try:
             return await asyncio.wait_for(
-                self._session.run_on_linkedin(script, arg),
-                timeout=_MANAGER_SCRIPT_SECONDS,
+                self._session.run_on_linkedin(script, arg), timeout=limit
             )
         except TimeoutError:
             raise PageReadError(
                 "The invitation manager stopped responding "
-                f"(no answer within {_MANAGER_SCRIPT_SECONDS:.0f}s). Nothing was "
-                "clicked; try again."
+                f"(no answer within {limit:.0f}s). Nothing was clicked; try again."
             ) from None
 
     async def _open_received_invitations(self, *, deadline: float) -> bool:
-        """Open the received-invitations manager; True once a row is shown."""
+        """Open the received-invitations manager; True once a row is shown.
+
+        *deadline* also bounds every page script of the manager work that
+        follows (see ``_on_manager``).
+        """
+        self._manager_deadline = deadline
         await self._navigator._navigate_to_page(
             RECEIVED_INVITATIONS_URL, deadline=deadline
         )
@@ -1159,7 +1178,7 @@ class ConnectionActions:
         return bool(menu and menu["connected"])
 
     async def _accept_incoming(
-        self, username: str, url: str, page_text: str
+        self, username: str, url: str, page_text: str, *, deadline: float
     ) -> dict[str, Any]:
         """Accept ``username``'s invitation and verify the connection.
 
@@ -1182,7 +1201,7 @@ class ConnectionActions:
             row = await self._incoming_in_manager(
                 username,
                 click="accept",
-                deadline=time.monotonic() + invitation_manager_budget(),
+                deadline=deadline,
             )
             if row.clicked:
                 accepted_via = "invitation_manager"
@@ -1206,7 +1225,8 @@ class ConnectionActions:
                 await asyncio.sleep(3.0)
             verified = await self._read_main_profile(username)
             verified_text = verified.get("sections", {}).get("main_profile", "")
-            if (await self._incoming_on_top_card(username)).found:
+            again = await self._incoming_on_top_card(username)
+            if not again.read or again.found:
                 continue
             if await self._is_connected(username):
                 # No profile text here: LinkedIn keeps rendering the old degree
@@ -1239,6 +1259,7 @@ class ConnectionActions:
         Verified by re-reading where it was clicked: the Accept / Ignore pair
         (or the row's buttons) must be gone.
         """
+        deadline = time.monotonic() + invitation_manager_budget()
         username = normalize_person_identifier(username)
         url = person_profile_url(username, "/")
         await self._read_main_profile(username)
@@ -1262,7 +1283,8 @@ class ConnectionActions:
                 for attempt in range(3):
                     await asyncio.sleep(2.5 if not attempt else 3.0)
                     await self._read_main_profile(username)
-                    if not (await self._incoming_on_top_card(username)).found:
+                    again = await self._incoming_on_top_card(username)
+                    if again.read and not again.found:
                         return outcome(
                             "ignored",
                             "Invitation ignored; the profile no longer shows it.",
@@ -1278,7 +1300,7 @@ class ConnectionActions:
         row = await self._incoming_in_manager(
             username,
             click=click,
-            deadline=time.monotonic() + invitation_manager_budget(),
+            deadline=deadline,
         )
         if not row.found:
             if not row.complete:
@@ -1313,7 +1335,7 @@ class ConnectionActions:
             again = await self._on_manager(
                 RECEIVED_ROW_ACTION_JS, {"username": username, "click": None}
             )
-            if not (isinstance(again, dict) and again.get("usable")):
+            if isinstance(again, dict) and not again.get("usable"):
                 return outcome(
                     "ignored",
                     "Invitation ignored; the invitation manager no longer offers it.",
@@ -1707,6 +1729,7 @@ class ConnectionActions:
         whether the user-visible Connect button is in the action bar
         or buried under the More menu.
         """
+        deadline = time.monotonic() + invitation_manager_budget()
         username = normalize_person_identifier(username)
         url = person_profile_url(username, "/")
 
@@ -1739,7 +1762,9 @@ class ConnectionActions:
         incoming = await self._incoming_on_top_card(username)
         logger.info("Top-card invitation probe for %s: %s", username, incoming)
         if incoming.found or state == "incoming_request":
-            return await self._accept_incoming(username, url, page_text)
+            return await self._accept_incoming(
+                username, url, page_text, deadline=deadline
+            )
 
         # How the invite dialog may be opened: None while LinkedIn has shown
         # no Connect for this member; "top_card" / "more_menu" once a Connect
