@@ -138,8 +138,8 @@ async def _set_composer_content(page, html: str) -> None:
     await page.set_content(html)
 
 
-async def _set_profile_content(page, html: str) -> None:
-    await page.goto("https://www.linkedin.com/in/testuser/")
+async def _set_profile_content(page, html: str, profile: str = "testuser") -> None:
+    await page.goto(f"https://www.linkedin.com/in/{profile}/")
     await page.set_content(html)
 
 
@@ -397,6 +397,39 @@ class TestProfileMessageTargetDom:
 
         assert result == {"status": "unresolved"}
         assert ready is False
+
+    @pytest.mark.parametrize(
+        ("heading_profile", "status"),
+        [
+            ("ACoAADdZSNYBiaacxEw6je-wVIKjGkKp-it0gD8", "resolved"),
+            ("ACoAADdZSNYBiaacxEw6je-wVIKjGkKp-it0gd8", "unresolved"),
+            (
+                "https://example.org/in/ACoAADdZSNYBiaacxEw6je-wVIKjGkKp-it0gD8",
+                "unresolved",
+            ),
+        ],
+        ids=["same-id", "id-differing-in-case", "foreign-origin"],
+    )
+    async def test_a_wrapper_card_needs_the_exact_profile_of_the_page(
+        self, dom_page, heading_profile, status
+    ):
+        href = (
+            heading_profile if "://" in heading_profile else f"/in/{heading_profile}/"
+        )
+        await _set_profile_content(
+            dom_page,
+            self._nested_page(
+                f"""<section style="height:158px"><img alt="" width="400" height="158">
+                </section>
+                <div><a href="{href}"><h2>Test User</h2></a></div>
+                <div><a href="/messaging/compose/?recipient=ACoAAB">Message</a></div>"""
+            ),
+            profile="ACoAADdZSNYBiaacxEw6je-wVIKjGkKp-it0gD8",
+        )
+
+        result = await dom_page.evaluate(_PROFILE_MESSAGE_TARGET_JS)
+
+        assert result["status"] == status
 
     async def test_nested_top_card_with_two_headings_fails_closed(self, dom_page):
         await _set_composer_content(

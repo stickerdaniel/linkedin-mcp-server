@@ -125,28 +125,25 @@ _PROFILE_MESSAGE_TARGET_JS = r"""() => {
     // A card that wraps a bare section is accepted only when its heading
     // links to the profile this page shows. Without that, an earlier block
     // with a cover image could pass for the top card and offer another
-    // member's Message action.
+    // member's Message action. Case counts: an opaque profile id in that
+    // position is case-sensitive.
     if (section.querySelector('section')) {
-        const profileSlug = path => {
-            const match = /^\/in\/([^/]+)/.exec(path);
-            if (!match) return null;
+        const profileOf = href => {
             try {
-                return decodeURIComponent(match[1]).toLowerCase();
+                const url = new URL(href, window.location.href);
+                const match = /^\/in\/([^/]+)/.exec(url.pathname);
+                return url.origin === window.location.origin && match
+                    ? decodeURIComponent(match[1])
+                    : null;
             } catch {
                 return null;
             }
         };
         const link = headings[0].closest('a[href]');
-        let linked = null;
-        try {
-            linked = link
-                ? profileSlug(new URL(link.getAttribute('href'), window.location.href).pathname)
-                : null;
-        } catch {
-            linked = null;
+        const linked = link ? profileOf(link.getAttribute('href')) : null;
+        if (!linked || linked !== profileOf(window.location.href)) {
+            return {status: 'unresolved'};
         }
-        const shown = profileSlug(window.location.pathname);
-        if (!linked || linked !== shown) return {status: 'unresolved'};
     }
     if (composeAnchors.length === 0) {
         return visibleComposeAnchors.length === 0
