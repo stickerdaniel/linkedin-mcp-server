@@ -18,7 +18,7 @@ gt submit                        # merge PR to trigger release workflow
 
 `scripts/prepare_release.py` writes the version from `pyproject.toml` into `manifest.json`, `docker-compose.yml`, `.github/mcp/server.json` and the Codex, Claude Code, and Cursor plugin manifests under `plugins/linkedin-mcp-server/`. The bump pull request carries those files, and the release publishes and tags the merged commit without committing anything. `prepare_release.py --check` runs in `lint-and-check` and again in the release workflow before anything is published, and fails on any of those files or `uv.lock` that disagrees with `pyproject.toml`.
 
-After the bump PR merges, approve the release run's pending `pypi` and `docker` deployments with `gh api -X POST repos/stickerdaniel/linkedin-mcp-server/actions/runs/<run>/pending_deployments`, then confirm the tag, PyPI, Docker Hub and the GitHub Release.
+After the bump PR merges, approve the release run's pending `pypi` and `docker` deployments with `gh api -X POST repos/stickerdaniel/linkedin-mcp-server/actions/runs/<run>/pending_deployments -F 'environment_ids[]=19544545047' -F 'environment_ids[]=26928712832' -f state=approved -f comment=Release`, then confirm the tag, PyPI, Docker Hub and the GitHub Release.
 
 After the workflow completes, file a PR against
 [`docker/mcp-registry`](https://github.com/docker/mcp-registry) updating
