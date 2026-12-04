@@ -711,4 +711,5 @@ async def test_submitted_invite_verification_resolves_classifier_at_call_time(
         result = await extractor.connect_with_person("target")
 
     assert result["status"] == "connected"
-    assert calls == [connectable, pending]
+    # Once to prove the invite landed, once for the reported state.
+    assert calls == [connectable, pending, pending]

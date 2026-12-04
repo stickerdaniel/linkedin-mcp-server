@@ -1035,6 +1035,25 @@ class ConnectionActions:
             return bool(menu and menu["connect"] and not menu["pending"])
         return False
 
+    async def _send_landed(
+        self, username: str, signals: ActionSignals, via: str | None
+    ) -> bool:
+        """Whether a re-read profile proves a just-sent invitation landed.
+
+        Connect no longer offered is not enough on its own: a label read
+        that failed, or a More menu that would not open, offers no Connect
+        either. Only a pending or accepted invitation is evidence, read
+        structurally or from a label saying Pending.
+        """
+        if await self._connect_still_offered(username, signals, via):
+            return False
+        if connection.detect_connection_state(signals) in (
+            "pending",
+            "already_connected",
+        ):
+            return True
+        return bool((await self._read_top_card_labels(username))["pending"])
+
     async def _click_incoming_accept(self) -> bool:
         """Click Accept on an incoming-request profile, locale-independently.
 
@@ -1961,7 +1980,10 @@ class ConnectionActions:
 
         verified = await self._read_main_profile(username)
         verified_signals = await self._read_action_signals(username)
-        still_offered = await self._connect_still_offered(
+        # "connected" needs evidence that the invitation landed, never just
+        # the absence of Connect: a failed label read or a More menu that
+        # would not open looks the same as Connect gone.
+        still_offered = not await self._send_landed(
             username, verified_signals, connect_via
         )
         if still_offered:
@@ -1974,17 +1996,7 @@ class ConnectionActions:
             await asyncio.sleep(3.0)
             retry = await self._read_main_profile(username)
             retry_signals = await self._read_action_signals(username)
-            # Connect gone is not enough on its own: a re-read that rendered
-            # nothing readable offers no Connect either. As before the
-            # redesign, only a pending or accepted invitation is evidence it
-            # landed, read structurally or from a label saying Pending.
-            if not await self._connect_still_offered(
-                username, retry_signals, connect_via
-            ) and (
-                connection.detect_connection_state(retry_signals)
-                in ("pending", "already_connected")
-                or (await self._read_top_card_labels(username))["pending"]
-            ):
+            if await self._send_landed(username, retry_signals, connect_via):
                 verified, verified_signals = retry, retry_signals
                 still_offered = False
         verified_text = verified.get("sections", {}).get("main_profile", "")
@@ -2000,7 +2012,8 @@ class ConnectionActions:
             return _connection_result(
                 url,
                 "send_failed",
-                "Submitted the invite dialog but the profile still exposes Connect.",
+                "Submitted the invite dialog but the profile still exposes "
+                "Connect, or shows no pending invitation.",
                 note_sent=note_sent,
                 profile=verified_text or page_text,
             )

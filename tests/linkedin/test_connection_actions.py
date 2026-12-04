@@ -92,7 +92,7 @@ def _signals(
 
 class TestConnectWithPerson:
     async def test_connectable_navigates_deeplink_and_verifies(self, mock_page):
-        """Connect via deeplink: dialog opens, submit succeeds, anchor disappears."""
+        """Connect via deeplink: dialog opens, submit succeeds, Pending shows."""
         text = "Jane\n\n· 3rd\n\nEngineer\n\nConnect\nMore\nAbout\n"
         post_text = "Jane\n\n· 3rd\n\nEngineer\n\nMessage\nPending\nMore\nAbout\n"
         actions = _actions(mock_page, _reads(text, post_text))
@@ -102,7 +102,7 @@ class TestConnectWithPerson:
                 actions,
                 "_read_action_signals",
                 new_callable=AsyncMock,
-                side_effect=[_signals(invite=True), _signals()],
+                side_effect=[_signals(invite=True), _signals(labeled_anchor=True)],
             ),
             patch.object(
                 PageNavigator,
@@ -129,6 +129,44 @@ class TestConnectWithPerson:
         await_args = mock_nav.await_args
         assert await_args is not None
         assert "preload/custom-invite" in await_args.args[0]
+
+    async def test_unreadable_profile_after_send_is_not_connected(self, mock_page):
+        """Connect gone is no proof: a re-read with no readable action area
+        and no Pending label reports send_failed, never connected."""
+        text = "Jane\n\n· 3rd\n\nEngineer\n\nConnect\nMore\nAbout\n"
+        actions = _actions(mock_page, _reads(text, "", ""))
+
+        with (
+            patch.object(
+                actions,
+                "_read_action_signals",
+                new_callable=AsyncMock,
+                side_effect=[_signals(invite=True), _signals(), _signals()],
+            ),
+            patch.object(
+                actions,
+                "_read_top_card_labels",
+                new_callable=AsyncMock,
+                return_value={"connect": False, "pending": False, "read": False},
+            ),
+            patch.object(PageNavigator, "_navigate_to_page", new_callable=AsyncMock),
+            patch.object(
+                actions, "_dialog_is_open", new_callable=AsyncMock, return_value=True
+            ),
+            patch.object(
+                actions,
+                "_click_dialog_primary_button",
+                new_callable=AsyncMock,
+                return_value=True,
+            ),
+            patch(
+                "linkedin_mcp_server.linkedin.connection_actions.asyncio.sleep",
+                new_callable=AsyncMock,
+            ),
+        ):
+            result = await actions.connect_with_person("testuser")
+
+        assert result["status"] == "send_failed"
 
     async def test_connectable_send_failed_when_anchor_persists(self, mock_page):
         """Profile still exposes Connect after the settle retry → send_failed."""
@@ -425,7 +463,8 @@ class TestConnectWithPerson:
                 side_effect=[
                     _signals(compose=True, labeled_action=True),
                     _signals(invite=True, compose=True, labeled_action=True),
-                    _signals(),
+                    # The Pending control is the evidence the invite landed.
+                    _signals(compose=True, labeled_anchor=True),
                 ],
             ),
             patch.object(
