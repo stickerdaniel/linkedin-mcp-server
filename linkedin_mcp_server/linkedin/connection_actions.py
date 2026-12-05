@@ -10,10 +10,12 @@ Per the AGENTS.md LinkedIn Page Rules every decision here rests on a URL pattern
 (``/preload/custom-invite/?vanityName=USER``, ``/in/USER/edit/intro/``,
 ``/messaging/compose/``), on the *presence* of an ARIA attribute
 (``aria-label`` on a button versus an anchor, ``aria-expanded`` on the menu
-opener) or on a structural count. No label value is read anywhere, so a
-German or an opaquely labelled page classifies exactly as an English one;
-``tests/test_action_signals_dom.py`` holds that line against a real DOM in
-all four label sets.
+opener), on a structural count, or on the protocol values the page's own
+server payload attaches to a control (an action type, an invitation action
+enum, the member's network distance). No label value and no page language is
+read anywhere, so a German, Japanese or opaquely labelled page classifies
+exactly as an English one; ``tests/test_action_signals_dom.py`` and
+``tests/test_invitation_manager_dom.py`` hold that line against a real DOM.
 
 The write gate is the reason the order of the checks below matters: the
 invite deeplink fires only after ``has_invite_anchor`` is true, and the only
@@ -277,16 +279,81 @@ _DOM_HELPERS_JS = r"""
   const text = (el) => (el.innerText || el.textContent || '').trim().replace(/\s+/g, ' ');
 """
 
+# The page's own props for its controls (measured live 2026-12-05). LinkedIn
+# renders profiles and the invitation manager on the server and ships, in
+# inline ``__como_rehydration__`` scripts, the props of every control: the
+# control's ``componentkey`` attribute sits in its props, followed by what its
+# click does. Those are protocol values, the same in every UI language:
+#
+# - Accept / Ignore send ``addaInvitationAction`` with ``inviteeActionType``
+#   ``InviteeActionType_ACCEPT`` / ``InviteeActionType_IGNORE``;
+# - the top card's Connect carries ``"actionType":"connectActor"``, its
+#   Pending (which withdraws) ``"actionType":"withdrawInvitation"``;
+# - the profile-view event of the page carries the viewer's
+#   ``networkDistance`` to the member, 1 for a connection.
+#
+# ``propsTokens`` collects, over every place the page names an element's key,
+# the matches of a pattern up to where the next control's props or the
+# payload line begin; null when the page carries no props for it.
+_PAGE_PROPS_JS = r"""
+  let pageData = null;
+  const scriptsOfPage = () => {
+    if (pageData === null) {
+      pageData = [...document.querySelectorAll('script:not([src])')]
+        .map((s) => s.textContent || '');
+    }
+    return pageData;
+  };
+  const propsTokens = (el, pattern, stops) => {
+    const key = el && el.getAttribute && el.getAttribute('componentkey');
+    if (!key) return null;
+    const needle = `"componentkey":"${key}"`;
+    const found = new Set();
+    let seen = false;
+    for (const t of scriptsOfPage()) {
+      for (let i = t.indexOf(needle); i >= 0; i = t.indexOf(needle, i + needle.length)) {
+        seen = true;
+        // A payload line ends at an escaped newline inside the pushed string.
+        let end = t.length;
+        for (const stop of [...stops, '\\n']) {
+          const j = t.indexOf(stop, i + needle.length);
+          if (j >= 0 && j < end) end = j;
+        }
+        for (const m of t.slice(i, end).matchAll(pattern)) found.add(m[1]);
+      }
+    }
+    return seen ? found : null;
+  };
+  // 'connect' / 'withdraw': the control's props say it connects to the
+  // member, or withdraws the invitation already sent (the Pending control).
+  // 'other': props that say neither, or both. null: no props for it.
+  const profileAction = (el) => {
+    const kinds = propsTokens(
+      el,
+      /"actionType":"(connectActor|withdrawInvitation)"/g,
+      ['"componentkey":"', '"buttonProps"']
+    );
+    if (kinds === null) return null;
+    if (kinds.size !== 1) return 'other';
+    return kinds.has('connectActor') ? 'connect' : 'withdraw';
+  };
+  // The viewer's network distance to the member this page shows, from the
+  // page's profile-view event; null unless every such event agrees.
+  const memberDistance = () => {
+    const seen = new Set();
+    for (const t of scriptsOfPage()) {
+      for (const m of t.matchAll(/"vieweeMemberUrn":"[^"]*"[^{}]*?"networkDistance":(\d+)/g)) {
+        seen.add(Number(m[1]));
+      }
+    }
+    return seen.size === 1 ? [...seen][0] : null;
+  };
+"""
+
 # Accept and Ignore, told apart without reading a word (measured live
 # 2026-12-05 on the invitation manager and an incoming-request profile).
 #
-# LinkedIn renders both pages on the server and ships, in inline
-# ``__como_rehydration__`` scripts, the props of every control: a button's
-# ``componentkey`` attribute sits in its ``buttonProps``, followed by the
-# triggers its click runs. For Accept and Ignore that is the same server
-# request, ``addaInvitationAction``, carrying ``inviteeActionType``
-# ``InviteeActionType_ACCEPT`` or ``InviteeActionType_IGNORE``: protocol
-# enums, the same in every UI language. ``inviteeAction`` reads that.
+# The page's props say which is which (``inviteeAction``, see above).
 #
 # Rows the manager loads while scrolling arrive through a client request and
 # leave no props in the page. Those are told apart by layout, and only when
@@ -298,40 +365,15 @@ _DOM_HELPERS_JS = r"""
 # layout, refuse the pair: clicking Ignore when Accept is meant cannot be
 # undone, so any doubt clicks nothing. Every click is verified afterwards by
 # the caller.
-_INVITE_HELPERS_JS = r"""
-  let pageData = null;
-  const scriptsOfPage = () => {
-    if (pageData === null) {
-      pageData = [...document.querySelectorAll('script:not([src])')]
-        .map((s) => s.textContent || '');
-    }
-    return pageData;
-  };
+_INVITE_HELPERS_JS = (
+    _PAGE_PROPS_JS
+    + r"""
   // 'accept' / 'ignore': the page's props bind this button to that invitation
   // action. 'other': the page has the button's props, and they bind it to no
   // single invitation action. null: the page carries no props for it.
   const inviteeAction = (button) => {
-    const key = button.getAttribute('componentkey');
-    if (!key) return null;
-    const needle = `"componentkey":"${key}"`;
-    const kinds = new Set();
-    let seen = false;
-    for (const t of scriptsOfPage()) {
-      for (let i = t.indexOf(needle); i >= 0; i = t.indexOf(needle, i + needle.length)) {
-        seen = true;
-        // The button's props end where the next button's begin, or where the
-        // payload line ends (an escaped newline inside the pushed string).
-        let end = t.length;
-        for (const stop of ['"buttonProps"', '\\n']) {
-          const j = t.indexOf(stop, i + needle.length);
-          if (j >= 0 && j < end) end = j;
-        }
-        for (const m of t.slice(i, end).matchAll(/InviteeActionType_([A-Z]+)/g)) {
-          kinds.add(m[1]);
-        }
-      }
-    }
-    if (!seen) return null;
+    const kinds = propsTokens(button, /InviteeActionType_([A-Z]+)/g, ['"buttonProps"']);
+    if (kinds === null) return null;
     if (kinds.size !== 1) return 'other';
     const kind = [...kinds][0];
     return kind === 'ACCEPT' ? 'accept' : kind === 'IGNORE' ? 'ignore' : 'other';
@@ -409,6 +451,7 @@ _INVITE_HELPERS_JS = r"""
     (slugOf(href) || '').toLowerCase() === username.toLowerCase();
   const named = (el) => label(el) || text(el);
 """
+)
 
 # Click Accept on an incoming-request profile whose top card matches the
 # structural fingerprint (``findIncomingActionRow``): Accept, Ignore and More.
@@ -438,38 +481,21 @@ CLICK_INCOMING_ACCEPT_JS = (
 
 # LinkedIn's profile redesign (measured live 2026-11-24) no longer links
 # Connect to ``/preload/custom-invite/``: the top-card Connect is an
-# ``<a aria-label="Invite NAME to connect" href="/in/USER/">`` and, on
-# Follow-first profiles, the same anchor sits as a ``[role="menuitem"]`` in
-# the More menu (a portal outside ``<main>``). The structural signals above
-# therefore never see an invite anchor, read the labeled Connect anchor as
-# Pending, and read a 1st-degree card with an "Add note" button as
-# follow-only. These two probes read the labels of the Connect / Pending /
-# Remove connection controls to settle those cases, from a table keyed by the
-# page's language. A language without an entry matches nothing and leaves the
-# structural answer standing, so they can only widen what the write gate
-# accepts when the label says Connect, never fire on another control.
-_LABEL_HELPERS_JS = (
+# ``<a href="/in/USER/">`` and, on Follow-first profiles, the same control sits
+# as a ``[role="menuitem"]`` in the More menu (a portal outside ``<main>``).
+# The structural signals above therefore never see an invite anchor, read the
+# Connect anchor as Pending, and read every redesigned card as Pending (its
+# notification bell is a labelled anchor). These two probes settle those cases
+# from the page's props (``profileAction``, ``memberDistance``), never from a
+# label: Connect is the control whose props carry ``connectActor``, Pending
+# the one carrying ``withdrawInvitation``, and a connection is a page whose
+# profile-view event says ``networkDistance`` 1 (measured live 2026-12-05 on
+# connected, pending, 2nd- and 3rd-degree profiles). A page without props for
+# its controls answers ``read: false``, and the structural answer stands.
+_RELATIONSHIP_HELPERS_JS = (
     _DOM_HELPERS_JS
+    + _PAGE_PROPS_JS
     + r"""
-  const LABEL_WORDS = {
-    en: {
-      connectLabel: /^Invite .+ to connect$/i,
-      connectText: 'Connect',
-      pendingLabel: /^Pending\b/i,
-      pendingText: 'Pending',
-      withdrawLabel: /withdraw invitation/i,
-      removeConnection: 'Remove connection',
-    },
-  };
-  const pageLanguage = (document.documentElement.lang || '').toLowerCase().split('-')[0];
-  const words = LABEL_WORDS[pageLanguage] || null;
-  const isConnect = (el) => !!words &&
-    (words.connectLabel.test(label(el)) || text(el) === words.connectText);
-  const isPending = (el) => !!words &&
-    (words.pendingLabel.test(label(el)) || text(el) === words.pendingText ||
-      words.withdrawLabel.test(label(el)));
-  const isRemoveConnection = (el) => !!words &&
-    (label(el) === words.removeConnection || text(el) === words.removeConnection);
   const pointsAtUser = (el, username) => {
     const href = el.getAttribute && el.getAttribute('href');
     if (!href) return false;
@@ -477,33 +503,43 @@ _LABEL_HELPERS_JS = (
     try { decoded = decodeURIComponent(href); } catch (e) {}
     return decoded.toLowerCase().includes(`/in/${username.toLowerCase()}`);
   };
+  // A menu item's props sit on the item or on the control inside it.
+  const controlOf = (item) =>
+    item.hasAttribute('componentkey') ? item : item.querySelector('[componentkey]');
 """
 )
 
-# Top card only: the first <section> of <main> (the same scope the
-# incoming-request fingerprint uses), visible controls only, so the hidden
-# sticky-header duplicate and the sidebar's "Invite X to connect" buttons for
-# other members never count. An anchor must point back at this member.
-TOP_CARD_LABELS_JS = (
+# Top card only: the section holding this member's contact-info link, or the
+# first <section> of <main> (the same scope the incoming-request fingerprint
+# uses); shown controls only, so the hidden sticky-header duplicate and the
+# sidebar's Connect for other members never count. An anchor must point back
+# at this member. ``read`` says the page carries props for the card's
+# controls, so that no Connect and no Pending mean none is offered.
+TOP_CARD_ACTIONS_JS = (
     r"""
 ((username) => {
 """
-    + _LABEL_HELPERS_JS
+    + _RELATIONSHIP_HELPERS_JS
     + r"""
   const main = document.querySelector('main');
   if (!main) return null;
-  const scope = main.querySelector('section') || main.firstElementChild || main;
+  const contact = [...main.querySelectorAll('a[href*="/overlay/contact-info"]')]
+    .find((a) => pointsAtUser(a, username));
+  const scope = (contact && contact.closest('section')) ||
+    main.querySelector('section') || main.firstElementChild || main;
   let connect = false;
   let pending = false;
+  let read = false;
   for (const el of scope.querySelectorAll('a, button, [role="button"]')) {
     if (!isVisible(el)) continue;
     if (el.tagName === 'A' && !pointsAtUser(el, username)) continue;
-    if (isPending(el)) pending = true;
-    else if (isConnect(el)) connect = true;
+    const action = profileAction(el);
+    if (action !== null) read = true;
+    if (action === 'withdraw') pending = true;
+    else if (action === 'connect') connect = true;
   }
-  // Only a page whose language has words in the table can be silent.
-  const english = !!words;
-  return { connect, pending, english };
+  const connected = memberDistance() === 1;
+  return { connect, pending, connected, read, by: 'page_data' };
 })
 """
 )
@@ -511,19 +547,20 @@ TOP_CARD_LABELS_JS = (
 # The More menu that is open right now, provided it belongs to this member:
 # every item of the profile's More menu links back to /in/USER/ (Report,
 # Block, "Send profile in a message"), which a menu opened anywhere else does
-# not. Exact item text "Connect" or "Invite NAME to connect" only, so a
-# neighbouring "Block NAME" or "Report" can never be mistaken for it.
-MENU_LABELS_JS = (
+# not. Connect is an item whose props carry ``connectActor`` or that links to
+# this member's custom-invite deeplink, Pending one carrying
+# ``withdrawInvitation``; ``connected`` is the page's network distance, since
+# the menu's Remove connection carries no action of its own until clicked.
+MENU_ACTIONS_JS = (
     r"""
 ((username) => {
 """
-    + _LABEL_HELPERS_JS
+    + _RELATIONSHIP_HELPERS_JS
     + r"""
   const safe = CSS.escape(username);
   const inviteSel = `a[href*="/preload/custom-invite/?vanityName=${safe}"]`;
   let connect = false;
   let pending = false;
-  let connected = false;
   let menus = 0;
   for (const menu of document.querySelectorAll('[role="menu"]')) {
     if (!isVisible(menu)) continue;
@@ -531,11 +568,13 @@ MENU_LABELS_JS = (
     if (!anchors.some((a) => pointsAtUser(a, username))) continue;
     menus += 1;
     for (const item of menu.querySelectorAll('[role="menuitem"]')) {
-      if (isPending(item)) pending = true;
-      else if (isRemoveConnection(item)) connected = true;
-      else if (isConnect(item) || item.matches(inviteSel)) connect = true;
+      const action = profileAction(controlOf(item));
+      if (action === 'withdraw') pending = true;
+      else if (action === 'connect' || item.matches(inviteSel) ||
+        !!item.querySelector(inviteSel)) connect = true;
     }
   }
+  const connected = memberDistance() === 1;
   return { connect, pending, connected, menus };
 })
 """
@@ -1067,28 +1106,28 @@ class ConnectionActions:
             logger.debug("More menu did not appear after click")
             return False
 
-    async def _read_top_card_labels(self, username: str) -> dict[str, bool]:
-        """Return ``{"connect", "pending", "read"}`` from the top card's labels.
+    async def _read_top_card_actions(self, username: str) -> dict[str, bool]:
+        """Return ``{"connect", "pending", "connected", "read"}`` from the
+        page's props for the top card (see ``TOP_CARD_ACTIONS_JS``).
 
         ``read`` is False when the probe could not run, found no top card, or
-        ran on a page that is not in English, so its silence says nothing.
+        the page carries no props for the card's controls, so its silence
+        says nothing.
         """
         try:
-            data = await self._session.run_on_linkedin(TOP_CARD_LABELS_JS, username)
+            data = await self._session.run_on_linkedin(TOP_CARD_ACTIONS_JS, username)
         except OffLinkedInLandingError:
             raise
         except Exception:
-            logger.debug("Top-card label probe failed", exc_info=True)
+            logger.debug("Top-card action probe failed", exc_info=True)
             data = None
-        # Read means understood: the labels are matched in English only, so on
-        # a page in another language no Connect and no Pending says nothing.
-        read = isinstance(data, dict) and data.get("english") is True
         if not isinstance(data, dict):
             data = {}
         return {
             "connect": bool(data.get("connect")),
             "pending": bool(data.get("pending")),
-            "read": read,
+            "connected": bool(data.get("connected")),
+            "read": data.get("read") is True,
         }
 
     async def _read_more_menu(self, username: str) -> dict[str, bool] | None:
@@ -1101,11 +1140,11 @@ class ConnectionActions:
         if not await self._open_more_menu():
             return None
         try:
-            data = await self._session.run_on_linkedin(MENU_LABELS_JS, username)
+            data = await self._session.run_on_linkedin(MENU_ACTIONS_JS, username)
         except OffLinkedInLandingError:
             raise
         except Exception:
-            logger.debug("More-menu label probe failed", exc_info=True)
+            logger.debug("More-menu action probe failed", exc_info=True)
             data = None
         try:
             await self._press_escape()
@@ -1127,10 +1166,10 @@ class ConnectionActions:
         """Whether the re-read profile still offers Connect after a send."""
         if signals.has_invite_anchor:
             return True
-        labels = await self._read_top_card_labels(username)
-        if labels["pending"]:
+        card = await self._read_top_card_actions(username)
+        if card["pending"]:
             return False
-        if labels["connect"]:
+        if card["connect"]:
             return True
         if via == "more_menu":
             menu = await self._read_more_menu(username)
@@ -1142,19 +1181,19 @@ class ConnectionActions:
     ) -> bool:
         """Whether a re-read profile proves a just-sent invitation landed.
 
-        Connect no longer offered is not enough on its own: a label read
+        Connect no longer offered is not enough on its own: a top-card read
         that failed, or a More menu that would not open, offers no Connect
-        either. Only a pending or accepted invitation is evidence, read
-        from a label saying Pending or, on a card whose Connect was found by
-        its label (``via``), from the More menu or the sent-invitations list.
-        The structural Pending is evidence only on the card that linked
-        Connect to the invite deeplink: the redesigned card has a labelled
-        anchor (the notification bell) on every profile, so there it reads
-        Pending whether or not anything was sent.
+        either. Only a pending or accepted invitation is evidence: a Pending
+        control in the page's props or, on a card whose Connect was found
+        through its props (``via``), the More menu or the sent-invitations
+        list. The structural Pending is evidence only on the card that
+        linked Connect to the invite deeplink: the redesigned card has a
+        labelled anchor (the notification bell) on every profile, so there it
+        reads Pending whether or not anything was sent.
         """
         if await self._connect_still_offered(username, signals, via):
             return False
-        if (await self._read_top_card_labels(username))["pending"]:
+        if (await self._read_top_card_actions(username))["pending"]:
             return True
         if via is None:
             return connection.detect_connection_state(signals) in (
@@ -1338,12 +1377,12 @@ class ConnectionActions:
 
     async def _is_connected(self, username: str) -> bool:
         """Whether the loaded profile shows a 1st-degree connection: the
-        structural Message-only top card, or "Remove connection" in More."""
+        structural Message-only top card, or a network distance of 1 in the
+        page's profile-view event."""
         signals = await self._read_action_signals(username)
         if connection.detect_connection_state(signals) == "already_connected":
             return True
-        menu = await self._read_more_menu(username)
-        return bool(menu and menu["connected"])
+        return (await self._read_top_card_actions(username))["connected"]
 
     async def _accept_incoming(
         self, username: str, url: str, page_text: str, *, deadline: float
@@ -1411,9 +1450,9 @@ class ConnectionActions:
                 )
                 result["accepted_via"] = accepted_via
                 return result
-        # The redesigned card says "1st degree" structurally on no profile, and
-        # "Remove connection" is read in English only: the connections list is
-        # the check that holds in every language.
+        # The network distance can lag behind the accepted invitation, and the
+        # redesigned card says "1st degree" structurally on no profile: the
+        # connections list settles it.
         if pair_gone and await self._listed_as_connection(username):
             result = _connection_result(
                 url,
@@ -1436,7 +1475,7 @@ class ConnectionActions:
     ) -> dict[str, Any]:
         """Ignore (decline) ``username``'s incoming invitation.
 
-        Uses the profile top card's Ignore, found by its label; when the
+        Uses the profile top card's Ignore (see ``INCOMING_TOP_CARD_JS``); when the
         profile does not show one, the member's row in the invitation
         manager. With ``dry_run`` the button is found and nothing is clicked.
         Verified by re-reading where it was clicked: the Accept / Ignore pair
@@ -1938,10 +1977,10 @@ class ConnectionActions:
             )
 
         # An incoming invitation before anything else. The November 2026 top
-        # card labels the More button, so the structural fingerprint missed
-        # Accept / Ignore and the profile fell through to Pending (2026-11-26).
-        # The labelled pair settles it; the fingerprint still covers a page
-        # whose labels cannot be read.
+        # card labels the More button and repeats the row in a hidden sticky
+        # header, so the profile could fall through to Pending (2026-11-26).
+        # The page's props for Accept / Ignore settle it; the fingerprint
+        # still covers a page without them.
         incoming = await self._incoming_on_top_card(username)
         logger.info("Top-card invitation probe for %s: %s", username, incoming)
         if incoming.found or state == "incoming_request":
@@ -1951,27 +1990,31 @@ class ConnectionActions:
 
         # How the invite dialog may be opened: None while LinkedIn has shown
         # no Connect for this member; "top_card" / "more_menu" once a Connect
-        # control labelled for them was found there (see TOP_CARD_LABELS_JS).
+        # control for them was found there (see TOP_CARD_ACTIONS_JS).
         connect_via: str | None = None
         # Whether a control said Pending (or the sent list has the member).
         pending_seen = False
-        # Whether the top card's labels could be read at all. Only then is
-        # the structural Pending below in doubt; a page whose labels cannot
-        # be read keeps the structural answer, as before the redesign.
-        labels_read = False
+        # Whether the page carries props for the top card at all. Only then
+        # is the structural Pending below in doubt; a page without them keeps
+        # the structural answer, as before the redesign.
+        card_read = False
         if not signals.has_invite_anchor:
-            labels = await self._read_top_card_labels(username)
-            logger.info("Top-card labels for %s: %s", username, labels)
-            labels_read = labels["read"]
-            if labels["pending"]:
+            card = await self._read_top_card_actions(username)
+            logger.info("Top-card actions for %s: %s", username, card)
+            card_read = card["read"]
+            if card["pending"]:
                 state = "pending"
                 pending_seen = True
-            elif labels["connect"]:
-                # The structural probe reads this labeled anchor as Pending.
+            elif card["connect"]:
+                # The structural probe reads this Connect anchor as Pending.
                 state = "connectable"
                 connect_via = "top_card"
+            elif card["connected"] and state in ("pending", "follow_only"):
+                # The bell reads as Pending, a Follow button as follow-only;
+                # the page's network distance says connected.
+                state = "already_connected"
 
-        if state == "pending" and not pending_seen and labels_read:
+        if state == "pending" and not pending_seen and card_read:
             # The structural Pending signal is any labelled anchor in the
             # action root, and the redesigned top card has one on every
             # profile (the notification bell). Pending is reported only when a
@@ -2021,11 +2064,13 @@ class ConnectionActions:
             if opened:
                 signals = await self._read_action_signals(username)
                 try:
-                    menu = await self._session.run_on_linkedin(MENU_LABELS_JS, username)
+                    menu = await self._session.run_on_linkedin(
+                        MENU_ACTIONS_JS, username
+                    )
                 except OffLinkedInLandingError:
                     raise
                 except Exception:
-                    logger.debug("More-menu label probe failed", exc_info=True)
+                    logger.debug("More-menu action probe failed", exc_info=True)
                 # Close the menu before any subsequent navigation so it
                 # doesn't intercept the upcoming page transition.
                 try:
@@ -2067,8 +2112,9 @@ class ConnectionActions:
         # anchor. When a note is requested without that anchor, open the
         # deeplink only as a non-submitting probe so we can report the Premium
         # note-quota block without accidentally sending from a follow-only or
-        # otherwise unavailable profile. A Connect control labelled for this
-        # member (top card or More menu, ``connect_via``) passes the gate too:
+        # otherwise unavailable profile. A Connect control the page's props
+        # bind to this member (top card or More menu, ``connect_via``) passes
+        # the gate too:
         # the deeplink opens the same invite dialog that control opens.
         if not signals.has_invite_anchor and connect_via is None:
             if note:
@@ -2118,7 +2164,7 @@ class ConnectionActions:
         verified = await self._read_main_profile(username)
         verified_signals = await self._read_action_signals(username)
         # "connected" needs evidence that the invitation landed, never just
-        # the absence of Connect: a failed label read or a More menu that
+        # the absence of Connect: a failed top-card read or a More menu that
         # would not open looks the same as Connect gone.
         still_offered = not await self._send_landed(
             username, verified_signals, connect_via
@@ -2128,7 +2174,7 @@ class ConnectionActions:
             # can still render Connect for an invitation LinkedIn already
             # recorded (observed live 2026-09-26: send_failed, then Pending).
             # Only a profile that no longer offers Connect is evidence it
-            # landed (the labeled Connect anchor reads as "pending" to the
+            # landed (the Connect anchor reads as "pending" to the
             # structural probe, so that state alone proves nothing).
             await asyncio.sleep(3.0)
             retry = await self._read_main_profile(username)

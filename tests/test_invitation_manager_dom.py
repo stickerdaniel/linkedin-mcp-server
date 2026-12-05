@@ -21,6 +21,7 @@ from patchright.async_api import Page, async_playwright
 import linkedin_mcp_server.linkedin.connection_actions as connection_actions
 from linkedin_mcp_server.core.exceptions import PageReadError
 from linkedin_mcp_server.linkedin.connection_actions import (
+    MENU_ACTIONS_JS,
     RECEIVED_INVITATIONS_URL,
     ConnectionActions,
 )
@@ -43,18 +44,36 @@ WORDS: dict[str, dict[str, str]] = {
         "ignore": "Ignore",
         "accept_label": "Accept {name}’s invitation",
         "accept": "Accept",
+        "connect": "Connect",
+        "connect_label": "Invite {name} to connect",
+        "pending": "Pending",
+        "message": "Message",
+        "more": "More",
+        "report": "Report",
     },
     "de": {
         "ignore_label": "Einladung von {name} ignorieren",
         "ignore": "Ignorieren",
         "accept_label": "Einladung von {name} annehmen",
         "accept": "Annehmen",
+        "connect": "Vernetzen",
+        "connect_label": "{name} als Kontakt einladen",
+        "pending": "Ausstehend",
+        "message": "Nachricht",
+        "more": "Mehr",
+        "report": "Melden",
     },
     "ja": {
         "ignore_label": "{name}さんからの招待を無視",
         "ignore": "無視",
         "accept_label": "{name}さんの招待を承認",
         "accept": "承認",
+        "connect": "つながる",
+        "connect_label": "{name}さんをつながり申請に招待",
+        "pending": "保留中",
+        "message": "メッセージ",
+        "more": "その他",
+        "report": "報告",
     },
 }
 LANGS = tuple(WORDS)
@@ -389,22 +408,6 @@ async def test_the_call_deadline_bounds_a_wedged_page_too(manager):
     assert time.monotonic() - started < 10
 
 
-@pytest.mark.parametrize(("lang", "understood"), [("en", True), ("de", False)])
-async def test_top_card_labels_count_as_read_only_on_an_english_page(
-    manager, lang, understood
-):
-    page, served = manager
-    served["html"] = (
-        f'<!DOCTYPE html><html lang="{lang}"><body><main><section>'
-        '<a href="/in/member-1/">Member 1</a></section></main></body></html>'
-    )
-    await page.goto("https://www.linkedin.com/in/member-1/")
-
-    labels = await _actions(page)._read_top_card_labels("member-1")
-
-    assert labels == {"connect": False, "pending": False, "read": understood}
-
-
 async def _clicked(page: Any) -> str | None:
     return await page.evaluate("document.body.getAttribute('data-clicked')")
 
@@ -644,3 +647,220 @@ async def test_accept_is_confirmed_by_the_connections_list(manager):
 
     assert await actions._listed_as_connection("member-1") is True
     assert await actions._listed_as_connection("member-10") is False
+
+
+def action_props(actions: dict[str, list[str]], distances: tuple[int, ...] = ()) -> str:
+    """An inline server payload binding each componentkey to the
+    ``actionType`` values its click runs, plus one profile-view event per
+    entry of *distances*, each saying the viewer's network distance."""
+    lines = []
+    for n, (key, kinds) in enumerate(actions.items()):
+        node = {
+            "componentkey": key,
+            "triggers": [
+                {"actionType": kind, "viewName": "relationship-building-button"}
+                for kind in kinds
+            ],
+        }
+        lines.append(f"{n:x}:{json.dumps(node, separators=(',', ':'))}")
+    for n, distance in enumerate(distances):
+        event = {
+            "breadcrumbType": "PROFILE_VIEW",
+            "content": {
+                "entityView": {"viewType": "profile-view", "targetId": 1},
+                "vieweeMemberUrn": "urn:li:member:1",
+                "viewerPrivacySetting": "F",
+                "networkDistance": distance,
+            },
+        }
+        lines.append(f"e{n:x}:{json.dumps(event, separators=(',', ':'))}")
+    body = "\\n".join(lines) + "\\n"
+    return (
+        "<script>(window.__como_rehydration__ = window.__como_rehydration__ || [])"
+        f".push('{body}');</script>"
+    )
+
+
+def profile_page(
+    lang: str,
+    controls: str,
+    actions: dict[str, list[str]] | None = None,
+    distances: tuple[int, ...] = (),
+    menu: str = "",
+) -> str:
+    """A redesigned profile of member-1: the top card with its contact-info
+    link, the bell (a labelled anchor on every profile), *controls*, and More;
+    a sidebar offering Connect to another member; optionally an open menu."""
+    w = WORDS[lang]
+    return f"""<!DOCTYPE html>
+<html lang="{lang}"><head>{action_props(actions or {}, distances)}</head><body><main>
+<section>
+  <h2>Member 1</h2>
+  <a href="https://www.linkedin.com/in/member-1/" aria-label="bell" componentkey="bell">b</a>
+  <p><a href="https://www.linkedin.com/in/member-1/overlay/contact-info/">i</a></p>
+  <div>{controls}<button type="button" aria-expanded="false" componentkey="more-1"
+    aria-label="{w["more"]}">{w["more"]}</button></div>
+</section>
+<section>
+  <a href="https://www.linkedin.com/in/member-2/" componentkey="side-connect"
+    aria-label="{w["connect_label"].format(name="Member 2")}">{w["connect"]}</a>
+</section>
+</main>{menu}</body></html>"""
+
+
+def connect_anchor(lang: str, key: str = "c-1", member: str = "member-1") -> str:
+    w = WORDS[lang]
+    return (
+        f'<a href="https://www.linkedin.com/in/{member}/" componentkey="{key}"'
+        f' aria-label="{w["connect_label"].format(name="Member 1")}">{w["connect"]}</a>'
+    )
+
+
+def message_anchor(lang: str) -> str:
+    return (
+        '<a href="/messaging/compose/?profileUrn=urn%3Ali%3Afsd_profile%3AX"'
+        f' componentkey="m-1">{WORDS[lang]["message"]}</a>'
+    )
+
+
+def pending_anchor(lang: str) -> str:
+    return (
+        '<a href="https://www.linkedin.com/in/member-1/" componentkey="p-1"'
+        f' aria-label="{WORDS[lang]["pending"]}">{WORDS[lang]["pending"]}</a>'
+    )
+
+
+#: The controls every card has: the sidebar's Connect for another member,
+#: Message, and More, whose props open the menu.
+SIDEBAR = {
+    "side-connect": ["connectActor"],
+    "m-1": ["messageActor"],
+    "more-1": ["dismissMenu"],
+}
+
+CARD_CASES = {
+    "connectable": (
+        lambda lang: connect_anchor(lang) + message_anchor(lang),
+        {"c-1": ["connectActor"], **SIDEBAR},
+        (2, 2),
+        {"connect": True, "pending": False, "connected": False, "read": True},
+    ),
+    "pending": (
+        lambda lang: message_anchor(lang) + pending_anchor(lang),
+        {"p-1": ["withdrawInvitation"], **SIDEBAR},
+        (2,),
+        {"connect": False, "pending": True, "connected": False, "read": True},
+    ),
+    "connected": (
+        message_anchor,
+        SIDEBAR,
+        (1, 1),
+        {"connect": False, "pending": False, "connected": True, "read": True},
+    ),
+    # No props for the card's controls: silence says nothing.
+    "no-props": (
+        lambda lang: connect_anchor(lang) + message_anchor(lang),
+        {},
+        (),
+        {"connect": False, "pending": False, "connected": False, "read": False},
+    ),
+    # A control whose props say both connect and withdraw counts as neither.
+    "contradictory-props": (
+        lambda lang: connect_anchor(lang),
+        {"c-1": ["connectActor", "withdrawInvitation"]},
+        (2,),
+        {"connect": False, "pending": False, "connected": False, "read": True},
+    ),
+    # A Connect that points at another member is not this member's.
+    "connect-for-someone-else": (
+        lambda lang: connect_anchor(lang, member="member-9"),
+        {"c-1": ["connectActor"]},
+        (2,),
+        {"connect": False, "pending": False, "connected": False, "read": False},
+    ),
+    # Profile-view events that disagree say no distance.
+    "distances-disagree": (
+        message_anchor,
+        SIDEBAR,
+        (1, 2),
+        {"connect": False, "pending": False, "connected": False, "read": True},
+    ),
+}
+
+
+@pytest.mark.parametrize("lang", LANGS)
+@pytest.mark.parametrize(
+    ("controls", "actions", "distances", "expected"),
+    list(CARD_CASES.values()),
+    ids=list(CARD_CASES),
+)
+async def test_the_top_card_relationship_is_read_from_props_in_every_language(
+    manager, lang, controls, actions, distances, expected
+):
+    page, served = manager
+    served["html"] = profile_page(lang, controls(lang), actions, distances)
+    await page.goto("https://www.linkedin.com/in/member-1/")
+
+    assert await _actions(page)._read_top_card_actions("member-1") == expected
+
+
+def more_menu(lang: str, item: str, member: str = "member-1") -> str:
+    w = WORDS[lang]
+    return f"""
+<div role="menu">
+  <div role="menuitem">{item}</div>
+  <a role="menuitem" href="https://www.linkedin.com/in/{member}/" componentkey="r-1">{w["report"]}</a>
+</div>"""
+
+
+MENU_CASES = {
+    "connect": (
+        lambda lang: f'<div componentkey="mc-1">{WORDS[lang]["connect"]}</div>',
+        {"mc-1": ["connectActor", "dismissMenu"]},
+        "member-1",
+        {"connect": True, "pending": False, "connected": False, "menus": 1},
+    ),
+    "connect-by-deeplink": (
+        lambda lang: (
+            '<a href="/preload/custom-invite/?vanityName=member-1">'
+            f"{WORDS[lang]['connect']}</a>"
+        ),
+        {},
+        "member-1",
+        {"connect": True, "pending": False, "connected": False, "menus": 1},
+    ),
+    "pending": (
+        lambda lang: f'<div componentkey="mp-1">{WORDS[lang]["pending"]}</div>',
+        {"mp-1": ["withdrawInvitation"]},
+        "member-1",
+        {"connect": False, "pending": True, "connected": False, "menus": 1},
+    ),
+    "another-members-menu": (
+        lambda lang: f'<div componentkey="mc-1">{WORDS[lang]["connect"]}</div>',
+        {"mc-1": ["connectActor"]},
+        "member-9",
+        {"connect": False, "pending": False, "connected": False, "menus": 0},
+    ),
+}
+
+
+@pytest.mark.parametrize("lang", LANGS)
+@pytest.mark.parametrize(
+    ("item", "actions", "member", "expected"),
+    list(MENU_CASES.values()),
+    ids=list(MENU_CASES),
+)
+async def test_the_more_menu_is_read_from_props_in_every_language(
+    manager, lang, item, actions, member, expected
+):
+    page, served = manager
+    served["html"] = profile_page(
+        lang,
+        message_anchor(lang),
+        actions,
+        (2,),
+        menu=more_menu(lang, item(lang), member),
+    )
+    await page.goto("https://www.linkedin.com/in/member-1/")
+
+    assert await page.evaluate(MENU_ACTIONS_JS, "member-1") == expected

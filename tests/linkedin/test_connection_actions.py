@@ -148,7 +148,7 @@ class TestConnectWithPerson:
             ),
             patch.object(
                 actions,
-                "_read_top_card_labels",
+                "_read_top_card_actions",
                 new_callable=AsyncMock,
                 return_value={"connect": False, "pending": False, "read": False},
             ),
@@ -196,7 +196,7 @@ class TestConnectWithPerson:
                 new_callable=AsyncMock,
                 return_value=_signals(compose=True, labeled_anchor=True),
             ),
-            patch.object(actions, "_read_top_card_labels", side_effect=labels),
+            patch.object(actions, "_read_top_card_actions", side_effect=labels),
             patch.object(PageNavigator, "_navigate_to_page", new_callable=AsyncMock),
             patch.object(
                 actions,
