@@ -269,7 +269,7 @@ def test_maintainer_skills_use_trigger_descriptions() -> None:
             assert phrase in desc, f"{name} description missing {phrase!r}: {desc!r}"
 
 
-def test_maintainer_skills_evaluate_packet_before_live() -> None:
+def test_maintainer_skills_stay_offline() -> None:
     triage = _maintainer_skill_text("1-triage-issues")
     assert "## 2. Packet admission" in triage
     assert "Incomplete packets never enter the reproduction shortlist." in triage
@@ -279,26 +279,12 @@ def test_maintainer_skills_evaluate_packet_before_live() -> None:
         "comment, close, or assign."
     ) in triage
 
-    repro = _maintainer_skill_text("2-repro-issue")
-    assert "A live LinkedIn call is optional." in repro
-    assert "ask before login, session changes, or LinkedIn writes." in repro
-    assert "/tmp/repro-$NUM-init.json" in repro
-    assert "/tmp/repro-$NUM-initialized.json" in repro
-    assert """grep -q '"error"' /tmp/repro-$NUM-init.json""" in repro
-    assert "Capture and inspect both response bodies before `tools/call`." in repro
-    assert "This is harmless." not in repro
-    assert "Never mock." not in repro
-
-    verify = _maintainer_skill_text("3-verify-pr-fix")
-    assert (
-        "Absence of a local baseline limits the live branch, not the whole PR verdict."
-    ) in verify
-    assert "Do not create fake success or failure files." in verify
-    assert "Assumes /2-repro-issue has already captured" not in verify
-    assert "Do not check out or call the server." in verify
-    assert "Worktree is dirty. Ask before checkout." in verify
-    assert "/tmp/verify-pr-$PR-init.json" in verify
-    assert """grep -q '"error"' /tmp/verify-pr-$PR-init.json""" in verify
+    offline = "Agents run nothing against live LinkedIn, even when a maintainer offers a session."
+    for name in ("2-repro-issue", "3-verify-pr-fix"):
+        text = _maintainer_skill_text(name)
+        assert offline in text, name
+        assert "linkedin_mcp_server --transport" not in text, name
+        assert "tools/call" not in text, name
 
 
 def test_packet_copy_uses_plain_public_text() -> None:
