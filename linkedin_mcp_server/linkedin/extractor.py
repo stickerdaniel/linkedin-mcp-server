@@ -145,9 +145,12 @@ class LinkedInExtractor:
         company_name: str,
         requested: set[str],
         callbacks: ProgressCallback | None = None,
+        max_scrolls: int | None = None,
     ) -> dict[str, Any]:
         """Read a company profile with configurable sections."""
-        return await self._company.read_company(company_name, requested, callbacks)
+        return await self._company.read_company(
+            company_name, requested, callbacks, max_scrolls
+        )
 
     async def get_company_employees(
         self,

@@ -42,6 +42,7 @@ def register_company_tools(
         company_name: str,
         ctx: Context,
         sections: str | None = None,
+        max_scrolls: Annotated[int, Field(ge=1, le=50)] | None = None,
     ) -> dict[str, Any]:
         """
         Get a specific company's LinkedIn profile.
@@ -54,6 +55,10 @@ def register_company_tools(
                 Available sections: posts, jobs
                 Examples: "posts", "posts,jobs"
                 Default (None) reads only the about page.
+            max_scrolls: Maximum scroll-to-bottom iterations per section to load
+                more content. Applies to every section in this call. Default
+                (None) uses 10 for posts and 5 for the about and jobs pages.
+                Increase to read further back in the posts feed.
 
         Returns:
             Dict with url, sections (name -> raw text), and optional references.
@@ -85,7 +90,9 @@ def register_company_tools(
         )
 
         cb = MCPContextProgressCallback(ctx)
-        result = await extractor.read_company(company_name, requested, callbacks=cb)
+        result = await extractor.read_company(
+            company_name, requested, callbacks=cb, max_scrolls=max_scrolls
+        )
 
         if unknown:
             result["unknown_sections"] = unknown
