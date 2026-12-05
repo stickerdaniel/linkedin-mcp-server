@@ -171,6 +171,54 @@ class TestConnectWithPerson:
 
         assert result["status"] == "send_failed"
 
+    @pytest.mark.parametrize(
+        ("listed", "status"), [(False, "send_failed"), (True, "connected")]
+    )
+    async def test_a_label_connect_needs_evidence_beyond_the_bell(
+        self, mock_page, listed, status
+    ):
+        """Connect found by its label on the redesigned card, then a post-send
+        label read that fails: the card's labelled bell reads as Pending on
+        every profile, so only the sent-invitations list can say it landed."""
+        text = "Jane\n\n· 2nd\n\nEngineer\n\nConnect\nMore\nAbout\n"
+        actions = _actions(mock_page, _reads(text, text, text))
+        label_reads = iter([{"connect": True, "pending": False, "read": True}])
+
+        async def labels(_username: str) -> dict[str, bool]:
+            return next(
+                label_reads, {"connect": False, "pending": False, "read": False}
+            )
+
+        with (
+            patch.object(
+                actions,
+                "_read_action_signals",
+                new_callable=AsyncMock,
+                return_value=_signals(compose=True, labeled_anchor=True),
+            ),
+            patch.object(actions, "_read_top_card_labels", side_effect=labels),
+            patch.object(PageNavigator, "_navigate_to_page", new_callable=AsyncMock),
+            patch.object(
+                actions,
+                "_submit_invite_dialog",
+                new_callable=AsyncMock,
+                return_value=(True, False, None),
+            ),
+            patch.object(
+                actions,
+                "_invitation_is_pending",
+                new_callable=AsyncMock,
+                return_value=listed,
+            ),
+            patch(
+                "linkedin_mcp_server.linkedin.connection_actions.asyncio.sleep",
+                new_callable=AsyncMock,
+            ),
+        ):
+            result = await actions.connect_with_person("testuser")
+
+        assert result["status"] == status
+
     async def test_connectable_send_failed_when_anchor_persists(self, mock_page):
         """Profile still exposes Connect after the settle retry → send_failed."""
         text = "Jane\n\n· 3rd\n\nEngineer\n\nConnect\nMore\nAbout\n"

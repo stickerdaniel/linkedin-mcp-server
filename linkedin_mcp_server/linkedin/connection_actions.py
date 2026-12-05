@@ -1145,16 +1145,27 @@ class ConnectionActions:
         Connect no longer offered is not enough on its own: a label read
         that failed, or a More menu that would not open, offers no Connect
         either. Only a pending or accepted invitation is evidence, read
-        structurally or from a label saying Pending.
+        from a label saying Pending or, on a card whose Connect was found by
+        its label (``via``), from the More menu or the sent-invitations list.
+        The structural Pending is evidence only on the card that linked
+        Connect to the invite deeplink: the redesigned card has a labelled
+        anchor (the notification bell) on every profile, so there it reads
+        Pending whether or not anything was sent.
         """
         if await self._connect_still_offered(username, signals, via):
             return False
-        if connection.detect_connection_state(signals) in (
-            "pending",
-            "already_connected",
-        ):
+        if (await self._read_top_card_labels(username))["pending"]:
             return True
-        return bool((await self._read_top_card_labels(username))["pending"])
+        if via is None:
+            return connection.detect_connection_state(signals) in (
+                "pending",
+                "already_connected",
+            )
+        if via == "more_menu":
+            menu = await self._read_more_menu(username)
+            if menu and (menu["pending"] or menu["connected"]):
+                return True
+        return await self._invitation_is_pending(username)
 
     async def _click_incoming_accept(self) -> bool:
         """Click Accept on an incoming-request profile, locale-independently.
