@@ -136,6 +136,28 @@ class LinkedInExtractor:
         """Send a LinkedIn connection request or accept an incoming one."""
         return await self._connection.connect_with_person(username, note=note)
 
+    async def list_incoming_invitations(
+        self,
+        *,
+        max_invitations: int | None = 25,
+        offset: int = 0,
+        budget_seconds: float | None = None,
+    ) -> dict[str, Any]:
+        """List one page of the connection invitations the user has received."""
+        return await self._connection.list_incoming_invitations(
+            max_invitations=max_invitations,
+            offset=offset,
+            budget_seconds=budget_seconds,
+        )
+
+    async def ignore_incoming_invitation(
+        self, username: str, *, dry_run: bool = False
+    ) -> dict[str, Any]:
+        """Ignore (decline) one member's incoming connection invitation."""
+        return await self._connection.ignore_incoming_invitation(
+            username, dry_run=dry_run
+        )
+
     async def get_sidebar_profiles(self, username: str) -> dict[str, Any]:
         """Extract profile links from sidebar sections on a profile page."""
         return await self._person.get_sidebar_profiles(username)

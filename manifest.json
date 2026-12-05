@@ -61,6 +61,14 @@
       "description": "Send a connection request or accept an incoming one, with optional note"
     },
     {
+      "name": "list_incoming_invitations",
+      "description": "List received connection invitations, newest first, one page at a time (max_invitations, offset, next_offset)"
+    },
+    {
+      "name": "ignore_incoming_invitation",
+      "description": "Ignore one person's received connection invitation, with dry_run to find the button without clicking"
+    },
+    {
       "name": "get_sidebar_profiles",
       "description": "Extract profile URLs from LinkedIn sidebar recommendation sections on a profile page"
     },

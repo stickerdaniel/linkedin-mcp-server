@@ -62,6 +62,8 @@ TOOL_DELEGATES = {
     "save_job": "save_job",
     "dismiss_job": "dismiss_job",
     "get_sidebar_profiles": "get_sidebar_profiles",
+    "ignore_incoming_invitation": "ignore_incoming_invitation",
+    "list_incoming_invitations": "list_incoming_invitations",
     "search_companies": "search_companies",
     "search_conversations": "search_conversations",
     "archive_conversation": "archive_conversation",
@@ -709,4 +711,5 @@ async def test_submitted_invite_verification_resolves_classifier_at_call_time(
         result = await extractor.connect_with_person("target")
 
     assert result["status"] == "connected"
-    assert calls == [connectable, pending]
+    # Once to prove the invite landed, once for the reported state.
+    assert calls == [connectable, pending, pending]

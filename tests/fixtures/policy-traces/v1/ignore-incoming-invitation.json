@@ -1,0 +1,318 @@
+{
+  "call": {
+    "arguments": {
+      "dry_run": true,
+      "username": "ada-lovelace"
+    },
+    "method": "ignore_incoming_invitation"
+  },
+  "events": [
+    {
+      "call": "ignore_incoming_invitation",
+      "callback_id": "callback-1",
+      "event": "request",
+      "kind": "listener.add",
+      "section": "main_profile"
+    },
+    {
+      "call": "ignore_incoming_invitation",
+      "callback_id": "callback-2",
+      "event": "requestfinished",
+      "kind": "listener.add",
+      "section": "main_profile"
+    },
+    {
+      "call": "ignore_incoming_invitation",
+      "callback_id": "callback-3",
+      "event": "requestfailed",
+      "kind": "listener.add",
+      "section": "main_profile"
+    },
+    {
+      "call": "ignore_incoming_invitation",
+      "callback_id": "callback-4",
+      "event": "framenavigated",
+      "kind": "listener.add",
+      "section": "main_profile"
+    },
+    {
+      "call": "ignore_incoming_invitation",
+      "extra": {
+        "target_url": "https://www.linkedin.com/in/ada-lovelace/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-before-goto",
+      "section": "main_profile"
+    },
+    {
+      "call": "ignore_incoming_invitation",
+      "kind": "navigate",
+      "landed_url": "https://www.linkedin.com/in/ada-lovelace/",
+      "requested_url": "https://www.linkedin.com/in/ada-lovelace/",
+      "section": "main_profile",
+      "timeout_ms": 30000,
+      "wait_until": "domcontentloaded"
+    },
+    {
+      "call": "ignore_incoming_invitation",
+      "description": "goto https://www.linkedin.com/in/ada-lovelace/",
+      "kind": "boundary.stabilize",
+      "result": null,
+      "section": "main_profile"
+    },
+    {
+      "call": "ignore_incoming_invitation",
+      "extra": {
+        "target_url": "https://www.linkedin.com/in/ada-lovelace/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-after-goto",
+      "section": "main_profile"
+    },
+    {
+      "call": "ignore_incoming_invitation",
+      "kind": "boundary.auth_quick",
+      "result": null,
+      "section": "main_profile"
+    },
+    {
+      "call": "ignore_incoming_invitation",
+      "callback_id": "callback-4",
+      "event": "framenavigated",
+      "kind": "listener.remove",
+      "section": "main_profile"
+    },
+    {
+      "call": "ignore_incoming_invitation",
+      "kind": "boundary.rate_limit",
+      "section": "main_profile"
+    },
+    {
+      "call": "ignore_incoming_invitation",
+      "kind": "wait_for_selector",
+      "operation": "main",
+      "section": "main_profile",
+      "selector": "main",
+      "state": "visible",
+      "timeout_ms": null
+    },
+    {
+      "call": "ignore_incoming_invitation",
+      "dismissed": false,
+      "kind": "boundary.modal",
+      "section": "main_profile"
+    },
+    {
+      "call": "ignore_incoming_invitation",
+      "kind": "evaluate",
+      "operation": "settle_text_length",
+      "program_digest": "1e4628dcad3f",
+      "section": "main_profile"
+    },
+    {
+      "call": "ignore_incoming_invitation",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5,
+      "section": "main_profile"
+    },
+    {
+      "call": "ignore_incoming_invitation",
+      "kind": "evaluate",
+      "operation": "settle_text_length",
+      "program_digest": "1e4628dcad3f",
+      "section": "main_profile"
+    },
+    {
+      "call": "ignore_incoming_invitation",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5,
+      "section": "main_profile"
+    },
+    {
+      "call": "ignore_incoming_invitation",
+      "kind": "evaluate",
+      "operation": "settle_text_length",
+      "program_digest": "1e4628dcad3f",
+      "section": "main_profile"
+    },
+    {
+      "call": "ignore_incoming_invitation",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5,
+      "section": "main_profile"
+    },
+    {
+      "call": "ignore_incoming_invitation",
+      "kind": "evaluate",
+      "operation": "settle_text_length",
+      "program_digest": "1e4628dcad3f",
+      "section": "main_profile"
+    },
+    {
+      "call": "ignore_incoming_invitation",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5,
+      "section": "main_profile"
+    },
+    {
+      "call": "ignore_incoming_invitation",
+      "kind": "evaluate",
+      "operation": "settle_text_length",
+      "program_digest": "1e4628dcad3f",
+      "section": "main_profile"
+    },
+    {
+      "call": "ignore_incoming_invitation",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5,
+      "section": "main_profile"
+    },
+    {
+      "call": "ignore_incoming_invitation",
+      "kind": "evaluate",
+      "operation": "settle_text_length",
+      "program_digest": "1e4628dcad3f",
+      "section": "main_profile"
+    },
+    {
+      "call": "ignore_incoming_invitation",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5,
+      "section": "main_profile"
+    },
+    {
+      "call": "ignore_incoming_invitation",
+      "kind": "evaluate",
+      "operation": "settle_text_length",
+      "program_digest": "1e4628dcad3f",
+      "section": "main_profile"
+    },
+    {
+      "call": "ignore_incoming_invitation",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5,
+      "section": "main_profile"
+    },
+    {
+      "call": "ignore_incoming_invitation",
+      "kind": "evaluate",
+      "operation": "settle_text_length",
+      "program_digest": "1e4628dcad3f",
+      "section": "main_profile"
+    },
+    {
+      "call": "ignore_incoming_invitation",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5,
+      "section": "main_profile"
+    },
+    {
+      "call": "ignore_incoming_invitation",
+      "kind": "evaluate",
+      "operation": "settle_text_length",
+      "program_digest": "1e4628dcad3f",
+      "section": "main_profile"
+    },
+    {
+      "call": "ignore_incoming_invitation",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5,
+      "section": "main_profile"
+    },
+    {
+      "call": "ignore_incoming_invitation",
+      "kind": "evaluate",
+      "operation": "settle_text_length",
+      "program_digest": "1e4628dcad3f",
+      "section": "main_profile"
+    },
+    {
+      "actual_scrolls": 2,
+      "call": "ignore_incoming_invitation",
+      "kind": "boundary.scroll_body",
+      "max_scrolls": 5,
+      "pause_time": 0.5,
+      "section": "main_profile"
+    },
+    {
+      "arg": {
+        "selectors": [
+          "main"
+        ]
+      },
+      "call": "ignore_incoming_invitation",
+      "kind": "evaluate",
+      "operation": "root_content",
+      "program_digest": "e6b2be4ebddd",
+      "section": "main_profile"
+    },
+    {
+      "call": "ignore_incoming_invitation",
+      "callback_id": "callback-5",
+      "event": "request",
+      "kind": "listener.remove",
+      "section": "main_profile"
+    },
+    {
+      "call": "ignore_incoming_invitation",
+      "callback_id": "callback-6",
+      "event": "requestfinished",
+      "kind": "listener.remove",
+      "section": "main_profile"
+    },
+    {
+      "call": "ignore_incoming_invitation",
+      "callback_id": "callback-7",
+      "event": "requestfailed",
+      "kind": "listener.remove",
+      "section": "main_profile"
+    },
+    {
+      "arg": null,
+      "call": "ignore_incoming_invitation",
+      "kind": "wait_for_function",
+      "operation": "profile_message_target_ready",
+      "program_digest": "3019786723e3",
+      "section": "main_profile",
+      "timeout_ms": 1000
+    },
+    {
+      "call": "ignore_incoming_invitation",
+      "kind": "evaluate",
+      "operation": "profile_message_target",
+      "program_digest": "717aa5e8c7c8",
+      "section": "main_profile"
+    },
+    {
+      "arg": {
+        "click": null,
+        "username": "ada-lovelace"
+      },
+      "call": "ignore_incoming_invitation",
+      "kind": "evaluate",
+      "operation": "incoming_top_card",
+      "program_digest": "78091597ad06",
+      "section": "main_profile"
+    }
+  ],
+  "result": {
+    "button": "Ignore Ada's request to connect",
+    "found_on": "profile",
+    "message": "Found the Ignore button on the profile; nothing was clicked.",
+    "status": "dry_run",
+    "url": "https://www.linkedin.com/in/ada-lovelace/"
+  },
+  "scenario": "ignore_incoming_invitation__dry_run_on_profile",
+  "schema_version": 1
+}

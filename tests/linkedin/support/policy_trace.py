@@ -634,6 +634,10 @@ def semantic_selector_id(selector: str) -> str:
         "main": "main",
         "[role='menu']": "profile_more_menu",
         "main li label[aria-label]": "conversation_rows",
+        'main [role="listitem"][componentkey^="urn:li:invitation:"]': (
+            "received_invitation_rows"
+        ),
+        "[role='menu'] >> visible=true": "profile_more_menu",
         'li[data-occludable-job-id], [componentkey^="job-card-component-ref-"]': (
             "job_search_cards"
         ),
@@ -674,6 +678,16 @@ def semantic_program_id(program: str) -> str:
     compact = " ".join(program.split())
     checks = (
         ("performance.timeOrigin", "document_origin"),
+        ("received/ALL", "received_invitation_list"),
+        ("rows: rows.length", "received_invitation_row"),
+        ("main.scrollTop = main.scrollHeight", "received_invitation_scroll"),
+        ("urn:li:invitation:\"]').length)", "received_invitation_count"),
+        ("/overlay/contact-info", "incoming_top_card"),
+        ("return { connect, pending, connected, menus }", "profile_more_menu_actions"),
+        (
+            "return { connect, pending, connected, read, by: 'page_data' }",
+            "top_card_actions",
+        ),
         ("element.ownerDocument.location.href", "owner_document_address"),
         ("MAX_HEADING_CONTAINERS", "root_content"),
         ("wheelLoadMain", "wheel_load_text_length"),

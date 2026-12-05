@@ -10,10 +10,12 @@ Per the AGENTS.md LinkedIn Page Rules every decision here rests on a URL pattern
 (``/preload/custom-invite/?vanityName=USER``, ``/in/USER/edit/intro/``,
 ``/messaging/compose/``), on the *presence* of an ARIA attribute
 (``aria-label`` on a button versus an anchor, ``aria-expanded`` on the menu
-opener) or on a structural count. No label value is read anywhere, so a
-German or an opaquely labelled page classifies exactly as an English one;
-``tests/test_action_signals_dom.py`` holds that line against a real DOM in
-all four label sets.
+opener), on a structural count, or on the protocol values the page's own
+server payload attaches to a control (an action type, an invitation action
+enum, the member's network distance). No label value and no page language is
+read anywhere, so a German, Japanese or opaquely labelled page classifies
+exactly as an English one; ``tests/test_action_signals_dom.py`` and
+``tests/test_invitation_manager_dom.py`` hold that line against a real DOM.
 
 The write gate is the reason the order of the checks below matters: the
 invite deeplink fires only after ``has_invite_anchor`` is true, and the only
@@ -24,11 +26,14 @@ primary button.
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote_plus
 
 import asyncio
 import logging
+import time
+from datetime import datetime, timezone
 
 from patchright.async_api import TimeoutError as PlaywrightTimeoutError
 
@@ -37,7 +42,8 @@ from linkedin_mcp_server.core.destination import (
     linkedin_handle,
     raise_if_off_linkedin,
 )
-from linkedin_mcp_server.core.exceptions import OffLinkedInLandingError
+from linkedin_mcp_server.config import get_config
+from linkedin_mcp_server.core.exceptions import OffLinkedInLandingError, PageReadError
 import linkedin_mcp_server.linkedin.connection as connection
 from linkedin_mcp_server.linkedin.connection import ActionSignals
 from linkedin_mcp_server.linkedin.identifiers import (
@@ -109,7 +115,8 @@ function findActionRoot(main) {
 # expander before the top-card row in DOM order.
 #
 # The search is scoped to the top card — the first <section> of <main>
-# (falling back to main's first child, then main). Profile pages render
+# (falling back to main's first child, then main), or the section a caller
+# has already identified as the top card. Profile pages render
 # the action row in the top card; feed, "people also viewed", and other
 # widgets live in later sections. Without the scope an unrelated widget
 # elsewhere in main with the same button shape could be misclassified and
@@ -118,23 +125,28 @@ function findActionRoot(main) {
 # Inlined into ACTION_SIGNALS_JS and CLICK_INCOMING_ACCEPT_JS so a
 # single change to the fingerprint propagates to both call sites.
 _FIND_INCOMING_ACTION_ROW_FN_JS = r"""
-function findIncomingActionRow(main) {
-  const scope = main.querySelector('section') || main.firstElementChild || main;
+function findIncomingActionRow(main, within) {
+  // Visible buttons only: the November 2026 profile repeats the top card's
+  // buttons in a hidden sticky header, which would make every row ambiguous
+  // (measured live 2026-11-26). The same redesign gave the More button an
+  // aria-label; it is still the only one with aria-expanded, and still last.
+  const shown = (el) =>
+    !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
+  const scope = within || main.querySelector('section') || main.firstElementChild || main;
   const matches = [];
   for (const expander of scope.querySelectorAll('button[aria-expanded]')) {
+    if (!shown(expander)) continue;
     let el = expander.parentElement;
     while (el && el !== scope && el !== main) {
-      if (el.querySelectorAll('button').length >= 2) {
-        const buttons = el.querySelectorAll('button');
-        const labeled = el.querySelectorAll('button[aria-label]');
-        const expanders = el.querySelectorAll('button[aria-expanded]');
+      const buttons = [...el.querySelectorAll('button')].filter(shown);
+      if (buttons.length >= 2) {
+        const expanders = buttons.filter((b) => b.hasAttribute('aria-expanded'));
+        const actions = buttons.filter((b) => !b.hasAttribute('aria-expanded'));
         if (
           buttons.length === 3 &&
-          labeled.length === 2 &&
           expanders.length === 1 &&
-          !expanders[0].hasAttribute('aria-label') &&
-          expanders[0].compareDocumentPosition(labeled[1]) &
-            Node.DOCUMENT_POSITION_PRECEDING &&
+          buttons[2] === expanders[0] &&
+          actions.every((b) => b.hasAttribute('aria-label')) &&
           !el.querySelector('a[href*="/messaging/compose/"]') &&
           !el.querySelector('a[href*="/preload/custom-invite/"]') &&
           !el.querySelector('a[aria-label]')
@@ -259,27 +271,596 @@ OPEN_MORE_BUTTON_JS = (
 """
 )
 
-# Click Accept on an incoming-request profile. Accept is the FIRST labeled
-# button in the fingerprinted row — primary actions render first in
-# top-card action rows (Connect/Message lead on other profile states; the
-# inverse of dialogs, where the primary button renders last). Clicking the
-# second button would silently and irreversibly Ignore the request, so the
-# click only fires when the full fingerprint matched.
+# Shared by every program that reads or touches a control.
+_DOM_HELPERS_JS = r"""
+  const isVisible = (el) =>
+    !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
+  const label = (el) => (el.getAttribute('aria-label') || '').trim();
+  const text = (el) => (el.innerText || el.textContent || '').trim().replace(/\s+/g, ' ');
+"""
+
+# The page's own props for its controls (measured live 2026-12-05). LinkedIn
+# renders profiles and the invitation manager on the server and ships, in
+# inline ``__como_rehydration__`` scripts, the props of every control: the
+# control's ``componentkey`` attribute sits in its props, followed by what its
+# click does. Those are protocol values, the same in every UI language:
+#
+# - Accept / Ignore send ``addaInvitationAction`` with ``inviteeActionType``
+#   ``InviteeActionType_ACCEPT`` / ``InviteeActionType_IGNORE``;
+# - the top card's Connect carries ``"actionType":"connectActor"``, its
+#   Pending (which withdraws) ``"actionType":"withdrawInvitation"``;
+# - the profile-view event of the page carries the viewer's
+#   ``networkDistance`` to the member, 1 for a connection.
+#
+# ``propsTokens`` collects, over every place the page names an element's key,
+# the matches of a pattern up to where the next control's props or the
+# payload line begin; null when the page carries no props for it.
+_PAGE_PROPS_JS = r"""
+  let pageData = null;
+  const scriptsOfPage = () => {
+    if (pageData === null) {
+      pageData = [...document.querySelectorAll('script:not([src])')]
+        .map((s) => s.textContent || '');
+    }
+    return pageData;
+  };
+  const propsTokens = (el, pattern, stops) => {
+    const key = el && el.getAttribute && el.getAttribute('componentkey');
+    if (!key) return null;
+    const needle = `"componentkey":"${key}"`;
+    const found = new Set();
+    let seen = false;
+    for (const t of scriptsOfPage()) {
+      for (let i = t.indexOf(needle); i >= 0; i = t.indexOf(needle, i + needle.length)) {
+        seen = true;
+        // A payload line ends at an escaped newline inside the pushed string.
+        let end = t.length;
+        for (const stop of [...stops, '\\n']) {
+          const j = t.indexOf(stop, i + needle.length);
+          if (j >= 0 && j < end) end = j;
+        }
+        for (const m of t.slice(i, end).matchAll(pattern)) found.add(m[1]);
+      }
+    }
+    return seen ? found : null;
+  };
+  // 'connect' / 'withdraw': the control's props say it connects to the
+  // member, or withdraws the invitation already sent (the Pending control).
+  // 'other': props that say neither, or both. null: no props for it.
+  const profileAction = (el) => {
+    const kinds = propsTokens(
+      el,
+      /"actionType":"(connectActor|withdrawInvitation)"/g,
+      ['"componentkey":"', '"buttonProps"']
+    );
+    if (kinds === null) return null;
+    if (kinds.size !== 1) return 'other';
+    return kinds.has('connectActor') ? 'connect' : 'withdraw';
+  };
+  // The viewer's network distance to the member this page shows, from the
+  // page's profile-view event; null unless every such event agrees.
+  const memberDistance = () => {
+    const seen = new Set();
+    for (const t of scriptsOfPage()) {
+      for (const m of t.matchAll(/"vieweeMemberUrn":"[^"]*"[^{}]*?"networkDistance":(\d+)/g)) {
+        seen.add(Number(m[1]));
+      }
+    }
+    return seen.size === 1 ? [...seen][0] : null;
+  };
+"""
+
+# Accept and Ignore, told apart without reading a word (measured live
+# 2026-12-05 on the invitation manager and an incoming-request profile).
+#
+# The page's props say which is which (``inviteeAction``, see above).
+#
+# Rows the manager loads while scrolling arrive through a client request and
+# leave no props in the page. Those are told apart by layout, and only when
+# two independent layout facts agree: Accept is drawn with more emphasis than
+# Ignore (profile: filled primary next to an outlined secondary; manager:
+# outlined secondary next to a bare ghost button), and Accept sits where its
+# surface puts it (first on a profile, last in a manager row). Props that
+# bind a button to anything but one invitation action, or that contradict the
+# layout, refuse the pair: clicking Ignore when Accept is meant cannot be
+# undone, so any doubt clicks nothing. Every click is verified afterwards by
+# the caller.
+_INVITE_HELPERS_JS = (
+    _PAGE_PROPS_JS
+    + r"""
+  // 'accept' / 'ignore': the page's props bind this button to that invitation
+  // action. 'other': the page has the button's props, and they bind it to no
+  // single invitation action. null: the page carries no props for it.
+  const inviteeAction = (button) => {
+    const kinds = propsTokens(button, /InviteeActionType_([A-Z]+)/g, ['"buttonProps"']);
+    if (kinds === null) return null;
+    if (kinds.size !== 1) return 'other';
+    const kind = [...kinds][0];
+    return kind === 'ACCEPT' ? 'accept' : kind === 'IGNORE' ? 'ignore' : 'other';
+  };
+  // How strongly a button is drawn: 2 filled, 1 outlined, 0 bare. LinkedIn
+  // paints either the button or the face inside it (its first child).
+  const alpha = (color) => {
+    const m = (color || '').match(/rgba?\(([^)]*)\)/);
+    if (!m) return 0;
+    const parts = m[1].split(/[\s,/]+/).filter(Boolean);
+    return parts.length > 3 ? parseFloat(parts[3]) : 1;
+  };
+  // The colour a button sits on: its nearest painted ancestor's, or white.
+  const backdrop = (el) => {
+    for (let up = el.parentElement; up; up = up.parentElement) {
+      const color = getComputedStyle(up).backgroundColor;
+      if (alpha(color) >= 0.5) return color;
+    }
+    return 'rgb(255, 255, 255)';
+  };
+  const emphasis = (button) => {
+    let weight = 0;
+    const behind = backdrop(button);
+    for (const el of [button, button.firstElementChild]) {
+      if (!el) continue;
+      const style = getComputedStyle(el);
+      if (alpha(style.backgroundColor) >= 0.5 && style.backgroundColor !== behind) {
+        weight = Math.max(weight, 2);
+      } else if (
+        (parseFloat(style.borderTopWidth) > 0 && style.borderTopStyle !== 'none' &&
+          alpha(style.borderTopColor) > 0) ||
+        (style.boxShadow && style.boxShadow !== 'none')
+      ) {
+        weight = Math.max(weight, 1);
+      }
+    }
+    return weight;
+  };
+  // The shown buttons of a row that act on the invitation: not a menu opener,
+  // not the "see more" of the invitation's note.
+  const actionButtons = (container) =>
+    [...container.querySelectorAll('button')].filter((b) =>
+      isVisible(b) &&
+      !b.hasAttribute('aria-expanded') &&
+      !b.closest('[data-testid="expandable-text-box"]')
+    );
+  // A row's two invitation buttons as { accept, ignore, by }, or null.
+  // ``acceptAt`` is where the surface's layout puts Accept: 0 or 1.
+  const tellApart = (buttons, acceptAt) => {
+    if (buttons.length !== 2) return null;
+    const kinds = buttons.map(inviteeAction);
+    if (kinds.includes('other')) return null;
+    if (kinds[0] && kinds[1]) {
+      const a = kinds.indexOf('accept');
+      const i = kinds.indexOf('ignore');
+      return a >= 0 && i >= 0
+        ? { accept: buttons[a], ignore: buttons[i], by: 'page_data' }
+        : null;
+    }
+    const ignoreAt = 1 - acceptAt;
+    if (emphasis(buttons[acceptAt]) <= emphasis(buttons[ignoreAt])) return null;
+    if (kinds[acceptAt] === 'ignore' || kinds[ignoreAt] === 'accept') return null;
+    return { accept: buttons[acceptAt], ignore: buttons[ignoreAt], by: 'layout' };
+  };
+  // The /in/ identifier a link points at, percent-decoded, or null.
+  const slugOf = (href) => {
+    if (!href) return null;
+    let path = href;
+    try { path = new URL(href, location.href).pathname; } catch (e) {}
+    const m = path.match(/^\/in\/([^/?#]+)/);
+    if (!m) return null;
+    try { return decodeURIComponent(m[1]); } catch (e) { return m[1]; }
+  };
+  const isUser = (href, username) =>
+    (slugOf(href) || '').toLowerCase() === username.toLowerCase();
+  const named = (el) => label(el) || text(el);
+"""
+)
+
+# Click Accept on an incoming-request profile whose top card matches the
+# structural fingerprint (``findIncomingActionRow``): Accept, Ignore and More.
+# The row's two action buttons are told apart by ``tellApart``, never by their
+# position alone: clicking the other one would silently and irreversibly
+# Ignore the request. Returns true iff Accept was clicked; the caller verifies.
 CLICK_INCOMING_ACCEPT_JS = (
     r"""
 (() => {
 """
     + _FIND_INCOMING_ACTION_ROW_FN_JS
+    + _DOM_HELPERS_JS
+    + _INVITE_HELPERS_JS
     + r"""
   const main = document.querySelector('main');
   if (!main) return false;
   const row = findIncomingActionRow(main);
   if (!row) return false;
-  row.querySelectorAll('button[aria-label]')[0].click();
+  const pair = tellApart(actionButtons(row), 0);
+  if (!pair) return false;
+  pair.accept.click();
   return true;
 })
 """
 )
+
+
+# LinkedIn's profile redesign (measured live 2026-11-24) no longer links
+# Connect to ``/preload/custom-invite/``: the top-card Connect is an
+# ``<a href="/in/USER/">`` and, on Follow-first profiles, the same control sits
+# as a ``[role="menuitem"]`` in the More menu (a portal outside ``<main>``).
+# The structural signals above therefore never see an invite anchor, read the
+# Connect anchor as Pending, and read every redesigned card as Pending (its
+# notification bell is a labelled anchor). These two probes settle those cases
+# from the page's props (``profileAction``, ``memberDistance``), never from a
+# label: Connect is the control whose props carry ``connectActor``, Pending
+# the one carrying ``withdrawInvitation``, and a connection is a page whose
+# profile-view event says ``networkDistance`` 1 (measured live 2026-12-05 on
+# connected, pending, 2nd- and 3rd-degree profiles). A page without props for
+# its controls answers ``read: false``, and the structural answer stands.
+_RELATIONSHIP_HELPERS_JS = (
+    _DOM_HELPERS_JS
+    + _PAGE_PROPS_JS
+    + r"""
+  const pointsAtUser = (el, username) => {
+    const href = el.getAttribute && el.getAttribute('href');
+    if (!href) return false;
+    let decoded = href;
+    try { decoded = decodeURIComponent(href); } catch (e) {}
+    return decoded.toLowerCase().includes(`/in/${username.toLowerCase()}`);
+  };
+  // A menu item's props sit on the item or on the control inside it.
+  const controlOf = (item) =>
+    item.hasAttribute('componentkey') ? item : item.querySelector('[componentkey]');
+"""
+)
+
+# Top card only: the section holding this member's contact-info link, or the
+# first <section> of <main> (the same scope the incoming-request fingerprint
+# uses); shown controls only, so the hidden sticky-header duplicate and the
+# sidebar's Connect for other members never count. An anchor must point back
+# at this member. ``read`` says the page carries props for the card's
+# controls, so that no Connect and no Pending mean none is offered.
+TOP_CARD_ACTIONS_JS = (
+    r"""
+((username) => {
+"""
+    + _RELATIONSHIP_HELPERS_JS
+    + r"""
+  const main = document.querySelector('main');
+  if (!main) return null;
+  const contact = [...main.querySelectorAll('a[href*="/overlay/contact-info"]')]
+    .find((a) => pointsAtUser(a, username));
+  const scope = (contact && contact.closest('section')) ||
+    main.querySelector('section') || main.firstElementChild || main;
+  let connect = false;
+  let pending = false;
+  let read = false;
+  for (const el of scope.querySelectorAll('a, button, [role="button"]')) {
+    if (!isVisible(el)) continue;
+    if (el.tagName === 'A' && !pointsAtUser(el, username)) continue;
+    const action = profileAction(el);
+    if (action !== null) read = true;
+    if (action === 'withdraw') pending = true;
+    else if (action === 'connect') connect = true;
+  }
+  const connected = memberDistance() === 1;
+  return { connect, pending, connected, read, by: 'page_data' };
+})
+"""
+)
+
+# The More menu that is open right now, provided it belongs to this member:
+# every item of the profile's More menu links back to /in/USER/ (Report,
+# Block, "Send profile in a message"), which a menu opened anywhere else does
+# not. Connect is an item whose props carry ``connectActor`` or that links to
+# this member's custom-invite deeplink, Pending one carrying
+# ``withdrawInvitation``; ``connected`` is the page's network distance, since
+# the menu's Remove connection carries no action of its own until clicked.
+MENU_ACTIONS_JS = (
+    r"""
+((username) => {
+"""
+    + _RELATIONSHIP_HELPERS_JS
+    + r"""
+  const safe = CSS.escape(username);
+  const inviteSel = `a[href*="/preload/custom-invite/?vanityName=${safe}"]`;
+  let connect = false;
+  let pending = false;
+  let menus = 0;
+  for (const menu of document.querySelectorAll('[role="menu"]')) {
+    if (!isVisible(menu)) continue;
+    const anchors = [...menu.querySelectorAll('a[href]')];
+    if (!anchors.some((a) => pointsAtUser(a, username))) continue;
+    menus += 1;
+    for (const item of menu.querySelectorAll('[role="menuitem"]')) {
+      const action = profileAction(controlOf(item));
+      if (action === 'withdraw') pending = true;
+      else if (action === 'connect' || item.matches(inviteSel) ||
+        !!item.querySelector(inviteSel)) connect = true;
+    }
+  }
+  const connected = memberDistance() === 1;
+  return { connect, pending, connected, menus };
+})
+"""
+)
+
+
+# Incoming invitations (measured live 2026-11-26). A profile with an incoming
+# invitation shows Accept and Ignore in its top card, next to a More button.
+# The received-invitations manager lists one row per invitation
+# (``[role="listitem"][componentkey^="urn:li:invitation:"]``) with the
+# sender's /in/ link, Ignore first and Accept second. Which button is which is
+# decided by ``tellApart`` above, never by a label.
+#
+# The Accept / Ignore pair in a profile's top card, and optionally a click on
+# one of them. The top card is the section holding this member's contact-info
+# link (a URL pattern); without one, main's first section as before. The pair
+# is a shown button the page's props bind to Accept and one bound to Ignore.
+# The top card repeats both in a sticky header; every copy acts on the same
+# invitation, so in a card placed by its contact-info link the first shown
+# copy of each is used (a hidden one only when none is shown), and elsewhere
+# exactly one shown pair must exist.
+# A top card without such props falls back to the structural fingerprint.
+# ``found`` says the card offers an invitation at all, usable or not.
+INCOMING_TOP_CARD_JS = (
+    r"""
+((args) => {
+"""
+    + _FIND_INCOMING_ACTION_ROW_FN_JS
+    + _DOM_HELPERS_JS
+    + _INVITE_HELPERS_JS
+    + r"""
+  const main = document.querySelector('main');
+  if (!main) return null;
+  const contact = [...main.querySelectorAll('a[href*="/overlay/contact-info"]')]
+    .find((a) => isUser(a.getAttribute('href'), args.username));
+  const scope = (contact && contact.closest('section')) ||
+    main.querySelector('section') || main.firstElementChild || main;
+  const bound = [...scope.querySelectorAll('button')]
+    .map((b) => ({ b, kind: inviteeAction(b) }))
+    .filter((x) => x.kind === 'accept' || x.kind === 'ignore');
+  const shown = bound.filter((x) => isVisible(x.b));
+  const pool = shown.length || !contact ? shown : bound;
+  const accepts = pool.filter((x) => x.kind === 'accept');
+  const ignores = pool.filter((x) => x.kind === 'ignore');
+  let chosen = null;
+  let row = null;
+  // Every copy in this member's own top card acts on the same invitation, so
+  // the first of each will do there; elsewhere only a single pair counts.
+  const single = accepts.length === 1 && ignores.length === 1;
+  if (accepts.length && ignores.length && (single || contact)) {
+    chosen = { accept: accepts[0].b, ignore: ignores[0].b, by: 'page_data' };
+  } else if (!bound.length) {
+    row = findIncomingActionRow(main, scope);
+    if (row) chosen = tellApart(actionButtons(row), 0);
+  }
+  let clicked = false;
+  if (chosen && (args.click === 'accept' || args.click === 'ignore')) {
+    (args.click === 'accept' ? chosen.accept : chosen.ignore).click();
+    clicked = true;
+  }
+  // A fingerprint row whose buttons the page's props bind to something else
+  // (Follow, Message) is not an invitation.
+  const offered = !!row && !actionButtons(row).some((b) => inviteeAction(b) === 'other');
+  return {
+    found: bound.length > 0 || offered,
+    usable: !!chosen,
+    clicked,
+    by: chosen ? chosen.by : '',
+    accept: chosen ? named(chosen.accept) : '',
+    ignore: chosen ? named(chosen.ignore) : '',
+  };
+})
+"""
+)
+
+#: One page script on the invitation manager. A list read runs dozens of
+#: them, and a renderer busy with a long list can leave one unanswered, which
+#: the driver would wait on until the tool timeout cut the whole call off with
+#: nothing to say. Long enough for a row scan of a few hundred rows.
+_MANAGER_SCRIPT_SECONDS = 20.0
+#: Kept back from the tool timeout for the profile reads and checks after the
+#: manager: 40 seconds, or a quarter of a timeout too short to spare that.
+_MANAGER_RESERVE_SECONDS = 40.0
+
+
+def invitation_manager_budget() -> float:
+    """Seconds from the start of a call until its manager work must stop.
+
+    Always inside the tool timeout, so a long list returns its partial page
+    instead of being cancelled with nothing.
+    """
+    timeout = get_config().server.tool_timeout_seconds
+    return max(timeout * 0.75, timeout - _MANAGER_RESERVE_SECONDS)
+
+
+#: Invitations one list call returns unless asked for more. The manager loads
+#: ten rows per scroll and a long list costs about a second per scroll, so a
+#: page of this size answers in seconds where the whole list of a few hundred
+#: took a minute and a quarter of a megabyte, long enough for a client to give
+#: up on it.
+DEFAULT_INVITATION_PAGE = 25
+
+
+RECEIVED_INVITATIONS_URL = (
+    "https://www.linkedin.com/mynetwork/invitation-manager/received/"
+)
+_RECEIVED_ROW_SELECTOR = 'main [role="listitem"][componentkey^="urn:li:invitation:"]'
+
+# Every invitation row loaded so far, read structurally: the row's invitation
+# URN, the sender's /in/ link, the name in that link's <strong>, the blocks
+# after the name line (headline; the mutual-connections line is the one with
+# the avatar stack), and the note in the row's expandable text box. Plus the
+# count LinkedIn prints on the "All" filter, from its URL.
+RECEIVED_ROWS_JS = (
+    r"""
+(() => {
+"""
+    + _DOM_HELPERS_JS
+    + _INVITE_HELPERS_JS
+    + r"""
+  const rows = [...document.querySelectorAll('"""
+    + _RECEIVED_ROW_SELECTOR
+    + r"""')];
+  const out = rows.map((row) => {
+    const box = row.closest('[componentkey^="invitation_manager_row_"]') || row;
+    const anchors = [...row.querySelectorAll('a[href]')];
+    const profile = anchors.find((a) => slugOf(a.getAttribute('href')));
+    const nameLink = anchors.find((a) => a.querySelector('strong')) ||
+      anchors.find((a) => text(a));
+    const strong = nameLink && nameLink.querySelector('strong');
+    const name = strong ? text(strong) : nameLink ? text(nameLink) : '';
+    const line = nameLink && nameLink.closest('p');
+    const blocks = line ? [...line.parentElement.children].filter((e) => e !== line) : [];
+    const headline = blocks.find((b) => !b.querySelector('ul'));
+    const mutual = blocks.find((b) => b.querySelector('ul'));
+    let message = '';
+    const note = box.querySelector('[data-testid="expandable-text-box"]');
+    if (note) {
+      const copy = note.cloneNode(true);
+      copy.querySelectorAll('button').forEach((b) => b.remove());
+      copy.querySelectorAll('br').forEach((br) => br.replaceWith('\n'));
+      message = (copy.textContent || '')
+        .replace(/[ \t ]+/g, ' ')
+        .replace(/ *\n */g, '\n')
+        .trim();
+    }
+    return {
+      urn: row.getAttribute('componentkey') || '',
+      href: profile ? profile.href : anchors[0] ? anchors[0].href : '',
+      username: profile ? slugOf(profile.getAttribute('href')) : null,
+      name,
+      headline: headline ? text(headline) : '',
+      mutual: mutual ? text(mutual) : '',
+      message,
+    };
+  });
+  const all = document.querySelector('main a[href*="/invitation-manager/received/ALL"]');
+  const digits = all ? (text(all).match(/\d[\d,.  ]*/) || [''])[0] : '';
+  const total = digits.replace(/\D/g, '');
+  return { rows: out, total: total ? Number(total) : null };
+})
+"""
+)
+
+# One member's row in the invitation manager, and optionally a click on its
+# Accept or Ignore. The row is matched by the exact /in/ identifier of its
+# link, and its two action buttons must be told apart (``tellApart``; the
+# manager puts Accept last).
+RECEIVED_ROW_ACTION_JS = (
+    r"""
+((args) => {
+"""
+    + _DOM_HELPERS_JS
+    + _INVITE_HELPERS_JS
+    + r"""
+  const rows = [...document.querySelectorAll('"""
+    + _RECEIVED_ROW_SELECTOR
+    + r"""')];
+  const row = rows.find((r) =>
+    [...r.querySelectorAll('a[href]')].some((a) => isUser(a.getAttribute('href'), args.username))
+  );
+  if (!row) return { found: false, usable: false, clicked: false, rows: rows.length };
+  const box = row.closest('[componentkey^="invitation_manager_row_"]') || row;
+  const pair = tellApart(actionButtons(box), 1);
+  const usable = !!pair;
+  let clicked = false;
+  if (usable && (args.click === 'accept' || args.click === 'ignore')) {
+    const target = args.click === 'accept' ? pair.accept : pair.ignore;
+    target.scrollIntoView({ block: 'center' });
+    target.click();
+    clicked = true;
+  }
+  return {
+    found: true,
+    usable,
+    clicked,
+    by: usable ? pair.by : '',
+    accept: usable ? named(pair.accept) : '',
+    ignore: usable ? named(pair.ignore) : '',
+    rows: rows.length,
+  };
+})
+"""
+)
+
+# Bring the next page of invitations: the list grows when its end scrolls
+# into view. <main> is the scroller in this layout; the window is scrolled
+# too in case a later one moves it back. Returns how many rows are loaded.
+SCROLL_RECEIVED_JS = (
+    r"""
+(() => {
+  const rows = document.querySelectorAll('"""
+    + _RECEIVED_ROW_SELECTOR
+    + r"""');
+  if (rows.length) rows[rows.length - 1].scrollIntoView({ block: 'end' });
+  const main = document.querySelector('main');
+  if (main) main.scrollTop = main.scrollHeight;
+  window.scrollTo(0, document.scrollingElement.scrollHeight);
+  return rows.length;
+})
+"""
+)
+
+COUNT_RECEIVED_JS = (
+    r"""
+(() => document.querySelectorAll('"""
+    + _RECEIVED_ROW_SELECTOR
+    + r"""').length)
+"""
+)
+
+
+@dataclass(frozen=True)
+class InvitationButtons:
+    """One incoming invitation's Accept / Ignore pair as a page shows it.
+
+    ``found``: the pair is there. ``usable``: which is which is known.
+    ``by``: what told them apart, ``"page_data"`` (the page's own props) or
+    ``"layout"`` (emphasis and position agreeing). ``clicked``: the requested
+    one was clicked. ``accept`` / ``ignore``: their labels, for display only.
+    ``complete``: False when
+    a search of the invitation manager ran out of time before its end.
+    ``read``: the page answered at all; an unread page is not one without
+    an invitation.
+    """
+
+    found: bool = False
+    usable: bool = False
+    clicked: bool = False
+    by: str = ""
+    accept: str = ""
+    ignore: str = ""
+    complete: bool = True
+    read: bool = True
+
+    @classmethod
+    def from_page(cls, data: Any) -> InvitationButtons:
+        if not isinstance(data, dict):
+            return cls(read=False)
+        return cls(
+            found=bool(data.get("found")),
+            usable=bool(data.get("usable")),
+            clicked=bool(data.get("clicked")),
+            by=str(data.get("by") or ""),
+            accept=str(data.get("accept") or ""),
+            ignore=str(data.get("ignore") or ""),
+        )
+
+
+def invitation_sent_at(urn: str) -> str | None:
+    """When an invitation was created, from its URN, as ISO 8601 UTC.
+
+    LinkedIn's ids are time-ordered: the bits above the low 22 are the
+    creation time in milliseconds since the Unix epoch (the received list is
+    in descending id order, and the newest id read live on 2026-11-26 decoded
+    to half an hour before the read). The list itself prints no date. None
+    when the id is missing or decodes to an implausible time.
+    """
+    tail = urn.rsplit(":", 1)[-1]
+    if not tail.isdigit():
+        return None
+    ms = int(tail) >> 22
+    when = datetime.fromtimestamp(ms / 1000, tz=timezone.utc)
+    if not 2003 <= when.year <= datetime.now(timezone.utc).year + 1:
+        return None
+    return when.isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
 def _connection_result(
@@ -318,6 +899,11 @@ ReadMainProfile = Callable[[str], Awaitable[dict[str, Any]]]
 # pattern and so locale-independent. It shows the most recent invitations, so
 # an older outstanding one can be missed; a miss keeps the prior state.
 SENT_INVITATIONS_URL = "https://www.linkedin.com/mynetwork/invitation-manager/sent/"
+# The connections list, newest first, links every connection card to the
+# member's ``/in/{username}/`` profile (measured live 2026-12-05): the same
+# URL-pattern lookup confirms an accepted invitation in any UI language, where
+# the More menu's "Remove connection" can only be read in English.
+CONNECTIONS_URL = "https://www.linkedin.com/mynetwork/invite-connect/connections/"
 _SENT_INVITATION_ANCHOR_SELECTOR = 'main a[href*="/in/"]'
 INVITATION_PENDING_JS = r"""
 ((username) => {
@@ -337,6 +923,8 @@ class ConnectionActions:
         read_main_profile: ReadMainProfile,
     ):
         self._session = session
+        #: When the current call's manager work must stop; set on opening it.
+        self._manager_deadline: float | None = None
         self._navigator = navigator
         self._read_main_profile = read_main_profile
 
@@ -505,23 +1093,132 @@ class ConnectionActions:
             return False
         if not clicked:
             return False
+        # Any visible menu, not the first in the document: profiles with a
+        # video post render the player's hidden settings menus earlier in the
+        # DOM, and waiting on those timed out with the More menu already open
+        # (measured live 2026-11-24).
         try:
-            await self._session.page.wait_for_selector("[role='menu']", timeout=3000)
+            await self._session.page.wait_for_selector(
+                "[role='menu'] >> visible=true", timeout=3000
+            )
             return True
         except PlaywrightTimeoutError:
             logger.debug("More menu did not appear after click")
             return False
 
+    async def _read_top_card_actions(self, username: str) -> dict[str, bool]:
+        """Return ``{"connect", "pending", "connected", "read"}`` from the
+        page's props for the top card (see ``TOP_CARD_ACTIONS_JS``).
+
+        ``read`` is False when the probe could not run, found no top card, or
+        the page carries no props for the card's controls, so its silence
+        says nothing.
+        """
+        try:
+            data = await self._session.run_on_linkedin(TOP_CARD_ACTIONS_JS, username)
+        except OffLinkedInLandingError:
+            raise
+        except Exception:
+            logger.debug("Top-card action probe failed", exc_info=True)
+            data = None
+        if not isinstance(data, dict):
+            data = {}
+        return {
+            "connect": bool(data.get("connect")),
+            "pending": bool(data.get("pending")),
+            "connected": bool(data.get("connected")),
+            "read": data.get("read") is True,
+        }
+
+    async def _read_more_menu(self, username: str) -> dict[str, bool] | None:
+        """Open the top card's More menu, classify it, and close it again.
+
+        Returns ``{"connect", "pending", "connected"}`` for the menu that
+        belongs to ``username``, or None when the menu did not open or no
+        open menu links back to the member.
+        """
+        if not await self._open_more_menu():
+            return None
+        try:
+            data = await self._session.run_on_linkedin(MENU_ACTIONS_JS, username)
+        except OffLinkedInLandingError:
+            raise
+        except Exception:
+            logger.debug("More-menu action probe failed", exc_info=True)
+            data = None
+        try:
+            await self._press_escape()
+        except OffLinkedInLandingError:
+            raise
+        except Exception:
+            logger.debug("Escape after More-menu probe failed", exc_info=True)
+        if not isinstance(data, dict) or not data.get("menus"):
+            return None
+        return {
+            "connect": bool(data.get("connect")),
+            "pending": bool(data.get("pending")),
+            "connected": bool(data.get("connected")),
+        }
+
+    async def _connect_still_offered(
+        self, username: str, signals: ActionSignals, via: str | None
+    ) -> bool:
+        """Whether the re-read profile still offers Connect after a send."""
+        if signals.has_invite_anchor:
+            return True
+        card = await self._read_top_card_actions(username)
+        if card["pending"]:
+            return False
+        if card["connect"]:
+            return True
+        if via == "more_menu":
+            menu = await self._read_more_menu(username)
+            return bool(menu and menu["connect"] and not menu["pending"])
+        return False
+
+    async def _send_landed(
+        self, username: str, signals: ActionSignals, via: str | None
+    ) -> bool:
+        """Whether a re-read profile proves a just-sent invitation landed.
+
+        Connect no longer offered is not enough on its own: a top-card read
+        that failed, or a More menu that would not open, offers no Connect
+        either. Only a pending or accepted invitation is evidence: a Pending
+        control or a network distance of 1 in the page's props or, on a card whose Connect was found
+        through its props (``via``), the More menu or the sent-invitations
+        list. The structural Pending is evidence only on the card that
+        linked Connect to the invite deeplink: the redesigned card has a
+        labelled anchor (the notification bell) on every profile, so there it
+        reads Pending whether or not anything was sent.
+        """
+        if await self._connect_still_offered(username, signals, via):
+            return False
+        card = await self._read_top_card_actions(username)
+        # Pending, or already accepted: the member may accept before the
+        # re-read, and then the sent list no longer has the invitation.
+        if card["pending"] or card["connected"]:
+            return True
+        if via is None:
+            return connection.detect_connection_state(signals) in (
+                "pending",
+                "already_connected",
+            )
+        if via == "more_menu":
+            menu = await self._read_more_menu(username)
+            if menu and (menu["pending"] or menu["connected"]):
+                return True
+        return await self._invitation_is_pending(username)
+
     async def _click_incoming_accept(self) -> bool:
         """Click Accept on an incoming-request profile, locale-independently.
 
         Delegates to ``CLICK_INCOMING_ACCEPT_JS``: the click fires only
-        when the full incoming-row fingerprint matches, and it targets the
-        FIRST labeled button (Accept renders before Ignore — primary
-        actions lead in top-card rows). Clicking the second button would
-        silently and irreversibly Ignore the request; the strict
-        fingerprint plus the caller's verify-after-click are the
-        mitigations. Returns True iff the click landed.
+        when the full incoming-row fingerprint matches and its two action
+        buttons are told apart without words (the page's props, or emphasis
+        and position agreeing). Clicking the other button would silently and
+        irreversibly Ignore the request; the strict fingerprint, the refusal
+        on any doubt and the caller's verify-after-click are the mitigations.
+        Returns True iff the click landed.
         """
         try:
             return bool(await self._session.run_on_linkedin(CLICK_INCOMING_ACCEPT_JS))
@@ -540,8 +1237,17 @@ class ConnectionActions:
         Pending control sits in the More menu. Any failure to read the page
         reports False so the caller keeps its structural answer.
         """
+        return await self._page_lists_member(SENT_INVITATIONS_URL, username)
+
+    async def _listed_as_connection(self, username: str) -> bool:
+        """Whether the connections list links to ``username``; False on any
+        failure to read it."""
+        return await self._page_lists_member(CONNECTIONS_URL, username)
+
+    async def _page_lists_member(self, url: str, username: str) -> bool:
+        """Open a member list and report whether it links to ``username``."""
         try:
-            await self._navigator._navigate_to_page(SENT_INVITATIONS_URL)
+            await self._navigator._navigate_to_page(url)
             try:
                 await self._session.page.wait_for_selector(
                     _SENT_INVITATION_ANCHOR_SELECTOR, timeout=5000
@@ -554,8 +1260,415 @@ class ConnectionActions:
         except OffLinkedInLandingError:
             raise
         except Exception:
-            logger.debug("Sent-invitations check failed", exc_info=True)
+            logger.debug("Member list check failed: %s", url, exc_info=True)
             return False
+
+    async def _incoming_on_top_card(
+        self, username: str, click: str | None = None
+    ) -> InvitationButtons:
+        """Read the profile top card's Accept / Ignore pair; click one if asked.
+
+        ``click`` is ``"accept"``, ``"ignore"`` or None (read only).
+        """
+        try:
+            data = await self._session.run_on_linkedin(
+                INCOMING_TOP_CARD_JS, {"username": username, "click": click}
+            )
+        except OffLinkedInLandingError:
+            raise
+        except Exception:
+            logger.debug("Top-card invitation probe failed", exc_info=True)
+            data = None
+        return InvitationButtons.from_page(data)
+
+    async def _on_manager(self, script: str, arg: Any = None) -> Any:
+        """Run *script* on the invitation manager, bounded.
+
+        Raises:
+            PageReadError: when the page did not answer in time.
+        """
+        limit = _MANAGER_SCRIPT_SECONDS
+        if self._manager_deadline is not None:
+            limit = min(limit, max(1.0, self._manager_deadline - time.monotonic()))
+        try:
+            return await asyncio.wait_for(
+                self._session.run_on_linkedin(script, arg), timeout=limit
+            )
+        except TimeoutError:
+            raise PageReadError(
+                "The invitation manager stopped responding "
+                f"(no answer within {limit:.0f}s). Nothing was clicked; try again."
+            ) from None
+
+    async def _open_received_invitations(self, *, deadline: float) -> bool:
+        """Open the received-invitations manager; True once a row is shown.
+
+        *deadline* also bounds every page script of the manager work that
+        follows (see ``_on_manager``).
+        """
+        self._manager_deadline = deadline
+        await self._navigator._navigate_to_page(
+            RECEIVED_INVITATIONS_URL, deadline=deadline
+        )
+        try:
+            await self._session.page.wait_for_selector(
+                _RECEIVED_ROW_SELECTOR,
+                timeout=max(1000, min(10000, (deadline - time.monotonic()) * 1000)),
+            )
+            return True
+        except PlaywrightTimeoutError:
+            return False
+
+    async def _read_received_rows(self) -> dict[str, Any]:
+        data = await self._on_manager(RECEIVED_ROWS_JS)
+        if not isinstance(data, dict):
+            return {"rows": [], "total": None}
+        rows = [r for r in data.get("rows") or [] if isinstance(r, dict)]
+        return {"rows": rows, "total": data.get("total")}
+
+    async def _load_more_received(
+        self, loaded: int, *, deadline: float, wait: float = 3.0
+    ) -> int:
+        """Scroll the list's end into view and wait up to ``wait`` seconds, and
+        never past *deadline*, for more rows. Returns the number of rows
+        loaded afterwards."""
+        await self._on_manager(SCROLL_RECEIVED_JS)
+        end = min(time.monotonic() + wait, deadline)
+        count = loaded
+        while time.monotonic() < end:
+            await asyncio.sleep(0.3)
+            answer = await self._on_manager(COUNT_RECEIVED_JS)
+            count = answer if isinstance(answer, int) else loaded
+            if count > loaded:
+                break
+        return count
+
+    async def _incoming_in_manager(
+        self,
+        username: str,
+        click: str | None = None,
+        *,
+        deadline: float,
+    ) -> InvitationButtons:
+        """Find ``username``'s row in the received-invitations manager, loading
+        more rows until it shows up, the list ends or *deadline* passes; click
+        its Accept or Ignore if asked.
+
+        A list that never showed a row says nothing about this member unless
+        LinkedIn's own count says the list is empty, so it answers
+        ``complete=False`` rather than "not there"."""
+        if not await self._open_received_invitations(deadline=deadline):
+            data = await self._read_received_rows()
+            return InvitationButtons(complete=data["total"] == 0)
+        stalls = 0
+        while True:
+            data = await self._on_manager(
+                RECEIVED_ROW_ACTION_JS, {"username": username, "click": click}
+            )
+            row = InvitationButtons.from_page(data)
+            if row.found:
+                return row
+            if time.monotonic() > deadline:
+                return InvitationButtons(complete=False)
+            loaded = int(data.get("rows") or 0) if isinstance(data, dict) else 0
+            if await self._load_more_received(loaded, deadline=deadline) > loaded:
+                stalls = 0
+            else:
+                stalls += 1
+                if stalls >= 3:
+                    return row
+
+    async def _is_connected(self, username: str) -> bool:
+        """Whether the loaded profile shows a 1st-degree connection: the
+        structural Message-only top card, or a network distance of 1 in the
+        page's profile-view event."""
+        signals = await self._read_action_signals(username)
+        if connection.detect_connection_state(signals) == "already_connected":
+            return True
+        return (await self._read_top_card_actions(username))["connected"]
+
+    async def _accept_incoming(
+        self, username: str, url: str, page_text: str, *, deadline: float
+    ) -> dict[str, Any]:
+        """Accept ``username``'s invitation and verify the connection.
+
+        On the profile's top card first (see ``INCOMING_TOP_CARD_JS``), or the
+        structural fingerprint when the card carries no props for its buttons.
+        A pair that cannot be told apart is accepted in the invitation manager
+        instead; a fingerprint click that fails is reported, and nothing else
+        is tried, as before the redesign. Verified by re-reading the profile:
+        the Accept / Ignore pair has gone and the card shows a 1st-degree
+        connection (see ``_is_connected``), or, when the card cannot say so,
+        the connections list links to the member.
+        """
+        probe = await self._incoming_on_top_card(username, click="accept")
+        accepted_via = None
+        if probe.clicked:
+            accepted_via = "profile"
+        elif not probe.found:
+            if await self._click_incoming_accept():
+                accepted_via = "profile"
+        else:
+            row = await self._incoming_in_manager(
+                username,
+                click="accept",
+                deadline=deadline,
+            )
+            if row.clicked:
+                accepted_via = "invitation_manager"
+                await asyncio.sleep(2.0)
+        if accepted_via is None:
+            return _connection_result(
+                url,
+                "send_failed",
+                "The profile shows an incoming invitation, but no Accept button "
+                "could be identified or clicked. Nothing else was clicked.",
+                profile=page_text,
+            )
+        logger.info("Clicked Accept for %s via %s", username, accepted_via)
+
+        # LinkedIn propagates the accepted state asynchronously; an immediate
+        # re-read can still render the old top card (observed live
+        # 2026-06-11), so the check settles for a few seconds.
+        verified_text = ""
+        pair_gone = False
+        for attempt in range(2):
+            if attempt:
+                await asyncio.sleep(3.0)
+            verified = await self._read_main_profile(username)
+            verified_text = verified.get("sections", {}).get("main_profile", "")
+            again = await self._incoming_on_top_card(username)
+            if not again.read or again.found:
+                continue
+            pair_gone = True
+            if await self._is_connected(username):
+                # No profile text here: LinkedIn keeps rendering the old degree
+                # ("2nd") in it for a while after the card itself has changed
+                # (measured live 2026-11-26), which would contradict the status.
+                result = _connection_result(
+                    url,
+                    "accepted",
+                    "Connection request accepted: the Accept button is gone and "
+                    "the profile shows a 1st-degree connection.",
+                )
+                result["accepted_via"] = accepted_via
+                return result
+        # The network distance can lag behind the accepted invitation, and the
+        # redesigned card says "1st degree" structurally on no profile: the
+        # connections list settles it.
+        if pair_gone and await self._listed_as_connection(username):
+            result = _connection_result(
+                url,
+                "accepted",
+                "Connection request accepted: the Accept button is gone and "
+                "the member is in your connections list.",
+            )
+            result["accepted_via"] = accepted_via
+            return result
+        return _connection_result(
+            url,
+            "send_failed",
+            "Clicked Accept, but the profile did not show a 1st-degree "
+            "connection afterwards. Check the profile before trying again.",
+            profile=verified_text or page_text,
+        )
+
+    async def ignore_incoming_invitation(
+        self, username: str, *, dry_run: bool = False
+    ) -> dict[str, Any]:
+        """Ignore (decline) ``username``'s incoming invitation.
+
+        Uses the profile top card's Ignore (see ``INCOMING_TOP_CARD_JS``); when the
+        profile does not show one, the member's row in the invitation
+        manager. With ``dry_run`` the button is found and nothing is clicked.
+        Verified by re-reading where it was clicked: the Accept / Ignore pair
+        (or the row's buttons) must be gone.
+        """
+        deadline = time.monotonic() + invitation_manager_budget()
+        username = normalize_person_identifier(username)
+        url = person_profile_url(username, "/")
+        await self._read_main_profile(username)
+
+        def outcome(status: str, message: str, **extra: Any) -> dict[str, Any]:
+            result: dict[str, Any] = {"url": url, "status": status, "message": message}
+            result.update(extra)
+            return result
+
+        click = None if dry_run else "ignore"
+        probe = await self._incoming_on_top_card(username, click=click)
+        if probe.usable:
+            if dry_run:
+                return outcome(
+                    "dry_run",
+                    "Found the Ignore button on the profile; nothing was clicked.",
+                    found_on="profile",
+                    button=probe.ignore,
+                )
+            if probe.clicked:
+                for attempt in range(3):
+                    await asyncio.sleep(2.5 if not attempt else 3.0)
+                    await self._read_main_profile(username)
+                    again = await self._incoming_on_top_card(username)
+                    if again.read and not again.found:
+                        return outcome(
+                            "ignored",
+                            "Invitation ignored; the profile no longer shows it.",
+                            ignored_via="profile",
+                        )
+                return outcome(
+                    "ignore_unverified",
+                    "Clicked Ignore on the profile, but it still shows the "
+                    "invitation. Check LinkedIn before trying again.",
+                    ignored_via="profile",
+                )
+
+        row = await self._incoming_in_manager(
+            username,
+            click=click,
+            deadline=deadline,
+        )
+        if not row.found:
+            if not row.complete:
+                return outcome(
+                    "unknown",
+                    "The profile shows no incoming invitation and the invitation "
+                    "manager could not be read to the end in time. Nothing was "
+                    "clicked.",
+                )
+            return outcome(
+                "no_incoming_invitation",
+                "There is no incoming invitation from this person (not on the "
+                "profile, not in the invitation manager). Nothing was clicked.",
+            )
+        if not row.usable:
+            return outcome(
+                "ignore_unavailable",
+                "The invitation is listed, but its Ignore button could not be "
+                "identified. Nothing was clicked.",
+                found_on="invitation_manager",
+            )
+        if dry_run:
+            return outcome(
+                "dry_run",
+                "Found the Ignore button in the invitation manager; nothing was "
+                "clicked.",
+                found_on="invitation_manager",
+                button=row.ignore,
+            )
+        for attempt in range(3):
+            await asyncio.sleep(2.5 if not attempt else 3.0)
+            again = await self._on_manager(
+                RECEIVED_ROW_ACTION_JS, {"username": username, "click": None}
+            )
+            if isinstance(again, dict) and not again.get("usable"):
+                return outcome(
+                    "ignored",
+                    "Invitation ignored; the invitation manager no longer offers it.",
+                    ignored_via="invitation_manager",
+                )
+        return outcome(
+            "ignore_unverified",
+            "Clicked Ignore in the invitation manager, but the row still offers "
+            "Accept and Ignore. Check LinkedIn before trying again.",
+            ignored_via="invitation_manager",
+        )
+
+    async def list_incoming_invitations(
+        self,
+        *,
+        max_invitations: int | None = DEFAULT_INVITATION_PAGE,
+        offset: int = 0,
+        budget_seconds: float | None = None,
+    ) -> dict[str, Any]:
+        """Read one page of the received-invitations manager, newest first.
+
+        Loads rows only until ``offset + max_invitations`` are on the page (all
+        of them when ``max_invitations`` is None), so the first page costs a
+        few seconds however long the list is. Read-only: scrolls and reads,
+        clicks nothing. ``complete`` says the list's end was reached;
+        ``next_offset`` is where the next page starts, or None at the end.
+        """
+        if budget_seconds is None:
+            budget_seconds = invitation_manager_budget()
+        offset = max(0, offset)
+        wanted = None if max_invitations is None else offset + max_invitations
+        deadline = time.monotonic() + budget_seconds
+        url = RECEIVED_INVITATIONS_URL
+        loaded_any = await self._open_received_invitations(deadline=deadline)
+        seen: dict[str, dict[str, Any]] = {}
+        total = None
+        complete = False
+        stalls = 0
+        while True:
+            data = await self._read_received_rows()
+            total = data["total"] if data["total"] is not None else total
+            for row in data["rows"]:
+                key = str(row.get("urn") or row.get("href") or len(seen))
+                seen.setdefault(key, row)
+            if not loaded_any:
+                complete = total == 0
+                break
+            if wanted is not None and len(seen) > wanted:
+                break
+            if time.monotonic() > deadline:
+                break
+            loaded = len(data["rows"])
+            if await self._load_more_received(loaded, deadline=deadline) > loaded:
+                stalls = 0
+            else:
+                stalls += 1
+                if stalls >= 3:
+                    complete = True
+                    break
+
+        rows = list(seen.values())
+        page = rows[offset:wanted]
+        more = len(rows) > (wanted if wanted is not None else len(rows)) or not complete
+        invitations = []
+        for row in page:
+            urn = str(row.get("urn") or "")
+            member = row.get("username") or None
+            invitations.append(
+                {
+                    "name": str(row.get("name") or ""),
+                    "username": member,
+                    "profile_url": person_profile_url(member, "/")
+                    if member
+                    else str(row.get("href") or "") or None,
+                    "headline": str(row.get("headline") or "") or None,
+                    "mutual_connections": str(row.get("mutual") or "") or None,
+                    "message": str(row.get("message") or "") or None,
+                    "sent_at": invitation_sent_at(urn),
+                    "invitation_id": urn.rsplit(":", 1)[-1] or None,
+                }
+            )
+        next_offset = offset + len(invitations) if more and invitations else None
+        result: dict[str, Any] = {
+            "url": url,
+            "offset": offset,
+            "count": len(invitations),
+            "next_offset": next_offset,
+            "total_shown_by_linkedin": total,
+            "complete": complete,
+            "invitations": invitations,
+        }
+        if not loaded_any and total != 0:
+            result["message"] = (
+                "The invitation list did not load (no rows appeared); the "
+                "result may be incomplete."
+            )
+        elif not complete and (wanted is None or len(rows) < wanted):
+            result["message"] = (
+                "Stopped at the time limit before this page was full; "
+                f"call again with offset={next_offset} for the rest."
+                if next_offset is not None
+                else "Stopped at the time limit before reaching this page."
+            )
+        elif next_offset is not None:
+            result["message"] = (
+                f"More invitations follow; call again with offset={next_offset}."
+            )
+        return result
 
     async def _read_action_signals(self, username: str) -> ActionSignals:
         """Read locale-independent structural signals for a profile's
@@ -841,6 +1954,7 @@ class ConnectionActions:
         whether the user-visible Connect button is in the action bar
         or buried under the More menu.
         """
+        deadline = time.monotonic() + invitation_manager_budget()
         username = normalize_person_identifier(username)
         url = person_profile_url(username, "/")
 
@@ -864,6 +1978,65 @@ class ConnectionActions:
                 "Cannot send a connection request to your own profile.",
                 profile=page_text,
             )
+
+        # An incoming invitation before anything else. The November 2026 top
+        # card labels the More button and repeats the row in a hidden sticky
+        # header, so the profile could fall through to Pending (2026-11-26).
+        # The page's props for Accept / Ignore settle it; the fingerprint
+        # still covers a page without them.
+        incoming = await self._incoming_on_top_card(username)
+        logger.info("Top-card invitation probe for %s: %s", username, incoming)
+        if incoming.found or state == "incoming_request":
+            return await self._accept_incoming(
+                username, url, page_text, deadline=deadline
+            )
+
+        # How the invite dialog may be opened: None while LinkedIn has shown
+        # no Connect for this member; "top_card" / "more_menu" once a Connect
+        # control for them was found there (see TOP_CARD_ACTIONS_JS).
+        connect_via: str | None = None
+        # Whether a control said Pending (or the sent list has the member).
+        pending_seen = False
+        # Whether the page carries props for the top card at all. Only then
+        # is the structural Pending below in doubt; a page without them keeps
+        # the structural answer, as before the redesign.
+        card_read = False
+        if not signals.has_invite_anchor:
+            card = await self._read_top_card_actions(username)
+            logger.info("Top-card actions for %s: %s", username, card)
+            card_read = card["read"]
+            if card["pending"]:
+                state = "pending"
+                pending_seen = True
+            elif card["connect"]:
+                # The structural probe reads this Connect anchor as Pending.
+                state = "connectable"
+                connect_via = "top_card"
+            elif card["connected"] and state in ("pending", "follow_only"):
+                # The bell reads as Pending, a Follow button as follow-only;
+                # the page's network distance says connected.
+                state = "already_connected"
+
+        if state == "pending" and not pending_seen and card_read:
+            # The structural Pending signal is any labelled anchor in the
+            # action root, and the redesigned top card has one on every
+            # profile (the notification bell). Pending is reported only when a
+            # control says so, in the top card or the More menu, or the
+            # sent-invitations list has the member: only an outgoing request.
+            menu = await self._read_more_menu(username)
+            logger.info("More menu for unconfirmed Pending %s: %s", username, menu)
+            if menu and menu["pending"]:
+                pending_seen = True
+            elif menu and menu["connected"]:
+                state = "already_connected"
+            elif menu and menu["connect"]:
+                state = "connectable"
+                connect_via = "more_menu"
+            elif await self._invitation_is_pending(username):
+                pending_seen = True
+            else:
+                state = "unavailable"
+
         if state == "already_connected" and await self._invitation_is_pending(username):
             state = "pending"
         if state == "already_connected":
@@ -881,51 +2054,6 @@ class ConnectionActions:
                 profile=page_text,
             )
 
-        if state == "incoming_request":
-            # Accept clicks the first labeled button in the fingerprinted
-            # row. There is deliberately no locale-text fallback: clicking
-            # a button matched by exact text anywhere in the page risks
-            # hitting the wrong control (or the Ignore button in another
-            # locale), and accepting/ignoring is irreversible. When the
-            # fingerprint does not match we report send_failed rather than
-            # guess.
-            clicked = await self._click_incoming_accept()
-            if not clicked:
-                return _connection_result(
-                    url,
-                    "send_failed",
-                    "Could not find or click the Accept button.",
-                    profile=page_text,
-                )
-            # LinkedIn propagates the accepted state asynchronously; an
-            # immediate re-read can still render the old top card and
-            # would report send_failed for a successful accept (observed
-            # live 2026-06-11). Verify with one settle retry.
-            verified_text = ""
-            verified_state = None
-            for attempt in range(2):
-                if attempt:
-                    await asyncio.sleep(3.0)
-                verified = await self._read_main_profile(username)
-                verified_text = verified.get("sections", {}).get("main_profile", "")
-                verified_signals = await self._read_action_signals(username)
-                verified_state = connection.detect_connection_state(verified_signals)
-                if verified_state == "already_connected":
-                    break
-            if verified_state != "already_connected":
-                return _connection_result(
-                    url,
-                    "send_failed",
-                    "Accepted, but the profile did not transition to 1st-degree.",
-                    profile=verified_text or page_text,
-                )
-            return _connection_result(
-                url,
-                "accepted",
-                "Connection request accepted.",
-                profile=verified_text,
-            )
-
         # Follow-only profiles may have Connect hidden under the More menu
         # (high-follower / creator-mode profiles). Try opening it and
         # re-reading signals; if the vanityName invite anchor surfaces in
@@ -935,8 +2063,17 @@ class ConnectionActions:
         # has already failed, so reaching this branch already implies it.)
         if state == "follow_only":
             opened = await self._open_more_menu()
+            menu = None
             if opened:
                 signals = await self._read_action_signals(username)
+                try:
+                    menu = await self._session.run_on_linkedin(
+                        MENU_ACTIONS_JS, username
+                    )
+                except OffLinkedInLandingError:
+                    raise
+                except Exception:
+                    logger.debug("More-menu action probe failed", exc_info=True)
                 # Close the menu before any subsequent navigation so it
                 # doesn't intercept the upcoming page transition.
                 try:
@@ -945,7 +2082,29 @@ class ConnectionActions:
                     raise
                 except Exception:
                     logger.debug("Escape after More-menu reread failed", exc_info=True)
-                logger.info("Post-More signals for %s: signals=%s", username, signals)
+                logger.info(
+                    "Post-More signals for %s: signals=%s menu=%s",
+                    username,
+                    signals,
+                    menu,
+                )
+            if isinstance(menu, dict) and menu.get("menus"):
+                if menu.get("pending"):
+                    return _connection_result(
+                        url,
+                        "pending",
+                        "A connection request is already pending for this profile.",
+                        profile=page_text,
+                    )
+                if menu.get("connected"):
+                    return _connection_result(
+                        url,
+                        "already_connected",
+                        "You are already connected with this profile.",
+                        profile=page_text,
+                    )
+                if menu.get("connect"):
+                    connect_via = "more_menu"
 
         invite_url = (
             "https://www.linkedin.com/preload/custom-invite/"
@@ -956,8 +2115,11 @@ class ConnectionActions:
         # anchor. When a note is requested without that anchor, open the
         # deeplink only as a non-submitting probe so we can report the Premium
         # note-quota block without accidentally sending from a follow-only or
-        # otherwise unavailable profile.
-        if not signals.has_invite_anchor:
+        # otherwise unavailable profile. A Connect control the page's props
+        # bind to this member (top card or More menu, ``connect_via``) passes
+        # the gate too:
+        # the deeplink opens the same invite dialog that control opens.
+        if not signals.has_invite_anchor and connect_via is None:
             if note:
                 logger.info(
                     "No visible invite anchor for %s; probing custom-invite deeplink "
@@ -1004,34 +2166,40 @@ class ConnectionActions:
 
         verified = await self._read_main_profile(username)
         verified_signals = await self._read_action_signals(username)
-        if verified_signals.has_invite_anchor:
+        # "connected" needs evidence that the invitation landed, never just
+        # the absence of Connect: a failed top-card read or a More menu that
+        # would not open looks the same as Connect gone.
+        still_offered = not await self._send_landed(
+            username, verified_signals, connect_via
+        )
+        if still_offered:
             # The same settle retry as the accept path: an immediate re-read
             # can still render Connect for an invitation LinkedIn already
             # recorded (observed live 2026-09-26: send_failed, then Pending).
-            # Only a pending or already accepted invitation is evidence it
-            # landed.
+            # Only a profile that no longer offers Connect is evidence it
+            # landed (the Connect anchor reads as "pending" to the
+            # structural probe, so that state alone proves nothing).
             await asyncio.sleep(3.0)
             retry = await self._read_main_profile(username)
             retry_signals = await self._read_action_signals(username)
-            if connection.detect_connection_state(retry_signals) in (
-                "pending",
-                "already_connected",
-            ):
+            if await self._send_landed(username, retry_signals, connect_via):
                 verified, verified_signals = retry, retry_signals
+                still_offered = False
         verified_text = verified.get("sections", {}).get("main_profile", "")
         verified_state = connection.detect_connection_state(verified_signals)
         if (
             verified_state == "already_connected"
-            and not verified_signals.has_invite_anchor
+            and not still_offered
             and await self._invitation_is_pending(username)
         ):
             verified_state = "pending"
 
-        if verified_signals.has_invite_anchor:
+        if still_offered:
             return _connection_result(
                 url,
                 "send_failed",
-                "Submitted the invite dialog but the profile still exposes Connect.",
+                "Submitted the invite dialog but the profile still exposes "
+                "Connect, or shows no pending invitation.",
                 note_sent=note_sent,
                 profile=verified_text or page_text,
             )

@@ -1,0 +1,134 @@
+{
+  "call": {
+    "arguments": {
+      "max_invitations": 2
+    },
+    "method": "list_incoming_invitations"
+  },
+  "events": [
+    {
+      "call": "list_incoming_invitations",
+      "callback_id": "callback-1",
+      "event": "framenavigated",
+      "kind": "listener.add"
+    },
+    {
+      "call": "list_incoming_invitations",
+      "extra": {
+        "target_url": "https://www.linkedin.com/mynetwork/invitation-manager/received/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-before-goto"
+    },
+    {
+      "call": "list_incoming_invitations",
+      "kind": "navigate",
+      "landed_url": "https://www.linkedin.com/mynetwork/invitation-manager/received/",
+      "requested_url": "https://www.linkedin.com/mynetwork/invitation-manager/received/",
+      "timeout_ms": 30000,
+      "wait_until": "domcontentloaded"
+    },
+    {
+      "call": "list_incoming_invitations",
+      "description": "goto https://www.linkedin.com/mynetwork/invitation-manager/received/",
+      "kind": "boundary.stabilize",
+      "result": null
+    },
+    {
+      "call": "list_incoming_invitations",
+      "extra": {
+        "target_url": "https://www.linkedin.com/mynetwork/invitation-manager/received/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-after-goto"
+    },
+    {
+      "call": "list_incoming_invitations",
+      "kind": "boundary.auth_quick",
+      "result": null
+    },
+    {
+      "call": "list_incoming_invitations",
+      "callback_id": "callback-1",
+      "event": "framenavigated",
+      "kind": "listener.remove"
+    },
+    {
+      "call": "list_incoming_invitations",
+      "kind": "wait_for_selector",
+      "operation": "received_invitation_rows",
+      "selector": "main [role=\"listitem\"][componentkey^=\"urn:li:invitation:\"]",
+      "state": "visible",
+      "timeout_ms": 10000
+    },
+    {
+      "arg": null,
+      "call": "list_incoming_invitations",
+      "kind": "evaluate",
+      "operation": "received_invitation_list",
+      "program_digest": "6f537db4ca70"
+    },
+    {
+      "arg": null,
+      "call": "list_incoming_invitations",
+      "kind": "evaluate",
+      "operation": "received_invitation_scroll",
+      "program_digest": "e2b24977d40e"
+    },
+    {
+      "call": "list_incoming_invitations",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.3
+    },
+    {
+      "arg": null,
+      "call": "list_incoming_invitations",
+      "kind": "evaluate",
+      "operation": "received_invitation_count",
+      "program_digest": "84e85e4a2c82"
+    },
+    {
+      "arg": null,
+      "call": "list_incoming_invitations",
+      "kind": "evaluate",
+      "operation": "received_invitation_list",
+      "program_digest": "6f537db4ca70"
+    }
+  ],
+  "result": {
+    "complete": false,
+    "count": 2,
+    "invitations": [
+      {
+        "headline": "Engineer",
+        "invitation_id": "7400000000000000000",
+        "message": null,
+        "mutual_connections": null,
+        "name": "Member 0",
+        "profile_url": "https://www.linkedin.com/in/member-0/",
+        "sent_at": "2025-11-28T02:38:05Z",
+        "username": "member-0"
+      },
+      {
+        "headline": "Engineer",
+        "invitation_id": "7399999999995805696",
+        "message": null,
+        "mutual_connections": null,
+        "name": "Member 1",
+        "profile_url": "https://www.linkedin.com/in/member-1/",
+        "sent_at": "2025-11-28T02:38:05Z",
+        "username": "member-1"
+      }
+    ],
+    "message": "More invitations follow; call again with offset=2.",
+    "next_offset": 2,
+    "offset": 0,
+    "total_shown_by_linkedin": 3,
+    "url": "https://www.linkedin.com/mynetwork/invitation-manager/received/"
+  },
+  "scenario": "list_incoming_invitations__page",
+  "schema_version": 1
+}

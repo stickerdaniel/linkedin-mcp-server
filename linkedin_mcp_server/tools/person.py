@@ -254,12 +254,18 @@ def register_person_tools(
         note: str | None = None,
     ) -> dict[str, Any]:
         """
-        Send a LinkedIn connection request or accept an incoming one.
+        Send a LinkedIn connection request, or accept the person's incoming one.
+
+        Acts on the owner's real account: call it only when the user asked to
+        connect with, or to accept, this exact person. When the profile shows an
+        incoming invitation (Accept / Ignore), this call ACCEPTS it; it never
+        ignores one (that is ignore_incoming_invitation).
 
         Args:
             linkedin_username: LinkedIn username (e.g., "stickerdaniel", "williamhgates"). A full profile URL is accepted too and is reduced to the username.
             ctx: FastMCP context for progress reporting
-            note: Optional note to include with the invitation
+            note: Optional note to include with the invitation (ignored when
+                accepting an incoming invitation)
 
         Returns:
             Dict with url, status, message, and note_sent.
@@ -268,12 +274,16 @@ def register_person_tools(
             note_not_supported, custom_note_limit_reached,
             connected, or accepted.
 
-            ``connected`` means this call submitted the invitation and the
-            re-read profile no longer exposes Connect; it does not mean a
-            1st-degree connection. The ``message`` names the state read after
-            the send, normally pending. ``pending`` means an invitation was
-            already outstanding before the call, and ``accepted`` means an
-            incoming invitation was accepted.
+            ``accepted`` means the person had invited the user, this call
+            clicked Accept, and the re-read profile shows a 1st-degree
+            connection; ``accepted_via`` says where (profile or
+            invitation_manager). ``connected`` means this call submitted an
+            invitation and the re-read profile no longer exposes Connect; it
+            does not mean a 1st-degree connection. The ``message`` names the
+            state read after the send, normally pending. ``pending`` means an
+            outgoing invitation (sent by the user) was already outstanding
+            before the call: a control on the profile said Pending, or the
+            sent-invitations list has the person.
 
             When status is ``custom_note_limit_reached`` LinkedIn rejected
             personalized invite notes because the free note quota for the
@@ -307,6 +317,128 @@ def register_person_tools(
 
         await ctx.report_progress(progress=100, total=100, message="Complete")
 
+        return result
+
+    @mcp.tool(
+        timeout=tool_timeout,
+        title="List Incoming Invitations",
+        annotations={"readOnlyHint": True, "openWorldHint": True},
+        tags={"person"},
+    )
+    @tool_errors
+    async def list_incoming_invitations(
+        ctx: Context,
+        max_invitations: Annotated[int, Field(ge=1, le=200)] = 25,
+        offset: Annotated[int, Field(ge=0, le=5000)] = 0,
+    ) -> dict[str, Any]:
+        """
+        List the connection invitations the user has received and not answered.
+
+        Reads one page of LinkedIn's received-invitations manager
+        (linkedin.com/mynetwork/invitation-manager/received/), newest first.
+        Read-only: it clicks nothing, so no invitation is accepted or ignored.
+        The first page answers in seconds; a page further down takes longer,
+        about a second per ten invitations before it. To see more, call again
+        with offset=next_offset.
+
+        To act on one, only when the user says so for that person:
+        connect_with_person accepts it, ignore_incoming_invitation ignores it.
+
+        Args:
+            ctx: FastMCP context for progress reporting
+            max_invitations: Page size (default 25, at most 200).
+            offset: How many of the newest invitations to skip (default 0).
+
+        Returns:
+            Dict with url, offset, count (invitations returned), next_offset
+            (where the next page starts; None when this page reached the end),
+            total_shown_by_linkedin (the number LinkedIn prints on its "All"
+            filter; it can differ from what the list holds), complete (True
+            when the end of the list was reached), message (how to get the
+            next page, or why the page is short) and invitations, newest
+            first. Each invitation:
+            name, username (the /in/ identifier, None for an invitation that
+            is not from a person), profile_url, headline, mutual_connections,
+            message (the note the sender wrote, or None), sent_at (ISO 8601
+            UTC, decoded from LinkedIn's invitation id, as the page prints no
+            date) and invitation_id.
+        """
+        extractor = await get_ready_extractor(
+            ctx, tool_name="list_incoming_invitations"
+        )
+        logger.info(
+            "Listing incoming invitations (max=%s, offset=%s)", max_invitations, offset
+        )
+        await ctx.report_progress(
+            progress=0, total=100, message="Reading received invitations"
+        )
+        result = await extractor.list_incoming_invitations(
+            max_invitations=max_invitations,
+            offset=offset,
+            # Inside the tool timeout, as invitation_manager_budget() is.
+            budget_seconds=max(tool_timeout * 0.75, tool_timeout - 40.0),
+        )
+        await ctx.report_progress(progress=100, total=100, message="Complete")
+        return result
+
+    @mcp.tool(
+        timeout=tool_timeout,
+        title="Ignore Incoming Invitation",
+        annotations={"destructiveHint": True, "openWorldHint": True},
+        tags={"person", "actions"},
+    )
+    @tool_errors
+    async def ignore_incoming_invitation(
+        linkedin_username: str,
+        ctx: Context,
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        """
+        Ignore (decline) one person's incoming connection invitation.
+
+        Acts on the owner's real account and cannot be undone from here: the
+        invitation disappears and the person is not told. Call it only when
+        the user explicitly asked to ignore, decline or deny the invitation
+        from this exact person; never on your own judgement, never in bulk
+        unless the user named everyone, and not to clean up a list. To accept
+        instead, use connect_with_person.
+
+        Clicks Ignore on the person's profile; when the profile does not show
+        the invitation, on their row in the invitation manager.
+
+        Args:
+            linkedin_username: LinkedIn username (e.g., "stickerdaniel"). A
+                full profile URL is accepted too and is reduced to the username.
+            ctx: FastMCP context for progress reporting
+            dry_run: Find the Ignore button and stop before clicking it.
+
+        Returns:
+            Dict with url, status and message. Statuses:
+            ignored (clicked, and the invitation is gone; ignored_via says
+            where: profile or invitation_manager), dry_run (the button was
+            found, nothing clicked; found_on and button say where and which),
+            no_incoming_invitation (nothing to ignore), ignore_unavailable
+            (listed, but no Ignore button could be identified),
+            ignore_unverified (clicked, but the invitation still shows; check
+            LinkedIn before trying again), unknown (the list could not be
+            read to the end in time; nothing clicked).
+        """
+        linkedin_username = normalize_person_identifier(linkedin_username)
+        extractor = await get_ready_extractor(
+            ctx, tool_name="ignore_incoming_invitation"
+        )
+        logger.info(
+            "Ignoring incoming invitation: %s (dry_run=%s)",
+            linkedin_username,
+            dry_run,
+        )
+        await ctx.report_progress(
+            progress=0, total=100, message="Looking for the invitation"
+        )
+        result = await extractor.ignore_incoming_invitation(
+            linkedin_username, dry_run=dry_run
+        )
+        await ctx.report_progress(progress=100, total=100, message="Complete")
         return result
 
     @mcp.tool(

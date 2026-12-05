@@ -72,7 +72,7 @@
       "destructiveHint": true,
       "openWorldHint": true
     },
-    "description": "Send a LinkedIn connection request or accept an incoming one.",
+    "description": "Send a LinkedIn connection request, or accept the person's incoming one.\n\nActs on the owner's real account: call it only when the user asked to\nconnect with, or to accept, this exact person. When the profile shows an\nincoming invitation (Accept / Ignore), this call ACCEPTS it; it never\nignores one (that is ignore_incoming_invitation).",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -90,7 +90,7 @@
             }
           ],
           "default": null,
-          "description": "Optional note to include with the invitation"
+          "description": "Optional note to include with the invitation (ignored when\naccepting an incoming invitation)"
         }
       },
       "required": [
@@ -725,6 +725,85 @@
       "type": "object"
     },
     "title": "Get Sidebar Profiles"
+  },
+  {
+    "_meta": {
+      "fastmcp": {
+        "tags": [
+          "actions",
+          "person"
+        ]
+      }
+    },
+    "annotations": {
+      "destructiveHint": true,
+      "openWorldHint": true
+    },
+    "description": "Ignore (decline) one person's incoming connection invitation.\n\nActs on the owner's real account and cannot be undone from here: the\ninvitation disappears and the person is not told. Call it only when\nthe user explicitly asked to ignore, decline or deny the invitation\nfrom this exact person; never on your own judgement, never in bulk\nunless the user named everyone, and not to clean up a list. To accept\ninstead, use connect_with_person.\n\nClicks Ignore on the person's profile; when the profile does not show\nthe invitation, on their row in the invitation manager.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "dry_run": {
+          "default": false,
+          "description": "Find the Ignore button and stop before clicking it.",
+          "type": "boolean"
+        },
+        "linkedin_username": {
+          "description": "LinkedIn username (e.g., \"stickerdaniel\"). A\nfull profile URL is accepted too and is reduced to the username.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "linkedin_username"
+      ],
+      "type": "object"
+    },
+    "name": "ignore_incoming_invitation",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "title": "Ignore Incoming Invitation"
+  },
+  {
+    "_meta": {
+      "fastmcp": {
+        "tags": [
+          "person"
+        ]
+      }
+    },
+    "annotations": {
+      "openWorldHint": true,
+      "readOnlyHint": true
+    },
+    "description": "List the connection invitations the user has received and not answered.\n\nReads one page of LinkedIn's received-invitations manager\n(linkedin.com/mynetwork/invitation-manager/received/), newest first.\nRead-only: it clicks nothing, so no invitation is accepted or ignored.\nThe first page answers in seconds; a page further down takes longer,\nabout a second per ten invitations before it. To see more, call again\nwith offset=next_offset.\n\nTo act on one, only when the user says so for that person:\nconnect_with_person accepts it, ignore_incoming_invitation ignores it.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "max_invitations": {
+          "default": 25,
+          "description": "Page size (default 25, at most 200).",
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "description": "How many of the newest invitations to skip (default 0).",
+          "maximum": 5000,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "name": "list_incoming_invitations",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "title": "List Incoming Invitations"
   },
   {
     "_meta": {
