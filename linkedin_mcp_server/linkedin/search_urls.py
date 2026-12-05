@@ -40,6 +40,30 @@ JOB_TYPE_MAP = {
 
 WORK_TYPE_MAP = {"on_site": "1", "remote": "2", "hybrid": "3"}
 
+# The redesigned job search reads workplace, employment and experience as one
+# ``f_SAL`` parameter: ``f_SA_id_<facet>:<option>``, several joined by ``$``.
+# Read from that search's own filter bar (#1459). Facet 225001 is workplace
+# type, 226001 employment type, 227001 experience. Experience there is entry,
+# senior, manager, director and executive, not the six ``f_E`` levels, and the
+# bar offered only part-time and contract, so full-time has no token here.
+# ``senior`` and ``manager`` are those bar labels; ``mid_senior`` is not one.
+_SAL_WORK_TYPE = {
+    "on_site": "225001:296001",
+    "remote": "225001:272001",
+    "hybrid": "225001:1621001",
+}
+_SAL_JOB_TYPE = {
+    "part_time": "226001:273001",
+    "contract": "226001:274001",
+}
+_SAL_EXPERIENCE = {
+    "entry": "227001:276001",
+    "senior": "227001:277001",
+    "manager": "227001:278001",
+    "director": "227001:272003",
+    "executive": "227001:279001",
+}
+
 SORT_BY_MAP = {"date": "DD", "relevance": "R"}
 
 # Easy Apply is ``f_AL=true``. ``f_EA=true`` is a different filter, "Under 10
@@ -104,6 +128,28 @@ def _normalize_csv(value: str, mapping: dict[str, str]) -> str:
     return ",".join(quote_plus(mapping.get(p, p), safe="") for p in parts)
 
 
+def _classic_and_sal(
+    value: str, classic: dict[str, str], sal: dict[str, str]
+) -> tuple[str | None, list[str]]:
+    """Split one filter into a classic parameter and redesigned ``f_SAL`` tokens.
+
+    A value measured on the redesigned bar becomes ``f_SA_id_<facet>:<option>``.
+    Anything else, unknown spellings included, stays on the classic parameter,
+    so a code this server does not translate is still sent.
+    """
+    classic_parts: list[str] = []
+    sal_tokens: list[str] = []
+    for part in (piece.strip() for piece in value.split(",")):
+        token = sal.get(part)
+        if token is not None:
+            sal_tokens.append(f"f_SA_id_{token}")
+        else:
+            classic_parts.append(part)
+    if not classic_parts:
+        return None, sal_tokens
+    return _normalize_csv(",".join(classic_parts), classic), sal_tokens
+
+
 def _encode_list_facet(values: list[str]) -> str:
     """Encode a list of string values for a LinkedIn search list facet.
 
@@ -129,20 +175,49 @@ def build_job_search_url(
     Human-readable names are normalized to LinkedIn URL codes.
     Comma-separated values are normalized individually.
     Unknown values pass through unchanged.
+
+    Work type, and the experience and job-type values measured on the
+    redesigned search, are sent as ``f_SAL`` (#1459). Values with no such
+    token stay on ``f_WT``, ``f_E`` or ``f_JT``.
     """
     params = f"keywords={quote_plus(keywords)}"
+    # A place name stays ``location``. The redesigned search filters on
+    # ``geoId``, and the ids in #1459 were read for one account's places.
+    # Nothing offline turns a name into one, so this does not guess.
     if location:
         params += f"&location={quote_plus(location)}"
 
     if date_posted:
         mapped = JOB_DATE_POSTED_MAP.get(date_posted.strip(), date_posted)
         params += f"&f_TPR={quote_plus(mapped)}"
+    # The builder has one route, ``/jobs/search/``. A value with a measured
+    # token is sent only as ``f_SAL``: the redesigned search ignores ``f_JT``
+    # and ``f_E``, and it rewrites ``f_WT`` into a single ``f_SAL`` token of
+    # its own (#1459, evidence 4), which would replace the list built here.
+    # Tokens are assembled workplace, employment, experience — facet ids
+    # 225, 226, 227, the order of the one combined address in that issue.
+    # Caller order is kept inside a facet. Classic parameters stay in the
+    # order they already had, and only for values with no token.
+    sal_job: list[str] = []
+    sal_experience: list[str] = []
+    sal_work: list[str] = []
     if job_type:
-        params += f"&f_JT={_normalize_csv(job_type, JOB_TYPE_MAP)}"
+        classic, sal_job = _classic_and_sal(job_type, JOB_TYPE_MAP, _SAL_JOB_TYPE)
+        if classic is not None:
+            params += f"&f_JT={classic}"
     if experience_level:
-        params += f"&f_E={_normalize_csv(experience_level, EXPERIENCE_LEVEL_MAP)}"
+        classic, sal_experience = _classic_and_sal(
+            experience_level, EXPERIENCE_LEVEL_MAP, _SAL_EXPERIENCE
+        )
+        if classic is not None:
+            params += f"&f_E={classic}"
     if work_type:
-        params += f"&f_WT={_normalize_csv(work_type, WORK_TYPE_MAP)}"
+        classic, sal_work = _classic_and_sal(work_type, WORK_TYPE_MAP, _SAL_WORK_TYPE)
+        if classic is not None:
+            params += f"&f_WT={classic}"
+    sal_tokens = [*sal_work, *sal_job, *sal_experience]
+    if sal_tokens:
+        params += "&f_SAL=" + quote_plus("$".join(sal_tokens), safe="")
     if easy_apply:
         params += f"&{_EASY_APPLY_PARAM}"
     if sort_by:

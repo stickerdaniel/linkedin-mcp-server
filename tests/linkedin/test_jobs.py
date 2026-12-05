@@ -2099,7 +2099,8 @@ class TestSearchJobs:
         assert "keywords=python" in result["url"]
         assert "location=Remote" in result["url"]
         assert "f_TPR=r604800" in result["url"]
-        assert "f_WT=2" in result["url"]
+        assert "f_SAL=f_SA_id_225001%3A272001" in result["url"]
+        assert "f_WT" not in result["url"]
         assert "f_AL=true" in result["url"]
         assert "f_EA" not in result["url"]
         assert mock_extract.await_count == 1

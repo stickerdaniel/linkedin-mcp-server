@@ -127,9 +127,9 @@ class TestSameJobSearch:
 
 
 class TestDroppedFiltersSectionError:
-    HINT = "reads location and work type from the keywords"
+    HINT = "reads a location from the keywords"
 
-    def test_the_redesigned_route_says_where_the_filters_go(self):
+    def test_the_redesigned_route_says_where_a_location_goes(self):
         error = dropped_filters_section_error(
             ["f_WT", "location"],
             "https://www.linkedin.com/jobs/search-results/?keywords=python",
@@ -138,6 +138,7 @@ class TestDroppedFiltersSectionError:
         assert error["error_type"] == "filters_dropped"
         assert "f_WT, location" in error["error_message"]
         assert self.HINT in error["error_message"]
+        assert "work type" not in error["error_message"]
 
     def test_the_classic_route_carries_no_hint(self):
         error = dropped_filters_section_error(
@@ -147,13 +148,13 @@ class TestDroppedFiltersSectionError:
         assert self.HINT not in error["error_message"]
 
     def test_filters_the_keywords_cannot_carry_get_no_hint(self):
-        """A job type the redesign dropped is not recovered by rewording."""
+        """A job type or an f_SAL the redesign dropped is not recovered by rewording."""
         error = dropped_filters_section_error(
-            ["f_E", "f_JT"],
+            ["f_E", "f_JT", "f_SAL"],
             "https://www.linkedin.com/jobs/search-results/?keywords=python",
         )
 
-        assert "f_E, f_JT" in error["error_message"]
+        assert "f_E, f_JT, f_SAL" in error["error_message"]
         assert self.HINT not in error["error_message"]
 
 
