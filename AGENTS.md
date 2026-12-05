@@ -199,45 +199,7 @@ A failed call is an error result whose `_meta["linkedin.dev/error"]` is `{v, cod
 
 ## Verifying Bug Reports
 
-Evaluate bug reports from the reporter's packet and the matching source. Live LinkedIn reproduction is optional. State which account variant and code version each observation covers. For a chosen local live check, use `uv run` to test the workspace or the reported launcher to test a packaged installation. Ask before login, session changes, or LinkedIn writes.
-
-```bash
-# Start server
-uv run -m linkedin_mcp_server --transport streamable-http --log-level DEBUG
-
-# Initialize MCP session (grab Mcp-Session-Id from response headers)
-curl -s -D /tmp/mcp-headers -X POST http://127.0.0.1:8000/mcp \
-  -H "Content-Type: application/json" \
-  -H "Accept: application/json, text/event-stream" \
-  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}'
-
-# Extract the session ID from saved headers
-SESSION_ID=$(grep -i 'Mcp-Session-Id' /tmp/mcp-headers | awk '{print $2}' | tr -d '\r')
-
-# Call a tool
-curl -s -X POST http://127.0.0.1:8000/mcp \
-  -H "Content-Type: application/json" \
-  -H "Accept: application/json, text/event-stream" \
-  -H "Mcp-Session-Id: $SESSION_ID" \
-  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_person_profile","arguments":{"linkedin_username":"williamhgates","sections":"posts"}}}'
-```
-
-## Live Request Limits
-
-Live checks share one LinkedIn account, so every session counts toward the
-same limits. One tool call can cost several browser actions:
-`get_person_profile` loads one page per section and a second one for a
-section LinkedIn rate-limits, `send_message` takes three, and
-`connect_with_person` up to seven.
-
-- Per tool: at most 10 calls a minute and 100 a day.
-- Profiles: at most one page load a second for `get_person_profile` and
-  `get_company_profile`, counted per section.
-- Invitations: at most 30 a day, 10 seconds apart. Count every outgoing
-  invitation attempt, whatever it returns: `send_failed`, an error, or
-  `outcome_unknown` may still have sent one.
-- On a login challenge, a CAPTCHA, or a rate-limit page, stop all live checks
-  for 24 hours.
+Evaluate bug reports from the reporter's packet and the matching source. Reproduce and fix only from HTML the reporter attached or from existing fixtures, even when a maintainer offers a session. State which account variant and code version each observation covers.
 
 ## Commit Messages
 
