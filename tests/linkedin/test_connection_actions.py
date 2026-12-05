@@ -150,7 +150,12 @@ class TestConnectWithPerson:
                 actions,
                 "_read_top_card_actions",
                 new_callable=AsyncMock,
-                return_value={"connect": False, "pending": False, "read": False},
+                return_value={
+                    "connect": False,
+                    "pending": False,
+                    "connected": False,
+                    "read": False,
+                },
             ),
             patch.object(PageNavigator, "_navigate_to_page", new_callable=AsyncMock),
             patch.object(
@@ -172,22 +177,29 @@ class TestConnectWithPerson:
         assert result["status"] == "send_failed"
 
     @pytest.mark.parametrize(
-        ("listed", "status"), [(False, "send_failed"), (True, "connected")]
+        ("after", "listed", "status"),
+        [
+            ({"read": False}, False, "send_failed"),
+            ({"read": False}, True, "connected"),
+            ({"read": True, "connected": True}, False, "connected"),
+        ],
+        ids=["failed-read", "on-the-sent-list", "accepted-meanwhile"],
     )
-    async def test_a_label_connect_needs_evidence_beyond_the_bell(
-        self, mock_page, listed, status
+    async def test_a_props_connect_needs_evidence_beyond_the_bell(
+        self, mock_page, after, listed, status
     ):
-        """Connect found by its label on the redesigned card, then a post-send
-        label read that fails: the card's labelled bell reads as Pending on
-        every profile, so only the sent-invitations list can say it landed."""
+        """Connect found through the page's props on the redesigned card. The
+        card's labelled bell reads as Pending on every profile, so a send
+        lands only with real evidence: the sent-invitations list, or the
+        member already connected (accepted before the re-read, when the sent
+        list no longer has the invitation)."""
         text = "Jane\n\n· 2nd\n\nEngineer\n\nConnect\nMore\nAbout\n"
         actions = _actions(mock_page, _reads(text, text, text))
-        label_reads = iter([{"connect": True, "pending": False, "read": True}])
+        empty = {"connect": False, "pending": False, "connected": False}
+        card_reads = iter([{**empty, "connect": True, "read": True}])
 
         async def labels(_username: str) -> dict[str, bool]:
-            return next(
-                label_reads, {"connect": False, "pending": False, "read": False}
-            )
+            return next(card_reads, {**empty, **after})
 
         with (
             patch.object(

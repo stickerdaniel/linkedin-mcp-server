@@ -1184,7 +1184,7 @@ class ConnectionActions:
         Connect no longer offered is not enough on its own: a top-card read
         that failed, or a More menu that would not open, offers no Connect
         either. Only a pending or accepted invitation is evidence: a Pending
-        control in the page's props or, on a card whose Connect was found
+        control or a network distance of 1 in the page's props or, on a card whose Connect was found
         through its props (``via``), the More menu or the sent-invitations
         list. The structural Pending is evidence only on the card that
         linked Connect to the invite deeplink: the redesigned card has a
@@ -1193,7 +1193,10 @@ class ConnectionActions:
         """
         if await self._connect_still_offered(username, signals, via):
             return False
-        if (await self._read_top_card_actions(username))["pending"]:
+        card = await self._read_top_card_actions(username)
+        # Pending, or already accepted: the member may accept before the
+        # re-read, and then the sent list no longer has the invitation.
+        if card["pending"] or card["connected"]:
             return True
         if via is None:
             return connection.detect_connection_state(signals) in (
