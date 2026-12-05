@@ -109,6 +109,18 @@ def serve_extractor(monkeypatch: pytest.MonkeyPatch) -> Callable[[Any], AsyncMoc
         ),
         (
             "person",
+            "connect_with_person",
+            {"linkedin_username": "alice", "note": "   "},
+            "Note must contain non-whitespace characters",
+        ),
+        (
+            "person",
+            "connect_with_person",
+            {"linkedin_username": "alice", "note": "Hi\x00there"},
+            "Note must not contain control characters",
+        ),
+        (
+            "person",
             "get_sidebar_profiles",
             {"linkedin_username": "/feed/"},
             "not a personal profile",
