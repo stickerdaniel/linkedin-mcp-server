@@ -906,7 +906,7 @@
       "openWorldHint": true,
       "readOnlyHint": true
     },
-    "description": "Search for jobs on LinkedIn.\n\nReturns job_ids that can be passed to get_job_details for full info.\n\nLinkedIn is moving accounts to a redesigned job search, which keeps\nonly the keywords, date_posted, easy_apply and paging. It drops the\nfilters marked \"Classic search only\" and reports them in section_errors\nas filters_dropped. When it drops the location or work type, search\nagain with them in the keywords (\"remote python developer in Lyon\") and\nkeep doing so; words such as \"senior\" or \"internship\" there narrow the\nresults too. Quotes do not make a phrase exact on that search.",
+    "description": "Search for jobs on LinkedIn.\n\nReturns job_ids that can be passed to get_job_details for full info.\n\nLinkedIn is moving accounts to a redesigned job search, which keeps\nthe keywords, date_posted, easy_apply, work_type, paging, and the\nexperience and job-type values not marked \"Classic search only\".\nIt drops the filters marked \"Classic search only\" and reports them\nin section_errors as filters_dropped. When it drops the location,\nsearch again with the place in the keywords (\"python developer in\nLyon\"). Quotes do not make a phrase exact on that search.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -937,7 +937,7 @@
             }
           ],
           "default": null,
-          "description": "Filter by experience level, comma-separated (internship, entry, associate, mid_senior, director, executive). Classic search only."
+          "description": "Filter by experience level, comma-separated (internship, entry, associate, mid_senior, director, executive, senior, manager). entry, senior, manager, director and executive apply on the redesigned search; internship, associate and mid_senior are Classic search only."
         },
         "job_type": {
           "anyOf": [
@@ -949,7 +949,7 @@
             }
           ],
           "default": null,
-          "description": "Filter by job type, comma-separated (full_time, part_time, contract, temporary, volunteer, internship, other). Classic search only."
+          "description": "Filter by job type, comma-separated (full_time, part_time, contract, temporary, volunteer, internship, other). part_time and contract apply on the redesigned search; the others are Classic search only."
         },
         "keywords": {
           "description": "Search keywords (e.g., \"software engineer\", \"data scientist\")",
@@ -1002,7 +1002,7 @@
             }
           ],
           "default": null,
-          "description": "Filter by work type, comma-separated (on_site, remote, hybrid). Classic search only."
+          "description": "Filter by work type, comma-separated (on_site, remote, hybrid)."
         }
       },
       "required": [
