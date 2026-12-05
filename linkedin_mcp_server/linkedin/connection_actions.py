@@ -113,7 +113,8 @@ function findActionRoot(main) {
 # expander before the top-card row in DOM order.
 #
 # The search is scoped to the top card — the first <section> of <main>
-# (falling back to main's first child, then main). Profile pages render
+# (falling back to main's first child, then main), or the section a caller
+# has already identified as the top card. Profile pages render
 # the action row in the top card; feed, "people also viewed", and other
 # widgets live in later sections. Without the scope an unrelated widget
 # elsewhere in main with the same button shape could be misclassified and
@@ -122,14 +123,14 @@ function findActionRoot(main) {
 # Inlined into ACTION_SIGNALS_JS and CLICK_INCOMING_ACCEPT_JS so a
 # single change to the fingerprint propagates to both call sites.
 _FIND_INCOMING_ACTION_ROW_FN_JS = r"""
-function findIncomingActionRow(main) {
+function findIncomingActionRow(main, within) {
   // Visible buttons only: the November 2026 profile repeats the top card's
   // buttons in a hidden sticky header, which would make every row ambiguous
   // (measured live 2026-11-26). The same redesign gave the More button an
   // aria-label; it is still the only one with aria-expanded, and still last.
   const shown = (el) =>
     !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
-  const scope = main.querySelector('section') || main.firstElementChild || main;
+  const scope = within || main.querySelector('section') || main.firstElementChild || main;
   const matches = [];
   for (const expander of scope.querySelectorAll('button[aria-expanded]')) {
     if (!shown(expander)) continue;
@@ -268,40 +269,167 @@ OPEN_MORE_BUTTON_JS = (
 """
 )
 
-# Click Accept on an incoming-request profile. Accept is the FIRST action
-# button in the fingerprinted row — primary actions render first in
-# top-card action rows (Connect/Message lead on other profile states; the
-# inverse of dialogs, where the primary button renders last). Clicking the
-# second button would silently and irreversibly Ignore the request, so the
-# click only fires when the full fingerprint matched, and never on a button
-# whose label says Ignore in a language the guard has a word for (keyed by
-# the page's language). This is the fallback for a page whose
-# labels INCOMING_TOP_CARD_JS cannot read; an English page goes through that.
+# Shared by every program that reads or touches a control.
+_DOM_HELPERS_JS = r"""
+  const isVisible = (el) =>
+    !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
+  const label = (el) => (el.getAttribute('aria-label') || '').trim();
+  const text = (el) => (el.innerText || el.textContent || '').trim().replace(/\s+/g, ' ');
+"""
+
+# Accept and Ignore, told apart without reading a word (measured live
+# 2026-12-05 on the invitation manager and an incoming-request profile).
+#
+# LinkedIn renders both pages on the server and ships, in inline
+# ``__como_rehydration__`` scripts, the props of every control: a button's
+# ``componentkey`` attribute sits in its ``buttonProps``, followed by the
+# triggers its click runs. For Accept and Ignore that is the same server
+# request, ``addaInvitationAction``, carrying ``inviteeActionType``
+# ``InviteeActionType_ACCEPT`` or ``InviteeActionType_IGNORE``: protocol
+# enums, the same in every UI language. ``inviteeAction`` reads that.
+#
+# Rows the manager loads while scrolling arrive through a client request and
+# leave no props in the page. Those are told apart by layout, and only when
+# two independent layout facts agree: Accept is drawn with more emphasis than
+# Ignore (profile: filled primary next to an outlined secondary; manager:
+# outlined secondary next to a bare ghost button), and Accept sits where its
+# surface puts it (first on a profile, last in a manager row). Props that
+# bind a button to anything but one invitation action, or that contradict the
+# layout, refuse the pair: clicking Ignore when Accept is meant cannot be
+# undone, so any doubt clicks nothing. Every click is verified afterwards by
+# the caller.
+_INVITE_HELPERS_JS = r"""
+  let pageData = null;
+  const scriptsOfPage = () => {
+    if (pageData === null) {
+      pageData = [...document.querySelectorAll('script:not([src])')]
+        .map((s) => s.textContent || '');
+    }
+    return pageData;
+  };
+  // 'accept' / 'ignore': the page's props bind this button to that invitation
+  // action. 'other': the page has the button's props, and they bind it to no
+  // single invitation action. null: the page carries no props for it.
+  const inviteeAction = (button) => {
+    const key = button.getAttribute('componentkey');
+    if (!key) return null;
+    const needle = `"componentkey":"${key}"`;
+    const kinds = new Set();
+    let seen = false;
+    for (const t of scriptsOfPage()) {
+      for (let i = t.indexOf(needle); i >= 0; i = t.indexOf(needle, i + needle.length)) {
+        seen = true;
+        // The button's props end where the next button's begin, or where the
+        // payload line ends (an escaped newline inside the pushed string).
+        let end = t.length;
+        for (const stop of ['"buttonProps"', '\\n']) {
+          const j = t.indexOf(stop, i + needle.length);
+          if (j >= 0 && j < end) end = j;
+        }
+        for (const m of t.slice(i, end).matchAll(/InviteeActionType_([A-Z]+)/g)) {
+          kinds.add(m[1]);
+        }
+      }
+    }
+    if (!seen) return null;
+    if (kinds.size !== 1) return 'other';
+    const kind = [...kinds][0];
+    return kind === 'ACCEPT' ? 'accept' : kind === 'IGNORE' ? 'ignore' : 'other';
+  };
+  // How strongly a button is drawn: 2 filled, 1 outlined, 0 bare. LinkedIn
+  // paints either the button or the face inside it (its first child).
+  const alpha = (color) => {
+    const m = (color || '').match(/rgba?\(([^)]*)\)/);
+    if (!m) return 0;
+    const parts = m[1].split(/[\s,/]+/).filter(Boolean);
+    return parts.length > 3 ? parseFloat(parts[3]) : 1;
+  };
+  // The colour a button sits on: its nearest painted ancestor's, or white.
+  const backdrop = (el) => {
+    for (let up = el.parentElement; up; up = up.parentElement) {
+      const color = getComputedStyle(up).backgroundColor;
+      if (alpha(color) >= 0.5) return color;
+    }
+    return 'rgb(255, 255, 255)';
+  };
+  const emphasis = (button) => {
+    let weight = 0;
+    const behind = backdrop(button);
+    for (const el of [button, button.firstElementChild]) {
+      if (!el) continue;
+      const style = getComputedStyle(el);
+      if (alpha(style.backgroundColor) >= 0.5 && style.backgroundColor !== behind) {
+        weight = Math.max(weight, 2);
+      } else if (
+        (parseFloat(style.borderTopWidth) > 0 && style.borderTopStyle !== 'none' &&
+          alpha(style.borderTopColor) > 0) ||
+        (style.boxShadow && style.boxShadow !== 'none')
+      ) {
+        weight = Math.max(weight, 1);
+      }
+    }
+    return weight;
+  };
+  // The shown buttons of a row that act on the invitation: not a menu opener,
+  // not the "see more" of the invitation's note.
+  const actionButtons = (container) =>
+    [...container.querySelectorAll('button')].filter((b) =>
+      isVisible(b) &&
+      !b.hasAttribute('aria-expanded') &&
+      !b.closest('[data-testid="expandable-text-box"]')
+    );
+  // A row's two invitation buttons as { accept, ignore, by }, or null.
+  // ``acceptAt`` is where the surface's layout puts Accept: 0 or 1.
+  const tellApart = (buttons, acceptAt) => {
+    if (buttons.length !== 2) return null;
+    const kinds = buttons.map(inviteeAction);
+    if (kinds.includes('other')) return null;
+    if (kinds[0] && kinds[1]) {
+      const a = kinds.indexOf('accept');
+      const i = kinds.indexOf('ignore');
+      return a >= 0 && i >= 0
+        ? { accept: buttons[a], ignore: buttons[i], by: 'page_data' }
+        : null;
+    }
+    const ignoreAt = 1 - acceptAt;
+    if (emphasis(buttons[acceptAt]) <= emphasis(buttons[ignoreAt])) return null;
+    if (kinds[acceptAt] === 'ignore' || kinds[ignoreAt] === 'accept') return null;
+    return { accept: buttons[acceptAt], ignore: buttons[ignoreAt], by: 'layout' };
+  };
+  // The /in/ identifier a link points at, percent-decoded, or null.
+  const slugOf = (href) => {
+    if (!href) return null;
+    let path = href;
+    try { path = new URL(href, location.href).pathname; } catch (e) {}
+    const m = path.match(/^\/in\/([^/?#]+)/);
+    if (!m) return null;
+    try { return decodeURIComponent(m[1]); } catch (e) { return m[1]; }
+  };
+  const isUser = (href, username) =>
+    (slugOf(href) || '').toLowerCase() === username.toLowerCase();
+  const named = (el) => label(el) || text(el);
+"""
+
+# Click Accept on an incoming-request profile whose top card matches the
+# structural fingerprint (``findIncomingActionRow``): Accept, Ignore and More.
+# The row's two action buttons are told apart by ``tellApart``, never by their
+# position alone: clicking the other one would silently and irreversibly
+# Ignore the request. Returns true iff Accept was clicked; the caller verifies.
 CLICK_INCOMING_ACCEPT_JS = (
     r"""
 (() => {
 """
     + _FIND_INCOMING_ACTION_ROW_FN_JS
+    + _DOM_HELPERS_JS
+    + _INVITE_HELPERS_JS
     + r"""
   const main = document.querySelector('main');
   if (!main) return false;
   const row = findIncomingActionRow(main);
   if (!row) return false;
-  const shown = (el) =>
-    !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
-  const target = [...row.querySelectorAll('button')].filter(
-    (b) => shown(b) && !b.hasAttribute('aria-expanded')
-  )[0];
-  if (!target) return false;
-  // A guard, never a reason to click: where the page's language has an
-  // Ignore word, a first button that says it is refused. Other languages
-  // keep the structural answer this fallback has always given.
-  const IGNORE_WORDS = { en: /^\s*Ignore\b/i };
-  const pageLanguage = (document.documentElement.lang || '').toLowerCase().split('-')[0];
-  const ignoreWord = IGNORE_WORDS[pageLanguage];
-  const said = `${target.getAttribute('aria-label') || ''} ${target.innerText || ''}`;
-  if (ignoreWord && ignoreWord.test(said)) return false;
-  target.click();
+  const pair = tellApart(actionButtons(row), 0);
+  if (!pair) return false;
+  pair.accept.click();
   return true;
 })
 """
@@ -316,18 +444,13 @@ CLICK_INCOMING_ACCEPT_JS = (
 # therefore never see an invite anchor, read the labeled Connect anchor as
 # Pending, and read a 1st-degree card with an "Add note" button as
 # follow-only. These two probes read the labels of the Connect / Pending /
-# Remove connection controls to settle those cases. They are English-only on
-# purpose: a non-English label matches nothing and leaves the structural
-# answer standing, so they can only widen what the write gate accepts when
-# the label says Connect, never fire on another control.
-_LABEL_HELPERS_JS = r"""
-  const isVisible = (el) =>
-    !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
-  const label = (el) => (el.getAttribute('aria-label') || '').trim();
-  const text = (el) => (el.innerText || el.textContent || '').trim().replace(/\s+/g, ' ');
-  // Text is the only signal for these controls, so their words come from a
-  // table keyed by the page's language. A language without an entry matches
-  // nothing: the structural answer stands and nothing is clicked.
+# Remove connection controls to settle those cases, from a table keyed by the
+# page's language. A language without an entry matches nothing and leaves the
+# structural answer standing, so they can only widen what the write gate
+# accepts when the label says Connect, never fire on another control.
+_LABEL_HELPERS_JS = (
+    _DOM_HELPERS_JS
+    + r"""
   const LABEL_WORDS = {
     en: {
       connectLabel: /^Invite .+ to connect$/i,
@@ -336,10 +459,6 @@ _LABEL_HELPERS_JS = r"""
       pendingText: 'Pending',
       withdrawLabel: /withdraw invitation/i,
       removeConnection: 'Remove connection',
-      acceptLabel: /^Accept\b/i,
-      acceptText: 'Accept',
-      ignoreLabel: /^Ignore\b/i,
-      ignoreText: 'Ignore',
     },
   };
   const pageLanguage = (document.documentElement.lang || '').toLowerCase().split('-')[0];
@@ -359,6 +478,7 @@ _LABEL_HELPERS_JS = r"""
     return decoded.toLowerCase().includes(`/in/${username.toLowerCase()}`);
   };
 """
+)
 
 # Top card only: the first <section> of <main> (the same scope the
 # incoming-request fingerprint uses), visible controls only, so the hidden
@@ -423,64 +543,28 @@ MENU_LABELS_JS = (
 
 
 # Incoming invitations (measured live 2026-11-26). A profile with an incoming
-# invitation shows Accept and Ignore in its top card, labelled
-# "Accept NAME's request to connect" / "Ignore NAME's request to connect",
-# next to a More button that now carries an aria-label too, so the structural
-# fingerprint above stopped matching and the profile read as Pending. The
-# received-invitations manager lists one row per invitation
+# invitation shows Accept and Ignore in its top card, next to a More button.
+# The received-invitations manager lists one row per invitation
 # (``[role="listitem"][componentkey^="urn:li:invitation:"]``) with the
-# sender's /in/ link, "Ignore an invitation to connect from NAME" first and
-# "Accept NAME's invitation" second. Both surfaces are told apart by the
-# labels below, read the same way as TOP_CARD_LABELS_JS: English only, so
-# another locale matches nothing and nothing is clicked. Accept and Ignore are
-# never told apart by position, because the two surfaces order them oppositely.
-_INVITE_HELPERS_JS = r"""
-  const isAccept = (el) => !!words &&
-    (words.acceptLabel.test(label(el)) || text(el) === words.acceptText);
-  const isIgnore = (el) => !!words &&
-    (words.ignoreLabel.test(label(el)) || text(el) === words.ignoreText);
-  // The /in/ identifier a link points at, percent-decoded, or null.
-  const slugOf = (href) => {
-    if (!href) return null;
-    let path = href;
-    try { path = new URL(href, location.href).pathname; } catch (e) {}
-    const m = path.match(/^\/in\/([^/?#]+)/);
-    if (!m) return null;
-    try { return decodeURIComponent(m[1]); } catch (e) { return m[1]; }
-  };
-  const isUser = (href, username) =>
-    (slugOf(href) || '').toLowerCase() === username.toLowerCase();
-  // The smallest ancestor of an Accept button that also holds an Ignore, as
-  // long as it holds exactly one of each: one invitation's own pair.
-  const pairOf = (accept, stop) => {
-    let el = accept.parentElement;
-    while (el && el !== stop) {
-      const buttons = [...el.querySelectorAll('button')];
-      const ignores = buttons.filter(isIgnore);
-      if (ignores.length) {
-        const accepts = buttons.filter(isAccept);
-        return accepts.length === 1 && ignores.length === 1
-          ? { accept, ignore: ignores[0], row: el }
-          : null;
-      }
-      el = el.parentElement;
-    }
-    return null;
-  };
-  const named = (el) => label(el) || text(el);
-"""
-
+# sender's /in/ link, Ignore first and Accept second. Which button is which is
+# decided by ``tellApart`` above, never by a label.
+#
 # The Accept / Ignore pair in a profile's top card, and optionally a click on
 # one of them. The top card is the section holding this member's contact-info
-# link (a URL pattern); without one, main's first section as before, and then
-# only a single visible pair counts. The top card repeats its buttons in a
-# hidden sticky header: both copies act on the same invitation, and the
-# visible one is preferred.
+# link (a URL pattern); without one, main's first section as before. The pair
+# is a shown button the page's props bind to Accept and one bound to Ignore.
+# The top card repeats both in a sticky header; every copy acts on the same
+# invitation, so in a card placed by its contact-info link the first shown
+# copy of each is used (a hidden one only when none is shown), and elsewhere
+# exactly one shown pair must exist.
+# A top card without such props falls back to the structural fingerprint.
+# ``found`` says the card offers an invitation at all, usable or not.
 INCOMING_TOP_CARD_JS = (
     r"""
 ((args) => {
 """
-    + _LABEL_HELPERS_JS
+    + _FIND_INCOMING_ACTION_ROW_FN_JS
+    + _DOM_HELPERS_JS
     + _INVITE_HELPERS_JS
     + r"""
   const main = document.querySelector('main');
@@ -489,25 +573,37 @@ INCOMING_TOP_CARD_JS = (
     .find((a) => isUser(a.getAttribute('href'), args.username));
   const scope = (contact && contact.closest('section')) ||
     main.querySelector('section') || main.firstElementChild || main;
-  const pairs = [];
-  for (const b of scope.querySelectorAll('button')) {
-    if (!isAccept(b)) continue;
-    const pair = pairOf(b, scope.parentElement);
-    if (pair) pairs.push(pair);
-  }
-  const visible = pairs.filter((p) => isVisible(p.accept) && isVisible(p.ignore));
+  const bound = [...scope.querySelectorAll('button')]
+    .map((b) => ({ b, kind: inviteeAction(b) }))
+    .filter((x) => x.kind === 'accept' || x.kind === 'ignore');
+  const shown = bound.filter((x) => isVisible(x.b));
+  const pool = shown.length || !contact ? shown : bound;
+  const accepts = pool.filter((x) => x.kind === 'accept');
+  const ignores = pool.filter((x) => x.kind === 'ignore');
   let chosen = null;
-  if (contact) chosen = visible[0] || pairs[0] || null;
-  else if (visible.length === 1) chosen = visible[0];
+  let row = null;
+  // Every copy in this member's own top card acts on the same invitation, so
+  // the first of each will do there; elsewhere only a single pair counts.
+  const single = accepts.length === 1 && ignores.length === 1;
+  if (accepts.length && ignores.length && (single || contact)) {
+    chosen = { accept: accepts[0].b, ignore: ignores[0].b, by: 'page_data' };
+  } else if (!bound.length) {
+    row = findIncomingActionRow(main, scope);
+    if (row) chosen = tellApart(actionButtons(row), 0);
+  }
   let clicked = false;
   if (chosen && (args.click === 'accept' || args.click === 'ignore')) {
     (args.click === 'accept' ? chosen.accept : chosen.ignore).click();
     clicked = true;
   }
+  // A fingerprint row whose buttons the page's props bind to something else
+  // (Follow, Message) is not an invitation.
+  const offered = !!row && !actionButtons(row).some((b) => inviteeAction(b) === 'other');
   return {
-    found: pairs.length > 0,
+    found: bound.length > 0 || offered,
     usable: !!chosen,
     clicked,
+    by: chosen ? chosen.by : '',
     accept: chosen ? named(chosen.accept) : '',
     ignore: chosen ? named(chosen.ignore) : '',
   };
@@ -557,7 +653,7 @@ RECEIVED_ROWS_JS = (
     r"""
 (() => {
 """
-    + _LABEL_HELPERS_JS
+    + _DOM_HELPERS_JS
     + _INVITE_HELPERS_JS
     + r"""
   const rows = [...document.querySelectorAll('"""
@@ -586,7 +682,6 @@ RECEIVED_ROWS_JS = (
         .replace(/ *\n */g, '\n')
         .trim();
     }
-    const buttons = [...box.querySelectorAll('button')];
     return {
       urn: row.getAttribute('componentkey') || '',
       href: profile ? profile.href : anchors[0] ? anchors[0].href : '',
@@ -595,8 +690,6 @@ RECEIVED_ROWS_JS = (
       headline: headline ? text(headline) : '',
       mutual: mutual ? text(mutual) : '',
       message,
-      canAccept: buttons.some(isAccept),
-      canIgnore: buttons.some(isIgnore),
     };
   });
   const all = document.querySelector('main a[href*="/invitation-manager/received/ALL"]');
@@ -609,12 +702,13 @@ RECEIVED_ROWS_JS = (
 
 # One member's row in the invitation manager, and optionally a click on its
 # Accept or Ignore. The row is matched by the exact /in/ identifier of its
-# link, and it must hold exactly one Accept and one Ignore.
+# link, and its two action buttons must be told apart (``tellApart``; the
+# manager puts Accept last).
 RECEIVED_ROW_ACTION_JS = (
     r"""
 ((args) => {
 """
-    + _LABEL_HELPERS_JS
+    + _DOM_HELPERS_JS
     + _INVITE_HELPERS_JS
     + r"""
   const rows = [...document.querySelectorAll('"""
@@ -625,13 +719,11 @@ RECEIVED_ROW_ACTION_JS = (
   );
   if (!row) return { found: false, usable: false, clicked: false, rows: rows.length };
   const box = row.closest('[componentkey^="invitation_manager_row_"]') || row;
-  const buttons = [...box.querySelectorAll('button')];
-  const accepts = buttons.filter(isAccept);
-  const ignores = buttons.filter(isIgnore);
-  const usable = accepts.length === 1 && ignores.length === 1;
+  const pair = tellApart(actionButtons(box), 1);
+  const usable = !!pair;
   let clicked = false;
   if (usable && (args.click === 'accept' || args.click === 'ignore')) {
-    const target = args.click === 'accept' ? accepts[0] : ignores[0];
+    const target = args.click === 'accept' ? pair.accept : pair.ignore;
     target.scrollIntoView({ block: 'center' });
     target.click();
     clicked = true;
@@ -640,8 +732,9 @@ RECEIVED_ROW_ACTION_JS = (
     found: true,
     usable,
     clicked,
-    accept: usable ? named(accepts[0]) : '',
-    ignore: usable ? named(ignores[0]) : '',
+    by: usable ? pair.by : '',
+    accept: usable ? named(pair.accept) : '',
+    ignore: usable ? named(pair.ignore) : '',
     rows: rows.length,
   };
 })
@@ -679,9 +772,11 @@ COUNT_RECEIVED_JS = (
 class InvitationButtons:
     """One incoming invitation's Accept / Ignore pair as a page shows it.
 
-    ``found``: the pair is there. ``usable``: exactly one Accept and one
-    Ignore, so which is which is known. ``clicked``: the requested one was
-    clicked. ``accept`` / ``ignore``: their labels. ``complete``: False when
+    ``found``: the pair is there. ``usable``: which is which is known.
+    ``by``: what told them apart, ``"page_data"`` (the page's own props) or
+    ``"layout"`` (emphasis and position agreeing). ``clicked``: the requested
+    one was clicked. ``accept`` / ``ignore``: their labels, for display only.
+    ``complete``: False when
     a search of the invitation manager ran out of time before its end.
     ``read``: the page answered at all; an unread page is not one without
     an invitation.
@@ -690,6 +785,7 @@ class InvitationButtons:
     found: bool = False
     usable: bool = False
     clicked: bool = False
+    by: str = ""
     accept: str = ""
     ignore: str = ""
     complete: bool = True
@@ -703,6 +799,7 @@ class InvitationButtons:
             found=bool(data.get("found")),
             usable=bool(data.get("usable")),
             clicked=bool(data.get("clicked")),
+            by=str(data.get("by") or ""),
             accept=str(data.get("accept") or ""),
             ignore=str(data.get("ignore") or ""),
         )
@@ -763,6 +860,11 @@ ReadMainProfile = Callable[[str], Awaitable[dict[str, Any]]]
 # pattern and so locale-independent. It shows the most recent invitations, so
 # an older outstanding one can be missed; a miss keeps the prior state.
 SENT_INVITATIONS_URL = "https://www.linkedin.com/mynetwork/invitation-manager/sent/"
+# The connections list, newest first, links every connection card to the
+# member's ``/in/{username}/`` profile (measured live 2026-12-05): the same
+# URL-pattern lookup confirms an accepted invitation in any UI language, where
+# the More menu's "Remove connection" can only be read in English.
+CONNECTIONS_URL = "https://www.linkedin.com/mynetwork/invite-connect/connections/"
 _SENT_INVITATION_ANCHOR_SELECTOR = 'main a[href*="/in/"]'
 INVITATION_PENDING_JS = r"""
 ((username) => {
@@ -1058,12 +1160,12 @@ class ConnectionActions:
         """Click Accept on an incoming-request profile, locale-independently.
 
         Delegates to ``CLICK_INCOMING_ACCEPT_JS``: the click fires only
-        when the full incoming-row fingerprint matches, and it targets the
-        FIRST labeled button (Accept renders before Ignore — primary
-        actions lead in top-card rows). Clicking the second button would
-        silently and irreversibly Ignore the request; the strict
-        fingerprint plus the caller's verify-after-click are the
-        mitigations. Returns True iff the click landed.
+        when the full incoming-row fingerprint matches and its two action
+        buttons are told apart without words (the page's props, or emphasis
+        and position agreeing). Clicking the other button would silently and
+        irreversibly Ignore the request; the strict fingerprint, the refusal
+        on any doubt and the caller's verify-after-click are the mitigations.
+        Returns True iff the click landed.
         """
         try:
             return bool(await self._session.run_on_linkedin(CLICK_INCOMING_ACCEPT_JS))
@@ -1082,8 +1184,17 @@ class ConnectionActions:
         Pending control sits in the More menu. Any failure to read the page
         reports False so the caller keeps its structural answer.
         """
+        return await self._page_lists_member(SENT_INVITATIONS_URL, username)
+
+    async def _listed_as_connection(self, username: str) -> bool:
+        """Whether the connections list links to ``username``; False on any
+        failure to read it."""
+        return await self._page_lists_member(CONNECTIONS_URL, username)
+
+    async def _page_lists_member(self, url: str, username: str) -> bool:
+        """Open a member list and report whether it links to ``username``."""
         try:
-            await self._navigator._navigate_to_page(SENT_INVITATIONS_URL)
+            await self._navigator._navigate_to_page(url)
             try:
                 await self._session.page.wait_for_selector(
                     _SENT_INVITATION_ANCHOR_SELECTOR, timeout=5000
@@ -1096,7 +1207,7 @@ class ConnectionActions:
         except OffLinkedInLandingError:
             raise
         except Exception:
-            logger.debug("Sent-invitations check failed", exc_info=True)
+            logger.debug("Member list check failed: %s", url, exc_info=True)
             return False
 
     async def _incoming_on_top_card(
@@ -1228,13 +1339,14 @@ class ConnectionActions:
     ) -> dict[str, Any]:
         """Accept ``username``'s invitation and verify the connection.
 
-        On the profile's top card first: Accept found by its label, or the
-        structural fingerprint when the labels cannot be read. A labelled pair
-        that cannot be told apart is accepted in the invitation manager
+        On the profile's top card first (see ``INCOMING_TOP_CARD_JS``), or the
+        structural fingerprint when the card carries no props for its buttons.
+        A pair that cannot be told apart is accepted in the invitation manager
         instead; a fingerprint click that fails is reported, and nothing else
-        is tried, as before the redesign. Verified by re-reading the profile: the
-        Accept / Ignore pair has gone and the card shows a 1st-degree
-        connection (see ``_is_connected``).
+        is tried, as before the redesign. Verified by re-reading the profile:
+        the Accept / Ignore pair has gone and the card shows a 1st-degree
+        connection (see ``_is_connected``), or, when the card cannot say so,
+        the connections list links to the member.
         """
         probe = await self._incoming_on_top_card(username, click="accept")
         accepted_via = None
@@ -1266,6 +1378,7 @@ class ConnectionActions:
         # re-read can still render the old top card (observed live
         # 2026-06-11), so the check settles for a few seconds.
         verified_text = ""
+        pair_gone = False
         for attempt in range(2):
             if attempt:
                 await asyncio.sleep(3.0)
@@ -1274,6 +1387,7 @@ class ConnectionActions:
             again = await self._incoming_on_top_card(username)
             if not again.read or again.found:
                 continue
+            pair_gone = True
             if await self._is_connected(username):
                 # No profile text here: LinkedIn keeps rendering the old degree
                 # ("2nd") in it for a while after the card itself has changed
@@ -1286,6 +1400,18 @@ class ConnectionActions:
                 )
                 result["accepted_via"] = accepted_via
                 return result
+        # The redesigned card says "1st degree" structurally on no profile, and
+        # "Remove connection" is read in English only: the connections list is
+        # the check that holds in every language.
+        if pair_gone and await self._listed_as_connection(username):
+            result = _connection_result(
+                url,
+                "accepted",
+                "Connection request accepted: the Accept button is gone and "
+                "the member is in your connections list.",
+            )
+            result["accepted_via"] = accepted_via
+            return result
         return _connection_result(
             url,
             "send_failed",

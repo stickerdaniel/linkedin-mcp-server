@@ -1153,8 +1153,6 @@ def _received_row(n: int) -> dict[str, Any]:
         "headline": "Engineer",
         "mutual": "",
         "message": "",
-        "canAccept": True,
-        "canIgnore": True,
     }
 
 

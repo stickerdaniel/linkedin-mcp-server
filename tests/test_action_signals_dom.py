@@ -21,8 +21,8 @@ this file checks extraction JS rather than the browser, and
 ``test_browser_identity.py`` is the one that has to fail instead.
 
 Fixture structure mirrors the live DOM dumps of two incoming-request
-profiles (2026-06-11): three buttons sharing one parent, Accept and Ignore
-carrying aria-label, More carrying aria-expanded without aria-label, plus
+profiles (2026-06-11): three buttons sharing one parent, Accept (filled) and
+Ignore (outlined) carrying aria-label, More carrying aria-expanded, plus
 sidebar cards with labeled compose anchors and other-user invite anchors.
 Every control row sits in a container of its own inside its section, the way
 LinkedIn renders them, so the walk that fingerprints the row actually
@@ -189,13 +189,22 @@ Build = Callable[[Labels], str]
 # feed widgets live in later sections and must never match.
 
 
-def incoming_action_row(labels: Labels) -> str:
+#: Accept is drawn filled and Ignore outlined, on every profile and in every
+#: language (measured 2026-12-05). Without the page's props for the buttons,
+#: that emphasis agreeing with Accept coming first is what tells them apart.
+FILLED = "background: #0a66c2; color: #fff"
+OUTLINED = "background: transparent; box-shadow: inset 0 0 0 1px #0a66c2"
+
+
+def incoming_action_row(
+    labels: Labels, first: str = FILLED, second: str = OUTLINED
+) -> str:
     return f"""
   <div class="actions">
-    <button type="button" aria-label="{labels.accept}"
+    <button type="button" aria-label="{labels.accept}" style="{first}"
       onclick="document.body.setAttribute('data-clicked','first-labeled')"
       >{labels.accept}</button>
-    <button type="button" aria-label="{labels.ignore}"
+    <button type="button" aria-label="{labels.ignore}" style="{second}"
       onclick="document.body.setAttribute('data-clicked','second-labeled')"
       >{labels.ignore}</button>
     <button type="button" aria-expanded="false">{labels.more}</button>
@@ -569,6 +578,31 @@ class TestActionChoiceIsStructural:
             dom_page,
             _both(incoming_top_card, sidebar_section),
             (True, "first-labeled"),
+            lambda page, html: _click(page, html, CLICK_INCOMING_ACCEPT_JS),
+        )
+
+    @pytest.mark.parametrize(
+        ("first", "second"),
+        [(OUTLINED, OUTLINED), (OUTLINED, FILLED), ("", "")],
+        ids=["same-emphasis", "second-emphasized", "unstyled"],
+    )
+    async def test_accept_is_not_clicked_when_emphasis_does_not_agree(
+        self, dom_page, first, second
+    ):
+        # Position alone never decides: with no props for the buttons, the
+        # first one must also be the emphasized one.
+        def card(labels: Labels) -> str:
+            return f"""
+<section class="topcard">
+  <h1>Eric Langlouis</h1>
+  {incoming_action_row(labels, first, second)}
+</section>
+"""
+
+        await _in_every_locale(
+            dom_page,
+            card,
+            (False, None),
             lambda page, html: _click(page, html, CLICK_INCOMING_ACCEPT_JS),
         )
 

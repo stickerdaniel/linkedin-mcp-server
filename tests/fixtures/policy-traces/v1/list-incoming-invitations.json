@@ -68,7 +68,7 @@
       "call": "list_incoming_invitations",
       "kind": "evaluate",
       "operation": "received_invitation_list",
-      "program_digest": "6eff6bf28b84"
+      "program_digest": "a1d41a156b46"
     },
     {
       "arg": null,
@@ -95,7 +95,7 @@
       "call": "list_incoming_invitations",
       "kind": "evaluate",
       "operation": "received_invitation_list",
-      "program_digest": "6eff6bf28b84"
+      "program_digest": "a1d41a156b46"
     }
   ],
   "result": {

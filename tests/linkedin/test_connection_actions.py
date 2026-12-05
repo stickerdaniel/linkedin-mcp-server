@@ -20,7 +20,10 @@ import pytest
 from patchright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from linkedin_mcp_server.linkedin.connection import ActionSignals
-from linkedin_mcp_server.linkedin.connection_actions import ConnectionActions
+from linkedin_mcp_server.linkedin.connection_actions import (
+    ConnectionActions,
+    InvitationButtons,
+)
 from linkedin_mcp_server.linkedin.navigation import PageNavigator
 from linkedin_mcp_server.linkedin.session import PageSession
 
@@ -749,8 +752,14 @@ class TestConnectWithPerson:
         mock_nav.assert_not_awaited()
         mock_page.locator.assert_not_called()
 
-    async def test_incoming_request_send_failed_when_no_first_degree(self, mock_page):
-        """Accept clicked but profile never transitions to 1st-degree."""
+    @pytest.mark.parametrize(
+        ("listed", "status"), [(False, "send_failed"), (True, "accepted")]
+    )
+    async def test_incoming_request_without_first_degree_on_the_card(
+        self, mock_page, listed, status
+    ):
+        """Accept clicked but the card never shows 1st-degree: only the
+        connections list listing the member makes it accepted."""
         pre = "Eric\n\n· 2.\n\nAachen\n\nAnnehmen\nIgnorieren\nMehr\nInfo\n"
         actions = _actions(mock_page, _reads(pre, pre, pre))
 
@@ -767,6 +776,21 @@ class TestConnectWithPerson:
                 new_callable=AsyncMock,
                 return_value=True,
             ),
+            patch.object(
+                actions,
+                "_incoming_on_top_card",
+                new_callable=AsyncMock,
+                return_value=InvitationButtons(),
+            ),
+            patch.object(
+                actions, "_is_connected", new_callable=AsyncMock, return_value=False
+            ),
+            patch.object(
+                actions,
+                "_listed_as_connection",
+                new_callable=AsyncMock,
+                return_value=listed,
+            ) as mock_listed,
             patch(
                 "linkedin_mcp_server.linkedin.connection_actions.asyncio.sleep",
                 new_callable=AsyncMock,
@@ -774,7 +798,8 @@ class TestConnectWithPerson:
         ):
             result = await actions.connect_with_person("testuser")
 
-        assert result["status"] == "send_failed"
+        assert result["status"] == status
+        mock_listed.assert_awaited_once_with("testuser")
 
     async def test_incoming_request_accepted_on_settle_retry(self, mock_page):
         """The first post-click read still renders the old top card;
