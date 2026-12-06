@@ -94,6 +94,14 @@
       "timeout_ms": 5000
     },
     {
+      "actual_scrolls": 2,
+      "call": "extract_page",
+      "kind": "boundary.scroll_body",
+      "max_scrolls": 1,
+      "pause_time": 0.5,
+      "section": "section"
+    },
+    {
       "call": "extract_page",
       "kind": "locator.create",
       "locator": "show_more",

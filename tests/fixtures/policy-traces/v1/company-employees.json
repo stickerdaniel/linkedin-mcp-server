@@ -82,6 +82,13 @@
       "timeout_ms": 5000
     },
     {
+      "actual_scrolls": 2,
+      "call": "get_company_employees",
+      "kind": "boundary.scroll_body",
+      "max_scrolls": 1,
+      "pause_time": 0.5
+    },
+    {
       "call": "get_company_employees",
       "kind": "locator.create",
       "locator": "show_more",

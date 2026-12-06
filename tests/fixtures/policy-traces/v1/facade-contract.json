@@ -252,7 +252,7 @@
             "max_scrolls": {
               "anyOf": [
                 {
-                  "maximum": 50,
+                  "maximum": 20,
                   "minimum": 1,
                   "type": "integer"
                 },
@@ -261,7 +261,7 @@
                 }
               ],
               "default": null,
-              "description": "Maximum \"Show more results\" clicks, and scroll-to-bottom\niterations, to load more of the employee list. Default (None)\nuses 5. Increase to read further down a large company's list."
+              "description": "Maximum \"Show more results\" clicks, and scroll-to-bottom\niterations, to load more of the employee list (1-20). Default\n(None) uses 5. Each click can take a few seconds, so the cap\nkeeps the call inside its timeout. When the cap ends the read\nfirst, section_errors[\"employees\"] says the list is incomplete."
             }
           },
           "required": [

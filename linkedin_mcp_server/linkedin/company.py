@@ -166,6 +166,10 @@ class CompanyReader:
             sections["employees"] = extracted.text
             if extracted.references:
                 references["employees"] = extracted.references
+            # Text with an error is a list cut off before its end: keep both,
+            # so the caller can tell.
+            if extracted.error:
+                section_errors["employees"] = extracted.error
         elif extracted.text == RATE_LIMITED_SECTION_TEXT:
             section_errors["employees"] = rate_limited_section_error()
         elif extracted.error:

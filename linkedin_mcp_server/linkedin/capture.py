@@ -581,9 +581,15 @@ class SectionCapture:
 
         # Detail pages and the company /people/ listing (issue #1077) both
         # grow through a "Show more" button at the end of the list.
+        pager_error: dict[str, str] | None = None
         if plan.mode & (CaptureMode.DETAILS | CaptureMode.COMPANY_PEOPLE):
+            people = CaptureMode.COMPANY_PEOPLE in plan.mode
             max_clicks = plan.max_scrolls if plan.max_scrolls is not None else 5
             for i in range(max_clicks):
+                if people:
+                    # The people pager renders at the end of the list, so the
+                    # page is at its end before each look.
+                    await self._session.scroll_body(pause_time=0.5, max_scrolls=1)
                 button = self._session.page.locator("main button").filter(
                     has_text=self._detail_text.expansion_button_pattern
                 )
@@ -591,7 +597,9 @@ class SectionCapture:
                     if await button.count() == 0:
                         logger.debug("No 'Show more' button after %d clicks", i)
                         break
-                    target = button.first
+                    # The people pager follows the list, so it is the last
+                    # match in <main>.
+                    target = button.last if people else button.first
                     if not await target.is_visible():
                         break
                     async with linkedin_element(target, timeout=2000) as button:
@@ -606,6 +614,9 @@ class SectionCapture:
                 except Exception as e:
                     logger.debug("Show more click failed: %s", e)
                     break
+            else:
+                if people:
+                    pager_error = await self._pager_outlasted(max_clicks)
 
         # Some lists (the skills details page, issue #590) have no "Show more"
         # pager and ignore window.scrollTo: they append the next batch only on a
@@ -653,9 +664,10 @@ class SectionCapture:
             references = append_permalink_references(
                 references, captured, context=section_name
             )
-        if wheel_error is not None:
+        list_error = wheel_error or pager_error
+        if list_error is not None:
             return ExtractedSection(
-                text=cleaned, references=references, error=wheel_error
+                text=cleaned, references=references, error=list_error
             )
         if not settled:
             return ExtractedSection(
@@ -664,6 +676,30 @@ class SectionCapture:
                 error=unsettled_page_section_error(_SETTLE_CAP),
             )
         return ExtractedSection(text=cleaned, references=references)
+
+    async def _pager_outlasted(self, clicks: int) -> dict[str, str] | None:
+        """The ``list_incomplete`` error when the pager outlasted the click budget.
+
+        Returns None once the pager is gone. A pager still shown after the
+        last click means the list holds more than the read loaded.
+        """
+        await self._session.scroll_body(pause_time=0.5, max_scrolls=1)
+        button = self._session.page.locator("main button").filter(
+            has_text=self._detail_text.expansion_button_pattern
+        )
+        try:
+            if await button.count() == 0:
+                return None
+        except OffLinkedInLandingError:
+            raise
+        except Exception as e:
+            logger.debug("Show more check failed: %s", e)
+            return None
+        logger.warning("Show more pager still shown after %d clicks", clicks)
+        return list_incomplete_section_error(
+            f'The read reached its limit of {clicks} "Show more" clicks before '
+            "the list showed its end; a higher max_scrolls may return more."
+        )
 
     async def _wheel_load(self, max_scrolls: int | None) -> dict[str, str] | None:
         """Wheel over the page until the text in ``<main>`` stops growing.
