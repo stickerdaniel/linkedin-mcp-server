@@ -113,7 +113,7 @@
       "call": "extract_page",
       "kind": "locator.derive",
       "locator": "show_more.filtered",
-      "operation": "filter:^Show (more|all)\\b/re.IGNORECASE|re.UNICODE",
+      "operation": "filter:^Show more results\\b/re.IGNORECASE|re.UNICODE",
       "parent": "show_more",
       "section": "section"
     },

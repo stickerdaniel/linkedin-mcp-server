@@ -147,7 +147,9 @@ class CompanyReader:
         """List employees at a company from the /people/ page.
 
         Returns:
-            {url, sections: {employees: text}, references: {employees: [...]}}
+            {url, sections: {employees: text}, references: {employees: [...]}},
+            plus section_errors: {employees: ...} when the list was cut off
+            before its end (kept beside the text) or could not be read.
         """
         company_name = normalize_company_identifier(company_name)
         url = company_page_url(company_name, "/people/")

@@ -253,14 +253,11 @@ def _root(text: str, references: list[dict[str, str]] | None = None) -> dict[str
 
 
 def _script_absent_show_more(page: ScriptedPage) -> None:
-    """Script a "Show more" pager the list does not show.
-
-    Detail pages and the company /people/ listing look for it before reading.
-    """
+    """Script a company /people/ "Show more results" pager the list does not show."""
     page.declare_locator("main button", "show_more")
     page.declare_derived(
         "show_more",
-        "filter:^Show (more|all)\\b/re.IGNORECASE|re.UNICODE",
+        "filter:^Show more results\\b/re.IGNORECASE|re.UNICODE",
         "show_more.filtered",
     )
     page.script("show_more.filtered.count", 0)
