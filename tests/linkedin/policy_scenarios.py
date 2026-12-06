@@ -252,12 +252,32 @@ def _root(text: str, references: list[dict[str, str]] | None = None) -> dict[str
     }
 
 
+def _script_absent_show_more(page: ScriptedPage) -> None:
+    """Script a "Show more" pager the list does not show.
+
+    Detail pages and the company /people/ listing look for it before reading.
+    """
+    page.declare_locator("main button", "show_more")
+    page.declare_derived(
+        "show_more",
+        "filter:^Show (more|all)\\b/re.IGNORECASE|re.UNICODE",
+        "show_more.filtered",
+    )
+    page.script("show_more.filtered.count", 0)
+
+
 async def _generic_capture_scenario(
-    name: str, url: str, *, max_scrolls: int | None = None
+    name: str,
+    url: str,
+    *,
+    max_scrolls: int | None = None,
+    show_more_pager: bool = False,
 ) -> dict[str, Any]:
     recorder = TraceRecorder(name, _COMMON_ALLOWED)
     clock = FakeClock(recorder)
     page = _page(recorder).script("evaluate:root_content", _root("Policy content"))
+    if show_more_pager:
+        _script_absent_show_more(page)
     extractor = _extractor(page)
     async with boundaries(recorder, clock):
         with recorder.context("extract_page", "section"):
@@ -968,6 +988,8 @@ async def _single_capture_facade_scenario(method: str) -> dict[str, Any]:
     # facades accept any text.
     text = "About the job\nResult content" if method == "read_job" else "Result content"
     page = _page(recorder).script("evaluate:root_content", _root(text))
+    if method == "get_company_employees":
+        _script_absent_show_more(page)
     extractor = _extractor(page)
     arguments: dict[str, Any]
     async with boundaries(recorder, clock):
@@ -1384,6 +1406,7 @@ async def build_policy_traces() -> dict[str, dict[str, Any]]:
         "generic-company-people.json": await _generic_capture_scenario(
             "extract_page__company_people",
             "https://www.linkedin.com/company/analytical-engine/people/",
+            show_more_pager=True,
         ),
         "person-sections.json": await _person_sections_scenario(),
         "company-sections.json": await _company_sections_scenario(),

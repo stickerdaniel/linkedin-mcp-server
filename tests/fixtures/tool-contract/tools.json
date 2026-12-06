@@ -171,6 +171,20 @@
           ],
           "default": null,
           "description": "Optional filter by name, job title, or skill (e.g., \"engineer\", \"sales\")"
+        },
+        "max_scrolls": {
+          "anyOf": [
+            {
+              "maximum": 50,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Maximum \"Show more results\" clicks, and scroll-to-bottom\niterations, to load more of the employee list. Default (None)\nuses 5. Increase to read further down a large company's list."
         }
       },
       "required": [

@@ -579,7 +579,9 @@ class SectionCapture:
             except PlaywrightTimeoutError:
                 logger.debug("Detail section content did not appear on %s", url)
 
-        if CaptureMode.DETAILS in plan.mode:
+        # Detail pages and the company /people/ listing (issue #1077) both
+        # grow through a "Show more" button at the end of the list.
+        if plan.mode & (CaptureMode.DETAILS | CaptureMode.COMPANY_PEOPLE):
             max_clicks = plan.max_scrolls if plan.max_scrolls is not None else 5
             for i in range(max_clicks):
                 button = self._session.page.locator("main button").filter(

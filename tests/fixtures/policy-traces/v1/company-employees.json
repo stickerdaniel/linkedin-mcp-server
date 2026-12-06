@@ -82,6 +82,25 @@
       "timeout_ms": 5000
     },
     {
+      "call": "get_company_employees",
+      "kind": "locator.create",
+      "locator": "show_more",
+      "parent": null,
+      "selector": "main button"
+    },
+    {
+      "call": "get_company_employees",
+      "kind": "locator.derive",
+      "locator": "show_more.filtered",
+      "operation": "filter:^Show (more|all)\\b/re.IGNORECASE|re.UNICODE",
+      "parent": "show_more"
+    },
+    {
+      "call": "get_company_employees",
+      "kind": "locator.count",
+      "locator": "show_more.filtered"
+    },
+    {
       "actual_scrolls": 2,
       "call": "get_company_employees",
       "kind": "boundary.scroll_body",

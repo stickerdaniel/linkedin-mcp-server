@@ -640,6 +640,21 @@ class TestGetCompanyEmployees:
         ]
         assert result["url"] == "https://www.linkedin.com/company/testco/people/"
 
+    @pytest.mark.parametrize("max_scrolls", [None, 25])
+    async def test_max_scrolls_reaches_the_people_plan(self, mock_page, max_scrolls):
+        reader = _reader(mock_page)
+        with patch.object(
+            reader._capture,
+            "capture",
+            new_callable=AsyncMock,
+            return_value=extracted("employees"),
+        ) as mock_extract:
+            await reader.get_company_employees("testcorp", max_scrolls=max_scrolls)
+
+        assert mock_extract.call_args.args[2] == CapturePlan(
+            CaptureMode.COMPANY_PEOPLE, max_scrolls
+        )
+
     async def test_no_keywords_leaves_the_url_unqueried(self, mock_page):
         reader = _reader(mock_page)
         with patch.object(

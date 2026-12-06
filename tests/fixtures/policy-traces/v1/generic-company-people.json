@@ -94,6 +94,28 @@
       "timeout_ms": 5000
     },
     {
+      "call": "extract_page",
+      "kind": "locator.create",
+      "locator": "show_more",
+      "parent": null,
+      "section": "section",
+      "selector": "main button"
+    },
+    {
+      "call": "extract_page",
+      "kind": "locator.derive",
+      "locator": "show_more.filtered",
+      "operation": "filter:^Show (more|all)\\b/re.IGNORECASE|re.UNICODE",
+      "parent": "show_more",
+      "section": "section"
+    },
+    {
+      "call": "extract_page",
+      "kind": "locator.count",
+      "locator": "show_more.filtered",
+      "section": "section"
+    },
+    {
       "actual_scrolls": 2,
       "call": "extract_page",
       "kind": "boundary.scroll_body",

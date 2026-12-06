@@ -97,6 +97,8 @@ class TestDetailCaptureText:
         assert pattern.flags & re.IGNORECASE
         assert pattern.search("Show more details")
         assert pattern.search("SHOW ALL 3 ITEMS")
+        # The company /people/ pager (issue #1077) shares the detail pattern.
+        assert pattern.search("Show more results")
         assert not pattern.search("See all 3 items")
         assert (
             DETAIL_CAPTURE_EN_US.readiness_expression()

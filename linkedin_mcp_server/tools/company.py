@@ -211,6 +211,7 @@ def register_company_tools(
         company_name: str,
         ctx: Context,
         keywords: str | None = None,
+        max_scrolls: Annotated[int, Field(ge=1, le=50)] | None = None,
     ) -> dict[str, Any]:
         """
         List employees at a company from the LinkedIn /people/ page, including
@@ -235,6 +236,9 @@ def register_company_tools(
             company_name: LinkedIn company URL slug (e.g., "docker", "anthropicresearch", "microsoft"). A full company URL is accepted too and is reduced to the slug.
             ctx: FastMCP context for progress reporting
             keywords: Optional filter by name, job title, or skill (e.g., "engineer", "sales")
+            max_scrolls: Maximum "Show more results" clicks, and scroll-to-bottom
+                iterations, to load more of the employee list. Default (None)
+                uses 5. Increase to read further down a large company's list.
 
         Returns:
             Dict with url, sections (employees -> raw text), and optional references.
@@ -251,7 +255,9 @@ def register_company_tools(
             progress=0, total=100, message="Loading company employees"
         )
 
-        result = await extractor.get_company_employees(company_name, keywords=keywords)
+        result = await extractor.get_company_employees(
+            company_name, keywords=keywords, max_scrolls=max_scrolls
+        )
 
         await ctx.report_progress(progress=100, total=100, message="Complete")
 

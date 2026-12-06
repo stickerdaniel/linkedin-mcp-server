@@ -38,7 +38,7 @@ PUBLIC_SIGNATURES = {
         " -> 'ExtractedSection'"
     ),
     "extract_page": "(self, url: 'str', section_name: 'str', max_scrolls: 'int | None' = None) -> 'ExtractedSection'",
-    "get_company_employees": "(self, company_name: 'str', keywords: 'str | None' = None) -> 'dict[str, Any]'",
+    "get_company_employees": "(self, company_name: 'str', keywords: 'str | None' = None, max_scrolls: 'int | None' = None) -> 'dict[str, Any]'",
     "get_conversation": "(self, linkedin_username: 'str | None' = None, thread_id: 'str | None' = None, index: 'int' = 0) -> 'dict[str, Any]'",
     "get_inbox": "(self, limit: 'int' = 20) -> 'dict[str, Any]'",
     "get_job_apply_url": "(self, job_id: 'str') -> 'dict[str, Any]'",
@@ -98,7 +98,7 @@ DELEGATE_CALLS = {
     "connect_with_person": "self._connection.connect_with_person(username, note=note)",
     "extract_feed": "self._feed.extract_feed(num_posts, max_scrolls)",
     "extract_page": "self._capture.extract_page(url, section_name, max_scrolls)",
-    "get_company_employees": "self._company.get_company_employees(company_name, keywords)",
+    "get_company_employees": "self._company.get_company_employees(company_name, keywords, max_scrolls)",
     "get_conversation": "self._conversations.get_conversation(linkedin_username, thread_id, index)",
     "get_inbox": "self._conversations.get_inbox(limit)",
     "get_job_apply_url": "self._jobs.get_job_apply_url(job_id)",

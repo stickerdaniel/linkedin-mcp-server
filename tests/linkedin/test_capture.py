@@ -1047,6 +1047,113 @@ class TestCompanyPeopleExtraction:
         mock_scroll.assert_awaited_once()
         assert result.text  # non-empty placeholder text from the mock
 
+    @pytest.mark.parametrize(("max_scrolls", "clicks"), [(None, 5), (3, 3)])
+    async def test_clicks_show_more_results_up_to_the_budget(
+        self, mock_page, max_scrolls, clicks
+    ):
+        """The listing grows only through its "Show more results" button
+        (issue #1077), so the people page runs the detail pages' click loop,
+        bounded by max_scrolls and five clicks without one."""
+        mock_page.evaluate = AsyncMock(
+            return_value={"source": "root", "text": "text", "references": []}
+        )
+        mock_page.wait_for_function = AsyncMock()
+
+        show_more = MagicMock()
+        show_more.count = AsyncMock(return_value=1)  # always present
+        show_more.is_visible = AsyncMock(return_value=True)
+        show_more.scroll_into_view_if_needed = AsyncMock()
+        show_more.click = AsyncMock()
+        show_more.first = show_more
+        held_in(show_more)
+        show_more.filter = MagicMock(return_value=show_more)
+
+        def locator_side_effect(selector):
+            if selector == "main button":
+                return show_more
+            return MagicMock(count=AsyncMock(return_value=0))
+
+        mock_page.locator = MagicMock(side_effect=locator_side_effect)
+        capture = _capture(mock_page)
+
+        with (
+            patch(
+                "linkedin_mcp_server.linkedin.session.scroll_to_bottom",
+                new_callable=AsyncMock,
+            ),
+            patch(
+                "linkedin_mcp_server.linkedin.session.detect_rate_limit",
+                new_callable=AsyncMock,
+            ),
+            patch(
+                "linkedin_mcp_server.linkedin.session.handle_modal_close",
+                new_callable=AsyncMock,
+                return_value=False,
+            ),
+            patch(
+                "linkedin_mcp_server.linkedin.session.asyncio.sleep",
+                new_callable=AsyncMock,
+            ),
+        ):
+            await capture._capture_once(
+                "https://www.linkedin.com/company/anthropicresearch/people/",
+                section_name="employees",
+                plan=CapturePlan(CaptureMode.COMPANY_PEOPLE, max_scrolls=max_scrolls),
+            )
+
+        assert show_more.click.await_count == clicks
+
+    async def test_stops_clicking_once_show_more_results_is_gone(self, mock_page):
+        """The end of the listing removes the button, which ends the loop."""
+        mock_page.evaluate = AsyncMock(
+            return_value={"source": "root", "text": "text", "references": []}
+        )
+        mock_page.wait_for_function = AsyncMock()
+
+        show_more = MagicMock()
+        show_more.count = AsyncMock(side_effect=[1, 1, 0])
+        show_more.is_visible = AsyncMock(return_value=True)
+        show_more.scroll_into_view_if_needed = AsyncMock()
+        show_more.click = AsyncMock()
+        show_more.first = show_more
+        held_in(show_more)
+        show_more.filter = MagicMock(return_value=show_more)
+
+        def locator_side_effect(selector):
+            if selector == "main button":
+                return show_more
+            return MagicMock(count=AsyncMock(return_value=0))
+
+        mock_page.locator = MagicMock(side_effect=locator_side_effect)
+        capture = _capture(mock_page)
+
+        with (
+            patch(
+                "linkedin_mcp_server.linkedin.session.scroll_to_bottom",
+                new_callable=AsyncMock,
+            ),
+            patch(
+                "linkedin_mcp_server.linkedin.session.detect_rate_limit",
+                new_callable=AsyncMock,
+            ),
+            patch(
+                "linkedin_mcp_server.linkedin.session.handle_modal_close",
+                new_callable=AsyncMock,
+                return_value=False,
+            ),
+            patch(
+                "linkedin_mcp_server.linkedin.session.asyncio.sleep",
+                new_callable=AsyncMock,
+            ),
+        ):
+            await capture._capture_once(
+                "https://www.linkedin.com/company/anthropicresearch/people/",
+                section_name="employees",
+                plan=CapturePlan(CaptureMode.COMPANY_PEOPLE, max_scrolls=10),
+            )
+
+        assert show_more.click.await_count == 2
+
 
 class TestSearchResultsExtraction:
     """Tests for search-results plan wait behavior."""

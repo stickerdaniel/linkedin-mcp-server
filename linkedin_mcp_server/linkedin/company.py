@@ -142,6 +142,7 @@ class CompanyReader:
         self,
         company_name: str,
         keywords: str | None = None,
+        max_scrolls: int | None = None,
     ) -> dict[str, Any]:
         """List employees at a company from the /people/ page.
 
@@ -155,7 +156,7 @@ class CompanyReader:
         extracted = await self._capture.capture(
             url,
             "employees",
-            CapturePlan(CaptureMode.COMPANY_PEOPLE),
+            CapturePlan(CaptureMode.COMPANY_PEOPLE, max_scrolls),
         )
 
         sections: dict[str, str] = {}
