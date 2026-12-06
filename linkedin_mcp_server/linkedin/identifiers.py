@@ -143,6 +143,11 @@ _JOB_ROUTE = ["jobs", "view"]
 # bar keeps the search with the posting in `currentJobId`. link_metadata reads
 # the same parameter on the same two routes as a job reference.
 _JOB_SEARCH_ROUTES = (["jobs", "search"], ["jobs", "search-results"])
+# A job opened from a collection on the jobs home (`recommended`,
+# `similar-jobs`) keeps the collection in the address the same way. One named
+# segment, as link_metadata reads it.
+_JOB_COLLECTIONS_ROUTE = ["jobs", "collections"]
+_JOB_COLLECTION_NAME = re.compile(r"[a-z0-9-]+")
 _THREAD_ROUTE = ("messaging", "thread")
 
 # A LinkedIn job id is the number in /jobs/view/<id>, and anything else
@@ -545,7 +550,11 @@ def _job_id_from_address(value: str) -> str | None:
     route = [segment.lower() for segment in segments]
     if route[:2] == _JOB_ROUTE and len(segments) > 2:
         return _job_id_from_segment(segments[2])
-    if route in _JOB_SEARCH_ROUTES:
+    if route in _JOB_SEARCH_ROUTES or (
+        len(route) == 3
+        and route[:2] == _JOB_COLLECTIONS_ROUTE
+        and _JOB_COLLECTION_NAME.fullmatch(route[2])
+    ):
         return job_id_from_search_query(value.split("#", 1)[0].partition("?")[2])
     return None
 

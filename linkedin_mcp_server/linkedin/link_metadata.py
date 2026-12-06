@@ -150,6 +150,7 @@ _PERSON_PATH_RE = re.compile(r"^/in/([^/?#]+)")
 _SCHOOL_PATH_RE = re.compile(r"^/school/([^/?#]+)")
 _NEWSLETTER_PATH_RE = re.compile(r"^/newsletters/([^/?#]+)")
 _PULSE_PATH_RE = re.compile(r"^/pulse/([^/?#]+)")
+_JOB_COLLECTION_PATH_RE = re.compile(r"/jobs/collections/[a-z0-9-]+")
 _FEED_PATH_RE = re.compile(r"^/feed/update/([^/?#]+)")
 _MESSAGING_THREAD_PATH_RE = re.compile(r"^/messaging/thread/([^/?#]+)")
 _MAX_REDIRECT_UNWRAP_DEPTH = 5
@@ -333,8 +334,13 @@ def classify_link(href: str) -> tuple[ReferenceKind, str] | None:
 
     # A job card that opens inside a search links to the search with the job
     # selected rather than to the job, as the "More jobs" cards on a posting
-    # do. Without this every one of them was dropped.
-    if path.rstrip("/") in {"/jobs/search", "/jobs/search-results"}:
+    # do. Without this every one of them was dropped. A job card on the jobs
+    # home does the same inside its collection.
+    listing = path.rstrip("/")
+    if listing in {
+        "/jobs/search",
+        "/jobs/search-results",
+    } or _JOB_COLLECTION_PATH_RE.fullmatch(listing):
         if job_id := job_id_from_search_query(parsed.query):
             return "job", f"/jobs/view/{job_id}/"
 
