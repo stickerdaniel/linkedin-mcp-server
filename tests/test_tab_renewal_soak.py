@@ -196,11 +196,11 @@ async def test_renderer_processes_and_memory_return_to_baseline_after_every_call
     middleware = SequentialToolExecutionMiddleware()
     marker = browser._process_marker
     baseline = _renderers(marker)
-    tabs_seen = set()
 
     for call in range(_CALLS):
-        tabs_seen.add(id(browser.page))
+        page = browser.page
         assert await _one_call(middleware) == _ROWS
+        assert page.is_closed(), f"call {call}: previous tab stayed open"
         now = await _settled(marker, baseline)
         assert len(browser.context.pages) == 1, f"call {call}: tabs pile up"
         assert len(now) <= len(baseline), (
@@ -210,6 +210,3 @@ async def test_renderer_processes_and_memory_return_to_baseline_after_every_call
             f"call {call}: renderers hold {sum(now.values())} MB, "
             f"{sum(baseline.values())} MB before any call"
         )
-
-    # Every call got a tab of its own.
-    assert len(tabs_seen) == _CALLS
