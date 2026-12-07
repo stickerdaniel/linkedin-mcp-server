@@ -416,6 +416,32 @@ class TestBuildJobSearchUrl:
             "&f_AL=true"
         )
 
+    @pytest.mark.parametrize(
+        "code,token",
+        [("1", "296001"), ("2", "272001"), ("3", "1621001")],
+    )
+    def test_raw_work_type_codes_join_f_sal_beside_other_filters(
+        self, code: str, token: str
+    ):
+        # A raw `f_WT` code would be rewritten by the redesigned search into one
+        # `f_SAL` token and replace the experience token sent beside it.
+        url = build_job_search_url("python", work_type=code, experience_level="senior")
+
+        assert url == (
+            f"{JOBS}keywords=python&f_SAL="
+            f"f_SA_id_225001%3A{token}%24f_SA_id_227001%3A277001"
+        )
+        assert "f_WT" not in url
+
+    def test_raw_and_named_work_types_translate_the_same_way(self):
+        assert build_job_search_url("python", work_type="2") == (
+            build_job_search_url("python", work_type="remote")
+        )
+        assert build_job_search_url("python", work_type="1,remote") == (
+            f"{JOBS}keywords=python&f_SAL="
+            "f_SA_id_225001%3A296001%24f_SA_id_225001%3A272001"
+        )
+
     def test_a_place_name_stays_location(self):
         # geoId values in #1459 were read for one account's places. Nothing
         # offline turns a name into one, so a place stays `location`.

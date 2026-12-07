@@ -129,18 +129,25 @@ def _normalize_csv(value: str, mapping: dict[str, str]) -> str:
 
 
 def _classic_and_sal(
-    value: str, classic: dict[str, str], sal: dict[str, str]
+    value: str,
+    classic: dict[str, str],
+    sal: dict[str, str],
+    raw_codes: dict[str, str] | None = None,
 ) -> tuple[str | None, list[str]]:
     """Split one filter into a classic parameter and redesigned ``f_SAL`` tokens.
 
     A value measured on the redesigned bar becomes ``f_SA_id_<facet>:<option>``.
     Anything else, unknown spellings included, stays on the classic parameter,
-    so a code this server does not translate is still sent.
+    so a code this server does not translate is still sent. ``raw_codes`` maps
+    a classic code back to its alias, for a facet whose classic parameter the
+    redesigned search rewrites into ``f_SAL`` itself.
     """
     classic_parts: list[str] = []
     sal_tokens: list[str] = []
     for part in (piece.strip() for piece in value.split(",")):
         token = sal.get(part)
+        if token is None and raw_codes is not None:
+            token = sal.get(raw_codes.get(part, ""))
         if token is not None:
             sal_tokens.append(f"f_SA_id_{token}")
         else:
@@ -212,7 +219,15 @@ def build_job_search_url(
         if classic is not None:
             params += f"&f_E={classic}"
     if work_type:
-        classic, sal_work = _classic_and_sal(work_type, WORK_TYPE_MAP, _SAL_WORK_TYPE)
+        # LinkedIn's own work-type codes are translated too: the redesigned
+        # search rewrites ``f_WT`` into one ``f_SAL`` token, which would
+        # replace the experience and employment tokens sent beside it.
+        classic, sal_work = _classic_and_sal(
+            work_type,
+            WORK_TYPE_MAP,
+            _SAL_WORK_TYPE,
+            {code: name for name, code in WORK_TYPE_MAP.items()},
+        )
         if classic is not None:
             params += f"&f_WT={classic}"
     sal_tokens = [*sal_work, *sal_job, *sal_experience]
