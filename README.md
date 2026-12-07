@@ -26,7 +26,7 @@ Give your AI agents access to LinkedIn through your own browser session. Read pr
 
 > [**Cadenza**](https://golink.onl/cadenza-link) is the single hosted MCP server for all your LinkedIn needs. It covers Classic, Sales Navigator, and Recruiter with 100+ actions, each within limits you set. Works on web, desktop, and mobile.
 
-Use code <strong>FOUNDING20</strong> for 20% off your first year. <a href="https://golink.onl/cadenza-cta">Try Cadenza →</a>
+<a href="https://golink.onl/cadenza-cta">Try Cadenza →</a>
 
 <br/>
 
