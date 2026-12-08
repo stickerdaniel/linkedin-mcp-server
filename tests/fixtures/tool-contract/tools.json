@@ -923,7 +923,7 @@
             }
           ],
           "default": null,
-          "description": "Filter by experience level, comma-separated (internship, entry, associate, mid_senior, director, executive, senior, manager). entry, senior, manager, director and executive apply on the redesigned search; internship, associate and mid_senior are Classic search only."
+          "description": "Filter by experience level, comma-separated (internship, entry, associate, mid_senior, director, executive, senior, manager). entry, director and executive apply on both searches; senior and manager on the redesigned search only; internship, associate and mid_senior are Classic search only."
         },
         "job_type": {
           "anyOf": [

@@ -59,6 +59,54 @@ def _filter(known: dict[str, str]) -> st.SearchStrategy[tuple[str | None, str | 
     )
 
 
+@given(
+    keywords=printable,
+    location=optional,
+    date_posted=_filter({"past_week": "r604800", " past_24_hours ": "r86400"}),
+    job_type=_filter({"full_time": "F", "contract, x-new ,part_time": "C,x-new,P"}),
+    experience_level=_filter({"entry": "2", "director,executive": "5,6"}),
+    work_type=_filter({"remote": "2", "on_site,hybrid": "1,3"}),
+    easy_apply=st.booleans(),
+    sort_by=_filter({"date": "DD", " relevance": "R"}),
+)
+def test_a_job_search_url_carries_each_filter_as_the_code_linkedin_reads(
+    keywords: str,
+    location: str | None,
+    date_posted: tuple[str | None, str | None],
+    job_type: tuple[str | None, str | None],
+    experience_level: tuple[str | None, str | None],
+    work_type: tuple[str | None, str | None],
+    easy_apply: bool,
+    sort_by: tuple[str | None, str | None],
+) -> None:
+    url = build_job_search_url(
+        keywords,
+        location,
+        date_posted[0],
+        job_type[0],
+        experience_level[0],
+        work_type[0],
+        easy_apply,
+        sort_by[0],
+    )
+    expected = {
+        "keywords": keywords,
+        "location": location or None,
+        "f_TPR": date_posted[1],
+        "f_JT": job_type[1],
+        "f_E": experience_level[1],
+        "f_WT": work_type[1],
+        "f_AL": "true" if easy_apply else None,
+        "sortBy": sort_by[1],
+    }
+
+    assert url.startswith("https://www.linkedin.com/jobs/search/?")
+    assert urlparse(url).fragment == ""
+    assert _query(url) == {
+        key: [value] for key, value in expected.items() if value is not None
+    }
+
+
 def _facet(
     known: dict[str, tuple[str | None, str | None]],
 ) -> st.SearchStrategy[tuple[str | None, str | None, str | None]]:
@@ -113,7 +161,7 @@ def _facet(
     easy_apply=st.booleans(),
     sort_by=_filter({"date": "DD", " relevance": "R"}),
 )
-def test_a_job_search_url_carries_each_filter_as_the_code_linkedin_reads(
+def test_a_redesigned_job_search_url_carries_measured_filters_in_f_sal(
     keywords: str,
     location: str | None,
     date_posted: tuple[str | None, str | None],
@@ -132,6 +180,7 @@ def test_a_job_search_url_carries_each_filter_as_the_code_linkedin_reads(
         work_type[0],
         easy_apply,
         sort_by[0],
+        redesigned=True,
     )
     sal = "$".join(
         part for part in (work_type[2], job_type[2], experience_level[2]) if part

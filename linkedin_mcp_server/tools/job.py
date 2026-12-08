@@ -275,7 +275,7 @@ def register_job_tools(
             max_pages: Maximum number of result pages to load (1-10, default 3)
             date_posted: Filter by posting date (past_hour, past_24_hours, past_week, past_month)
             job_type: Filter by job type, comma-separated (full_time, part_time, contract, temporary, volunteer, internship, other). part_time and contract apply on the redesigned search; the others are Classic search only.
-            experience_level: Filter by experience level, comma-separated (internship, entry, associate, mid_senior, director, executive, senior, manager). entry, senior, manager, director and executive apply on the redesigned search; internship, associate and mid_senior are Classic search only.
+            experience_level: Filter by experience level, comma-separated (internship, entry, associate, mid_senior, director, executive, senior, manager). entry, director and executive apply on both searches; senior and manager on the redesigned search only; internship, associate and mid_senior are Classic search only.
             work_type: Filter by work type, comma-separated (on_site, remote, hybrid).
             easy_apply: Only show Easy Apply jobs (default false).
             sort_by: Sort results (date, relevance). Classic search only.

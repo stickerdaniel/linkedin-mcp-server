@@ -176,6 +176,7 @@ def build_job_search_url(
     work_type: str | None = None,
     easy_apply: bool = False,
     sort_by: str | None = None,
+    redesigned: bool = False,
 ) -> str:
     """Build a LinkedIn job search URL with optional filters.
 
@@ -183,9 +184,10 @@ def build_job_search_url(
     Comma-separated values are normalized individually.
     Unknown values pass through unchanged.
 
-    Work type, and the experience and job-type values measured on the
-    redesigned search, are sent as ``f_SAL`` (#1459). Values with no such
-    token stay on ``f_WT``, ``f_E`` or ``f_JT``.
+    The classic search reads ``f_WT``, ``f_E`` and ``f_JT``. With
+    ``redesigned``, work type and the experience and job-type values measured
+    on that search are sent as ``f_SAL`` instead (#1459); values with no such
+    token stay on the classic parameters.
     """
     params = f"keywords={quote_plus(keywords)}"
     # A place name stays ``location``. The redesigned search filters on
@@ -197,8 +199,8 @@ def build_job_search_url(
     if date_posted:
         mapped = JOB_DATE_POSTED_MAP.get(date_posted.strip(), date_posted)
         params += f"&f_TPR={quote_plus(mapped)}"
-    # The builder has one route, ``/jobs/search/``. A value with a measured
-    # token is sent only as ``f_SAL``: the redesigned search ignores ``f_JT``
+    # Both searches are reached through ``/jobs/search/``. On the redesigned
+    # one a value with a measured token is sent only as ``f_SAL``: the redesigned search ignores ``f_JT``
     # and ``f_E``, and it rewrites ``f_WT`` into a single ``f_SAL`` token of
     # its own (#1459, evidence 4), which would replace the list built here.
     # Tokens are assembled workplace, employment, experience — facet ids
@@ -209,12 +211,16 @@ def build_job_search_url(
     sal_experience: list[str] = []
     sal_work: list[str] = []
     if job_type:
-        classic, sal_job = _classic_and_sal(job_type, JOB_TYPE_MAP, _SAL_JOB_TYPE)
+        classic, sal_job = _classic_and_sal(
+            job_type, JOB_TYPE_MAP, _SAL_JOB_TYPE if redesigned else {}
+        )
         if classic is not None:
             params += f"&f_JT={classic}"
     if experience_level:
         classic, sal_experience = _classic_and_sal(
-            experience_level, EXPERIENCE_LEVEL_MAP, _SAL_EXPERIENCE
+            experience_level,
+            EXPERIENCE_LEVEL_MAP,
+            _SAL_EXPERIENCE if redesigned else {},
         )
         if classic is not None:
             params += f"&f_E={classic}"
@@ -225,7 +231,7 @@ def build_job_search_url(
         classic, sal_work = _classic_and_sal(
             work_type,
             WORK_TYPE_MAP,
-            _SAL_WORK_TYPE,
+            _SAL_WORK_TYPE if redesigned else {},
             {code: name for name, code in WORK_TYPE_MAP.items()},
         )
         if classic is not None:

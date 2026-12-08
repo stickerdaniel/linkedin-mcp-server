@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from functools import partial
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
@@ -25,6 +26,7 @@ from linkedin_mcp_server.linkedin.contracts import (
 from linkedin_mcp_server.linkedin.identifiers import job_view_url, normalize_job_id
 from linkedin_mcp_server.linkedin.job_pages import (
     EasyApplyDraftLeftError,
+    JobPageCapture,
     JobPageReader,
 )
 from linkedin_mcp_server.linkedin.job_policy import (
@@ -49,6 +51,7 @@ from linkedin_mcp_server.linkedin.job_policy import (
     no_matching_jobs_section_error,
     posting_state,
     reconcile_search_references,
+    route,
 )
 from linkedin_mcp_server.linkedin.link_metadata import Reference, dedupe_references
 from linkedin_mcp_server.linkedin.navigation import PageNavigator
@@ -369,7 +372,8 @@ class JobReader:
             is absent when a failure stopped the search, which
             ``section_errors`` then explains.
         """
-        base_url = build_job_search_url(
+        build_url = partial(
+            build_job_search_url,
             keywords,
             location=location,
             date_posted=date_posted,
@@ -379,6 +383,11 @@ class JobReader:
             easy_apply=easy_apply,
             sort_by=sort_by,
         )
+        # Only the landed route says which search an account is on, and the two
+        # read different filter parameters. The classic address goes first; a
+        # redirect to the redesign swaps in its address for the rest of the call.
+        base_url = build_url()
+        redesigned_url = build_url(redesigned=True)
         all_job_ids: list[str] = []
         seen_ids: set[str] = set()
         page_texts: list[str] = []
@@ -424,6 +433,28 @@ class JobReader:
         budget = tool_timeout * SEARCH_TIMEOUT_FRACTION
         slowest_page = 0.0
 
+        async def load(url: str) -> JobPageCapture:
+            nonlocal scroll_budget_left
+            # Against what is left of the tool's own timeout as well. The
+            # per-page cap is twelve seconds and the whole search gets
+            # `tool_timeout` times the fraction above, so a caller passing ten
+            # seconds had the first scroll alone allowed to outlast the call
+            # and take every page gathered with it. Navigation and the
+            # rate-limit retry are handed the budget's end below.
+            scroll_deadline = min(
+                SCROLL_DEADLINE_MAX,
+                scroll_budget_left,
+                max(0.0, budget - (time.monotonic() - started)),
+            )
+            capture = await self._pages._extract_search_page(
+                url,
+                section_name="search_results",
+                scroll_deadline=scroll_deadline,
+                page_deadline=started + budget,
+            )
+            scroll_budget_left = max(0.0, scroll_budget_left - capture.scroll_seconds)
+            return capture
+
         for page_num in range(max_pages):
             # Stop once the offset is past the last advertised result
             if (
@@ -462,31 +493,23 @@ class JobReader:
             page_started = time.monotonic()
 
             url = base_url if offset == 0 else f"{base_url}&start={offset}"
-            # Against what is left of the tool's own timeout as well. The
-            # per-page cap is twelve seconds and the whole search gets
-            # `tool_timeout` times the fraction above, so a caller passing ten
-            # seconds had the first scroll alone allowed to outlast the call
-            # and take every page gathered with it. Navigation and the
-            # rate-limit retry are handed the budget's end below.
-            scroll_deadline = min(
-                SCROLL_DEADLINE_MAX,
-                scroll_budget_left,
-                max(0.0, budget - (time.monotonic() - started)),
-            )
-
             try:
-                capture = await self._pages._extract_search_page(
-                    url,
-                    section_name="search_results",
-                    scroll_deadline=scroll_deadline,
-                    page_deadline=started + budget,
-                )
+                capture = await load(url)
+                if (
+                    base_url != redesigned_url
+                    and capture.section.text != RATE_LIMITED_SECTION_TEXT
+                    and not capture.section.error
+                    and route(capture.landed_url)
+                    == ("www.linkedin.com", "/jobs/search-results")
+                ):
+                    base_url = redesigned_url
+                    url = base_url if offset == 0 else f"{base_url}&start={offset}"
+                    await asyncio.sleep(NAV_DELAY)
+                    page_started = time.monotonic()
+                    capture = await load(url)
                 extracted = capture.section
                 pages_fetched += 1
                 slowest_page = max(slowest_page, time.monotonic() - page_started)
-                scroll_budget_left = max(
-                    0.0, scroll_budget_left - capture.scroll_seconds
-                )
 
                 # Rate limits and extraction failures are already classified;
                 # they win over route diagnostics. A clean empty page is not
