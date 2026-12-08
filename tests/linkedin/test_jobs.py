@@ -2120,12 +2120,13 @@ class TestSearchJobs:
         asked: list[str] = []
         ids = iter([["1"], ["2"]])
 
-        async def land(url, **_kwargs):
+        async def land(url, *, leave_redesign=False, **_kwargs):
             asked.append(url)
             return JobPageCapture(
                 section=extracted("Job posting text"),
                 landed_url=url.replace("/jobs/search/", f"/jobs/{path}/"),
                 scroll_seconds=0.0,
+                left_for_redesign=leave_redesign and path == "search-results",
             )
 
         with (

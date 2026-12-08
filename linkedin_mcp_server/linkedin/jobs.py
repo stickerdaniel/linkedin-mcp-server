@@ -51,7 +51,6 @@ from linkedin_mcp_server.linkedin.job_policy import (
     no_matching_jobs_section_error,
     posting_state,
     reconcile_search_references,
-    route,
 )
 from linkedin_mcp_server.linkedin.link_metadata import Reference, dedupe_references
 from linkedin_mcp_server.linkedin.navigation import PageNavigator
@@ -451,6 +450,7 @@ class JobReader:
                 section_name="search_results",
                 scroll_deadline=scroll_deadline,
                 page_deadline=started + budget,
+                leave_redesign=base_url != redesigned_url,
             )
             scroll_budget_left = max(0.0, scroll_budget_left - capture.scroll_seconds)
             return capture
@@ -495,13 +495,7 @@ class JobReader:
             url = base_url if offset == 0 else f"{base_url}&start={offset}"
             try:
                 capture = await load(url)
-                if (
-                    base_url != redesigned_url
-                    and capture.section.text != RATE_LIMITED_SECTION_TEXT
-                    and not capture.section.error
-                    and route(capture.landed_url)
-                    == ("www.linkedin.com", "/jobs/search-results")
-                ):
+                if capture.left_for_redesign:
                     base_url = redesigned_url
                     url = base_url if offset == 0 else f"{base_url}&start={offset}"
                     await asyncio.sleep(NAV_DELAY)
