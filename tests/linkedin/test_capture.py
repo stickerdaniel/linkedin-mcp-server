@@ -1150,7 +1150,7 @@ class TestCompanyPeopleExtraction:
     async def test_stops_clicking_once_show_more_results_is_gone(self, mock_page):
         """The end of the listing removes the button, which ends the loop with
         nothing to report."""
-        show_more, _ = self._pager(mock_page, AsyncMock(side_effect=[1, 1, 0]))
+        show_more, _ = self._pager(mock_page, AsyncMock(side_effect=[1, 1, 0, 0]))
 
         result = await self._read_people(_capture(mock_page), 10)
 
@@ -1234,6 +1234,37 @@ class TestCompanyPeopleExtraction:
         await self._read_people(_capture(mock_page), 3, scroll)
 
         assert show_more.click.await_count == 1
+
+    async def test_a_pager_shown_by_the_final_scroll_is_incomplete(self, mock_page):
+        """The read's own scroll can bring back a pager the loop saw gone, so
+        the pager is checked after that scroll."""
+        scroll = AsyncMock()
+
+        async def count():
+            last = scroll.await_args
+            return 1 if last and last.kwargs["max_scrolls"] != 1 else 0
+
+        show_more, _ = self._pager(mock_page, AsyncMock(side_effect=count))
+
+        result = await self._read_people(_capture(mock_page), 3, scroll)
+
+        show_more.click.assert_not_awaited()
+        assert result.error is not None
+        assert result.error["error_type"] == "list_incomplete"
+
+    async def test_a_failed_check_after_the_list_ended_is_not_incomplete(
+        self, mock_page
+    ):
+        """Once the loop saw the pager gone, only a pager found again marks the
+        list incomplete, not a final check that fails."""
+        show_more, _ = self._pager(
+            mock_page, AsyncMock(side_effect=[1, 0, RuntimeError()])
+        )
+
+        result = await self._read_people(_capture(mock_page), 5)
+
+        assert show_more.click.await_count == 1
+        assert result.error is None
 
 
 class TestSearchResultsExtraction:

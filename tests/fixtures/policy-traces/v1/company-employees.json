@@ -115,6 +115,25 @@
       "pause_time": 0.5
     },
     {
+      "call": "get_company_employees",
+      "kind": "locator.create",
+      "locator": "show_more",
+      "parent": null,
+      "selector": "main button"
+    },
+    {
+      "call": "get_company_employees",
+      "kind": "locator.derive",
+      "locator": "show_more.filtered",
+      "operation": "filter:^Show more results\\b/re.IGNORECASE|re.UNICODE",
+      "parent": "show_more"
+    },
+    {
+      "call": "get_company_employees",
+      "kind": "locator.count",
+      "locator": "show_more.filtered"
+    },
+    {
       "arg": {
         "selectors": [
           "main"

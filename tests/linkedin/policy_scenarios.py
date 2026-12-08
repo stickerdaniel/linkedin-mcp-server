@@ -253,14 +253,17 @@ def _root(text: str, references: list[dict[str, str]] | None = None) -> dict[str
 
 
 def _script_absent_show_more(page: ScriptedPage) -> None:
-    """Script a company /people/ "Show more results" pager the list does not show."""
+    """Script a company /people/ "Show more results" pager the list does not show.
+
+    The pager is looked for in the click loop and again after the final scroll.
+    """
     page.declare_locator("main button", "show_more")
     page.declare_derived(
         "show_more",
         "filter:^Show more results\\b/re.IGNORECASE|re.UNICODE",
         "show_more.filtered",
     )
-    page.script("show_more.filtered.count", 0)
+    page.script("show_more.filtered.count", 0, 0)
 
 
 async def _generic_capture_scenario(

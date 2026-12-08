@@ -582,6 +582,9 @@ class SectionCapture:
         # Detail pages and the company /people/ listing (issue #1077) both
         # grow through a "Show more" button at the end of the list.
         pager_error: dict[str, str] | None = None
+        clicks = 0
+        # True once the loop saw the pager gone.
+        ended = False
         if plan.mode & (CaptureMode.DETAILS | CaptureMode.COMPANY_PEOPLE):
             people = CaptureMode.COMPANY_PEOPLE in plan.mode
             pattern = (
@@ -590,10 +593,6 @@ class SectionCapture:
                 else self._detail_text.expansion_button_pattern
             )
             max_clicks = plan.max_scrolls if plan.max_scrolls is not None else 5
-            clicks = 0
-            # True once the pager is gone, the only stop that shows the list
-            # ended. The budget running out or a failed click do not.
-            ended = False
             for i in range(max_clicks):
                 if people:
                     # The people pager renders at the end of the list, so the
@@ -625,8 +624,6 @@ class SectionCapture:
                 except Exception as e:
                     logger.debug("Show more click failed: %s", e)
                     break
-            if people and not ended:
-                pager_error = await self._pager_outlasted(clicks)
 
         # Some lists (the skills details page, issue #590) have no "Show more"
         # pager and ignore window.scrollTo: they append the next batch only on a
@@ -655,6 +652,11 @@ class SectionCapture:
         else:
             scrolls = plan.max_scrolls if plan.max_scrolls is not None else 5
             await self._session.scroll_body(pause_time=0.5, max_scrolls=scrolls)
+
+        # Checked after the read's own scroll, which can bring back a pager
+        # the click loop saw gone.
+        if CaptureMode.COMPANY_PEOPLE in plan.mode:
+            pager_error = await self._pager_outlasted(clicks, ended=ended)
 
         raw_result = await self._content._extract_root_content(["main"])
         raw = raw_result["text"]
@@ -687,16 +689,19 @@ class SectionCapture:
             )
         return ExtractedSection(text=cleaned, references=references)
 
-    async def _pager_outlasted(self, clicks: int) -> dict[str, str] | None:
+    async def _pager_outlasted(
+        self, clicks: int, *, ended: bool
+    ) -> dict[str, str] | None:
         """The ``list_incomplete`` error when the people pager outlasted the loop.
 
-        Returns None once the pager is gone or hidden. A pager still shown
-        after the click loop stopped, whether its budget ran out or a click
-        failed, means the list holds more than the read loaded. A check that
-        fails cannot show the list ended, so it reports it incomplete too.
+        Runs once the page is scrolled to its end. Returns None once the pager
+        is gone or hidden. A pager still shown after the click loop stopped,
+        whether its budget ran out, a click failed or a late batch brought it
+        back, means the list holds more than the read loaded. A check that
+        fails cannot show the list ended, so it reports it incomplete too,
+        unless the loop already saw the pager gone (``ended``).
         """
         try:
-            await self._session.scroll_body(pause_time=0.5, max_scrolls=1)
             button = self._session.page.locator("main button").filter(
                 has_text=self._detail_text.people_pager_pattern
             )
@@ -706,6 +711,8 @@ class SectionCapture:
             raise
         except Exception as e:
             logger.debug("Show more check failed: %s", e)
+            if ended:
+                return None
         logger.warning("Show more pager still shown after %d clicks", clicks)
         return list_incomplete_section_error(
             f'The read stopped after {clicks} "Show more results" clicks before '
