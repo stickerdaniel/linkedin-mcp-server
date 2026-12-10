@@ -253,6 +253,14 @@ class PostComposer:
                 has_image=has_image,
             )
 
+        await editor.click()
+        lines = normalized.split("\n")
+        for idx, line in enumerate(lines):
+            if line:
+                await page.keyboard.insert_text(line)
+            if idx < len(lines) - 1:
+                await page.keyboard.press("Enter")
+
         if image_path is not None:
             resolved_path = str(Path(image_path.strip()).expanduser().resolve())
             initial_imgs = await page.locator("dialog[open] img").count()
@@ -273,14 +281,6 @@ class PostComposer:
                         break
                 if await page.locator("dialog[open] img").count() > initial_imgs:
                     break
-
-        await editor.click()
-        lines = normalized.split("\n")
-        for idx, line in enumerate(lines):
-            if line:
-                await page.keyboard.insert_text(line)
-            if idx < len(lines) - 1:
-                await page.keyboard.press("Enter")
 
         await page.wait_for_timeout(300)
         if await post_btn.is_disabled():
