@@ -17,7 +17,12 @@ from pydantic import Field
 from linkedin_mcp_server.config.schema import DEFAULT_TOOL_TIMEOUT_SECONDS
 from linkedin_mcp_server.dependencies import get_ready_extractor, tool_errors
 from linkedin_mcp_server.error_handler import CodedToolError, ErrorCode
-from linkedin_mcp_server.linkedin.contracts import FilterValidationError
+from linkedin_mcp_server.linkedin.contracts import (
+    FilterValidationError,
+    invalid_post_reason,
+    post_action_result,
+)
+from linkedin_mcp_server.linkedin.posts import POST_COMPOSE_URL
 from linkedin_mcp_server.linkedin.search_urls import build_content_search_url
 
 logger = logging.getLogger(__name__)
@@ -120,6 +125,65 @@ def register_post_tools(
             # ToolError so mask_error_details doesn't reduce them to a
             # generic "Error calling tool 'search_posts'".
             raise CodedToolError(str(e), ErrorCode.INVALID_ARGUMENT) from e
+
+        await ctx.report_progress(progress=100, total=100, message="Complete")
+
+        return result
+
+    @mcp.tool(
+        timeout=tool_timeout,
+        title="Create Post",
+        annotations={
+            "readOnlyHint": False,
+            "destructiveHint": True,
+            "idempotentHint": False,
+            "openWorldHint": True,
+        },
+        tags={"post", "actions"},
+    )
+    @tool_errors
+    async def create_post(
+        text: str,
+        ctx: Context,
+        confirm_post: bool = False,
+    ) -> dict[str, Any]:
+        """
+        Create and optionally publish a text post on LinkedIn.
+
+        Validates the post body before opening the browser (refuses empty
+        strings, control characters other than line breaks, and texts longer
+        than 3000 characters). When ``confirm_post`` is False (the default),
+        verifies the composer is ready without publishing. Set
+        ``confirm_post=True`` only after the user explicitly approves the text.
+
+        Args:
+            text: Post body text (up to 3000 characters). Line breaks are preserved.
+            ctx: FastMCP context for progress reporting
+            confirm_post: Must be True to click Post and publish (default False).
+
+        Returns:
+            Dict with url, status (preview, posted, invalid_post,
+            composer_unavailable, post_failed, or outcome_unknown), message,
+            posted, retry_safe, and character_count.
+        """
+        if reason := invalid_post_reason(text):
+            return post_action_result(
+                POST_COMPOSE_URL,
+                "invalid_post",
+                reason,
+                posted=False,
+                retry_safe=True,
+                character_count=0,
+            )
+
+        extractor = await get_ready_extractor(ctx, tool_name="create_post")
+        logger.info("Creating LinkedIn post (confirm_post=%s)", confirm_post)
+
+        await ctx.report_progress(
+            progress=0, total=100, message="Opening LinkedIn post composer"
+        )
+
+        result = await extractor.create_post(text, confirm_post=confirm_post)
 
         await ctx.report_progress(progress=100, total=100, message="Complete")
 

@@ -7,18 +7,37 @@ from urllib.parse import parse_qs, urlsplit
 
 import json
 
+from patchright.async_api import TimeoutError as PlaywrightTimeoutError
+
 from linkedin_mcp_server.linkedin.capture import (
     CaptureMode,
     CapturePlan,
     SectionCapture,
 )
-from linkedin_mcp_server.linkedin.contracts import RATE_LIMITED_SECTION_TEXT
+from linkedin_mcp_server.linkedin.contracts import (
+    RATE_LIMITED_SECTION_TEXT,
+    normalize_message_text,
+    post_action_result,
+)
 from linkedin_mcp_server.linkedin.link_metadata import Reference
+from linkedin_mcp_server.linkedin.navigation import PageNavigator
 from linkedin_mcp_server.linkedin.search_urls import (
     CONTENT_SORT_BY_MAP,
     build_content_search_url,
 )
 from linkedin_mcp_server.linkedin.session import PageSession
+
+POST_COMPOSE_URL = "https://www.linkedin.com/sharing/compose"
+_EDITOR_SELECTOR = (
+    'dialog[open] [role="textbox"][contenteditable="true"], '
+    '.share-creation-state [role="textbox"][contenteditable="true"], '
+    '[data-testid="ui-core-tiptap-text-editor-wrapper"] [role="textbox"]'
+)
+_POST_BUTTON_SELECTOR = (
+    'dialog[open] button:has-text("Post"), '
+    'dialog[open] button:has-text("Publicar"), '
+    "button.share-actions__primary-action"
+)
 
 # Content search is an infinite scroll with no ``&start=`` pagination, so
 # ``max_pages`` caps scroll depth instead of fetching discrete pages. One
@@ -150,3 +169,111 @@ class PostSearch:
         if section_errors:
             result["section_errors"] = section_errors
         return result
+
+
+class PostComposer:
+    """Create and publish a LinkedIn post through /sharing/compose."""
+
+    def __init__(self, session: PageSession, navigator: PageNavigator):
+        self._session = session
+        self._navigator = navigator
+
+    async def create_post(
+        self, text: str, *, confirm_post: bool = False
+    ) -> dict[str, Any]:
+        """Navigate to the post composer, type *text*, and publish if confirmed."""
+        normalized = normalize_message_text(text)
+        char_count = len(normalized)
+
+        await self._navigator._navigate_to_page(POST_COMPOSE_URL)
+        page = self._session.page
+
+        editor = page.locator(_EDITOR_SELECTOR).first
+        try:
+            await editor.wait_for(state="visible", timeout=10000)
+        except PlaywrightTimeoutError:
+            return post_action_result(
+                page.url,
+                "composer_unavailable",
+                "LinkedIn post composer editor did not become visible.",
+                posted=False,
+                retry_safe=True,
+                character_count=char_count,
+            )
+
+        post_btn = page.locator(_POST_BUTTON_SELECTOR).last
+        if await post_btn.count() == 0:
+            return post_action_result(
+                page.url,
+                "composer_unavailable",
+                "LinkedIn Post button was not found in the composer.",
+                posted=False,
+                retry_safe=True,
+                character_count=char_count,
+            )
+
+        if not confirm_post:
+            return post_action_result(
+                page.url,
+                "preview",
+                "Post preview ready. Call again with confirm_post=True to publish.",
+                posted=False,
+                retry_safe=True,
+                character_count=char_count,
+            )
+
+        await editor.click()
+        lines = normalized.split("\n")
+        for idx, line in enumerate(lines):
+            if line:
+                await page.keyboard.insert_text(line)
+            if idx < len(lines) - 1:
+                await page.keyboard.press("Enter")
+
+        await page.wait_for_timeout(300)
+        if await post_btn.is_disabled():
+            return post_action_result(
+                page.url,
+                "post_failed",
+                "Post button remained disabled after entering post text.",
+                posted=False,
+                retry_safe=True,
+                character_count=char_count,
+            )
+
+        await post_btn.click()
+
+        # Wait for LinkedIn to close the compose dialog or navigate away.
+        try:
+            await page.locator("dialog[open]").first.wait_for(
+                state="hidden", timeout=10000
+            )
+            return post_action_result(
+                page.url,
+                "posted",
+                "Post published successfully.",
+                posted=True,
+                retry_safe=False,
+                character_count=char_count,
+            )
+        except PlaywrightTimeoutError:
+            if "/sharing/compose" not in page.url:
+                return post_action_result(
+                    page.url,
+                    "posted",
+                    "Post published successfully.",
+                    posted=True,
+                    retry_safe=False,
+                    character_count=char_count,
+                )
+            return post_action_result(
+                page.url,
+                "outcome_unknown",
+                (
+                    "Post button was clicked, but the compose dialog stayed open. "
+                    "Check LinkedIn before retrying."
+                ),
+                posted=False,
+                retry_safe=False,
+                character_count=char_count,
+            )

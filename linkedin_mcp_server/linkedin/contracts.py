@@ -255,6 +255,40 @@ def invalid_note_reason(note: str) -> str | None:
     return _invalid_message_reason(note, "Note")
 
 
+MAX_POST_LENGTH = 3000
+
+
+def invalid_post_reason(text: str) -> str | None:
+    """Why a post body would be refused before opening the browser."""
+    reason = _invalid_message_reason(text, "Post text")
+    if reason is not None:
+        return reason
+    normalized = normalize_message_text(text)
+    if len(normalized) > MAX_POST_LENGTH:
+        return f"Post text exceeds LinkedIn's {MAX_POST_LENGTH}-character limit."
+    return None
+
+
+def post_action_result(
+    url: str,
+    status: str,
+    message: str,
+    *,
+    posted: bool = False,
+    retry_safe: bool = True,
+    character_count: int = 0,
+) -> dict[str, Any]:
+    """Return the normalized response dict for create_post."""
+    return {
+        "url": url,
+        "status": status,
+        "message": message,
+        "posted": posted,
+        "retry_safe": retry_safe,
+        "character_count": character_count,
+    }
+
+
 def refuse_an_invalid_message(
     linkedin_username: str, message: str
 ) -> dict[str, Any] | None:
