@@ -2,23 +2,70 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import json
+
+from patchright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from linkedin_mcp_server.linkedin.capture import (
     CaptureMode,
     CapturePlan,
     SectionCapture,
 )
-from linkedin_mcp_server.linkedin.contracts import RATE_LIMITED_SECTION_TEXT
+from linkedin_mcp_server.linkedin.contracts import (
+    RATE_LIMITED_SECTION_TEXT,
+    comment_action_result,
+    normalize_message_text,
+)
 from linkedin_mcp_server.linkedin.link_metadata import Reference
+from linkedin_mcp_server.linkedin.navigation import PageNavigator
 from linkedin_mcp_server.linkedin.search_urls import (
     CONTENT_SORT_BY_MAP,
     build_content_search_url,
 )
 from linkedin_mcp_server.linkedin.session import PageSession
+
+_POST_URN_RE = re.compile(r"^urn:li:(activity|share|ugcPost):\d+$")
+_COMMENT_TRIGGER_SELECTOR = (
+    'button[aria-label="Comment"], '
+    'button[aria-label="Comentar"], '
+    'button:has-text("Comment")'
+)
+_COMMENT_EDITOR_SELECTOR = (
+    '[role="textbox"][contenteditable="true"][aria-label*="comment" i], '
+    '[role="textbox"][contenteditable="true"][aria-label*="coment" i], '
+    '.comments-comment-box [role="textbox"][contenteditable="true"], '
+    'main [role="textbox"][contenteditable="true"]'
+)
+_COMMENT_SUBMIT_SELECTOR = (
+    'button:text-is("Comment"), '
+    'button:text-is("Comentar"), '
+    "button.comments-comment-box__submit-button"
+)
+
+
+def normalize_post_url(post_url: str) -> str:
+    """Normalize a LinkedIn post URL, relative path, or URN to a canonical URL."""
+    raw = post_url.strip()
+    if not raw:
+        raise ValueError("post_url must not be empty.")
+    if _POST_URN_RE.match(raw):
+        return f"https://www.linkedin.com/feed/update/{raw}/"
+    if raw.startswith("/feed/update/") or raw.startswith("/posts/"):
+        return f"https://www.linkedin.com{raw}"
+    parsed = urlsplit(raw)
+    if parsed.scheme in {"http", "https"} and parsed.netloc in {
+        "linkedin.com",
+        "www.linkedin.com",
+    }:
+        if parsed.path.startswith("/feed/update/") or parsed.path.startswith("/posts/"):
+            return f"https://www.linkedin.com{parsed.path}"
+    raise ValueError(
+        "post_url must be a LinkedIn post URL (/feed/update/... or /posts/...) or post URN."
+    )
 
 # Content search is an infinite scroll with no ``&start=`` pagination, so
 # ``max_pages`` caps scroll depth instead of fetching discrete pages. One
@@ -150,3 +197,110 @@ class PostSearch:
         if section_errors:
             result["section_errors"] = section_errors
         return result
+
+
+class PostComposer:
+    """Compose comments on LinkedIn posts."""
+
+    def __init__(self, session: PageSession, navigator: PageNavigator):
+        self._session = session
+        self._navigator = navigator
+
+    async def comment_on_post(
+        self, post_url: str, text: str, *, confirm_comment: bool = False
+    ) -> dict[str, Any]:
+        """Navigate to *post_url*, type *text* in the comment box, and submit if confirmed."""
+        canonical_url = normalize_post_url(post_url)
+        normalized = normalize_message_text(text)
+        char_count = len(normalized)
+
+        await self._navigator._navigate_to_page(canonical_url)
+        page = self._session.page
+
+        editor = page.locator(_COMMENT_EDITOR_SELECTOR).first
+        if await editor.count() == 0 or not await editor.is_visible():
+            trigger = page.locator(_COMMENT_TRIGGER_SELECTOR).first
+            if await trigger.count() > 0:
+                await trigger.click()
+
+        try:
+            await editor.wait_for(state="visible", timeout=10000)
+        except PlaywrightTimeoutError:
+            return comment_action_result(
+                page.url,
+                "composer_unavailable",
+                "LinkedIn comment editor did not become visible on this post.",
+                commented=False,
+                retry_safe=True,
+                character_count=char_count,
+            )
+
+        if not confirm_comment:
+            return comment_action_result(
+                page.url,
+                "preview",
+                "Comment preview ready. Call again with confirm_comment=True to submit.",
+                commented=False,
+                retry_safe=True,
+                character_count=char_count,
+            )
+
+        await editor.click()
+        lines = normalized.split("\n")
+        for idx, line in enumerate(lines):
+            if line:
+                await page.keyboard.insert_text(line)
+            if idx < len(lines) - 1:
+                await page.keyboard.press("Enter")
+
+        await page.wait_for_timeout(300)
+        submit_btn = page.locator(_COMMENT_SUBMIT_SELECTOR).last
+        try:
+            await submit_btn.wait_for(state="visible", timeout=5000)
+        except PlaywrightTimeoutError:
+            return comment_action_result(
+                page.url,
+                "comment_failed",
+                "LinkedIn comment submit button did not appear.",
+                commented=False,
+                retry_safe=True,
+                character_count=char_count,
+            )
+
+        if await submit_btn.is_disabled():
+            return comment_action_result(
+                page.url,
+                "comment_failed",
+                "Comment submit button remained disabled after entering text.",
+                commented=False,
+                retry_safe=True,
+                character_count=char_count,
+            )
+
+        await submit_btn.click()
+
+        # LinkedIn clears the comment editor once the comment is submitted.
+        for _ in range(20):
+            await page.wait_for_timeout(500)
+            current = (await editor.inner_text()).strip()
+            if not current:
+                return comment_action_result(
+                    page.url,
+                    "commented",
+                    "Comment submitted successfully.",
+                    commented=True,
+                    retry_safe=False,
+                    character_count=char_count,
+                )
+
+        return comment_action_result(
+            page.url,
+            "outcome_unknown",
+            (
+                "Comment button was clicked, but the editor did not clear. "
+                "Check LinkedIn before retrying."
+            ),
+            commented=False,
+            retry_safe=False,
+            character_count=char_count,
+        )
