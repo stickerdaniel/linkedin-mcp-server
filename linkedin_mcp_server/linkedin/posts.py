@@ -263,24 +263,31 @@ class PostComposer:
 
         if image_path is not None:
             resolved_path = str(Path(image_path.strip()).expanduser().resolve())
-            initial_imgs = await page.locator("dialog[open] img").count()
             async with page.expect_file_chooser(timeout=10000) as fc_info:
                 await media_btn.click()
             file_chooser = await fc_info.value
             await file_chooser.set_files(resolved_path)
 
-            # Some LinkedIn variants show a Next/Done confirmation step after upload;
-            # others attach the preview directly inside the same dialog.
-            for _ in range(16):
-                await page.wait_for_timeout(500)
-                next_btn = page.locator(_MEDIA_NEXT_SELECTOR).first
-                if await next_btn.count() > 0 and await next_btn.is_visible():
+            # LinkedIn opens a secondary Media Editor dialog with a "Next"/"Done"
+            # button; we must click it so the media attaches to the compose dialog
+            # before clicking Post.
+            next_btn = page.locator(_MEDIA_NEXT_SELECTOR).last
+            try:
+                await next_btn.wait_for(state="visible", timeout=10000)
+                for _ in range(20):
                     if not await next_btn.is_disabled():
-                        await next_btn.click()
-                        await page.wait_for_timeout(500)
                         break
-                if await page.locator("dialog[open] img").count() > initial_imgs:
-                    break
+                    await page.wait_for_timeout(250)
+                await next_btn.click()
+                # Wait for the secondary media dialog to close and attach to compose.
+                for _ in range(20):
+                    await page.wait_for_timeout(300)
+                    if await page.locator("dialog[open]").count() <= 1:
+                        break
+                await page.wait_for_timeout(1000)
+            except PlaywrightTimeoutError:
+                # Fallback if LinkedIn attached directly without a Next/Done step.
+                await page.wait_for_timeout(2000)
 
         await page.wait_for_timeout(300)
         if await post_btn.is_disabled():
