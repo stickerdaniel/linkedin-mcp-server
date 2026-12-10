@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import math
+from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
 
@@ -256,6 +257,23 @@ def invalid_note_reason(note: str) -> str | None:
 
 
 MAX_POST_LENGTH = 3000
+ALLOWED_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".gif", ".webp"}
+
+
+def invalid_image_path_reason(image_path: str) -> str | None:
+    """Why an image_path would be refused before opening the browser."""
+    raw = image_path.strip()
+    if not raw:
+        return "image_path must not be empty."
+    path = Path(raw).expanduser()
+    if not path.exists() or not path.is_file():
+        return f"Image file does not exist: {image_path}"
+    if path.suffix.lower() not in ALLOWED_IMAGE_EXTENSIONS:
+        allowed = ", ".join(sorted(ALLOWED_IMAGE_EXTENSIONS))
+        return f"Unsupported image format '{path.suffix}'. Allowed: {allowed}."
+    if path.stat().st_size == 0:
+        return f"Image file is empty: {image_path}"
+    return None
 
 
 def invalid_post_reason(text: str) -> str | None:
@@ -277,6 +295,7 @@ def post_action_result(
     posted: bool = False,
     retry_safe: bool = True,
     character_count: int = 0,
+    has_image: bool = False,
 ) -> dict[str, Any]:
     """Return the normalized response dict for create_post."""
     return {
@@ -286,6 +305,7 @@ def post_action_result(
         "posted": posted,
         "retry_safe": retry_safe,
         "character_count": character_count,
+        "has_image": has_image,
     }
 
 

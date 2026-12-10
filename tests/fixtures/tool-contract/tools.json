@@ -108,7 +108,7 @@
   {
     "name": "create_post",
     "title": "Create Post",
-    "description": "Create and optionally publish a text post on LinkedIn.\n\nValidates the post body before opening the browser (refuses empty\nstrings, control characters other than line breaks, and texts longer\nthan 3000 characters). When ``confirm_post`` is False (the default),\nverifies the composer is ready without publishing. Set\n``confirm_post=True`` only after the user explicitly approves the text.",
+    "description": "Create and optionally publish a text or image post on LinkedIn.\n\nValidates the post body and optional image file before opening the\nbrowser (refuses empty strings, control characters other than line\nbreaks, texts longer than 3000 characters, and missing or unsupported\nimage files). When ``confirm_post`` is False (the default), verifies\nthe composer is ready without publishing. Set ``confirm_post=True``\nonly after the user explicitly approves the text and media.",
     "inputSchema": {
       "properties": {
         "text": {
@@ -119,6 +119,18 @@
           "default": false,
           "type": "boolean",
           "description": "Must be True to click Post and publish (default False)."
+        },
+        "image_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional local path to an image (.jpg, .jpeg, .png, .gif, .webp) to attach."
         }
       },
       "required": [

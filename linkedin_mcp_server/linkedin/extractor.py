@@ -271,10 +271,11 @@ class LinkedInExtractor:
         text: str,
         *,
         confirm_post: bool = False,
+        image_path: str | None = None,
     ) -> dict[str, Any]:
         """Create and optionally publish a LinkedIn post."""
         return await self._post_composer.create_post(
-            text, confirm_post=confirm_post
+            text, confirm_post=confirm_post, image_path=image_path
         )
 
     async def get_inbox(self, limit: int = 20) -> dict[str, Any]:

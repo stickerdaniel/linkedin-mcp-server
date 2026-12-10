@@ -19,6 +19,7 @@ from linkedin_mcp_server.dependencies import get_ready_extractor, tool_errors
 from linkedin_mcp_server.error_handler import CodedToolError, ErrorCode
 from linkedin_mcp_server.linkedin.contracts import (
     FilterValidationError,
+    invalid_image_path_reason,
     invalid_post_reason,
     post_action_result,
 )
@@ -146,25 +147,28 @@ def register_post_tools(
         text: str,
         ctx: Context,
         confirm_post: bool = False,
+        image_path: str | None = None,
     ) -> dict[str, Any]:
         """
-        Create and optionally publish a text post on LinkedIn.
+        Create and optionally publish a text or image post on LinkedIn.
 
-        Validates the post body before opening the browser (refuses empty
-        strings, control characters other than line breaks, and texts longer
-        than 3000 characters). When ``confirm_post`` is False (the default),
-        verifies the composer is ready without publishing. Set
-        ``confirm_post=True`` only after the user explicitly approves the text.
+        Validates the post body and optional image file before opening the
+        browser (refuses empty strings, control characters other than line
+        breaks, texts longer than 3000 characters, and missing or unsupported
+        image files). When ``confirm_post`` is False (the default), verifies
+        the composer is ready without publishing. Set ``confirm_post=True``
+        only after the user explicitly approves the text and media.
 
         Args:
             text: Post body text (up to 3000 characters). Line breaks are preserved.
             ctx: FastMCP context for progress reporting
             confirm_post: Must be True to click Post and publish (default False).
+            image_path: Optional local path to an image (.jpg, .jpeg, .png, .gif, .webp) to attach.
 
         Returns:
             Dict with url, status (preview, posted, invalid_post,
             composer_unavailable, post_failed, or outcome_unknown), message,
-            posted, retry_safe, and character_count.
+            posted, retry_safe, character_count, and has_image.
         """
         if reason := invalid_post_reason(text):
             return post_action_result(
@@ -174,16 +178,36 @@ def register_post_tools(
                 posted=False,
                 retry_safe=True,
                 character_count=0,
+                has_image=image_path is not None,
+            )
+
+        if image_path is not None and (
+            img_reason := invalid_image_path_reason(image_path)
+        ):
+            return post_action_result(
+                POST_COMPOSE_URL,
+                "invalid_post",
+                img_reason,
+                posted=False,
+                retry_safe=True,
+                character_count=0,
+                has_image=True,
             )
 
         extractor = await get_ready_extractor(ctx, tool_name="create_post")
-        logger.info("Creating LinkedIn post (confirm_post=%s)", confirm_post)
+        logger.info(
+            "Creating LinkedIn post (confirm_post=%s, has_image=%s)",
+            confirm_post,
+            image_path is not None,
+        )
 
         await ctx.report_progress(
             progress=0, total=100, message="Opening LinkedIn post composer"
         )
 
-        result = await extractor.create_post(text, confirm_post=confirm_post)
+        result = await extractor.create_post(
+            text, confirm_post=confirm_post, image_path=image_path
+        )
 
         await ctx.report_progress(progress=100, total=100, message="Complete")
 
