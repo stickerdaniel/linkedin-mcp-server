@@ -295,9 +295,9 @@ class PostComposer:
             )
 
         # A long post with an image preview can push the footer button past the
-        # 720px viewport edge inside the fixed dialog, so force=True avoids
-        # hit-test interception by the outer <html> element.
-        await post_btn.click(force=True)
+        # 720px viewport edge inside the fixed dialog, so dispatch the DOM click
+        # directly instead of relying on viewport hit-testing.
+        await post_btn.evaluate("el => el.click()")
 
         # Wait for LinkedIn to close the compose dialog or navigate away.
         try:
