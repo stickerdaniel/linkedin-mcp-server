@@ -25,9 +25,9 @@ jobs:
       # Keep the experimental JSON and exit-code contract fixed until a
       # deliberate uv upgrade updates the workflow and its tests.
       - name: Set up uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.13.11"
+          version: "0.13.14"
           enable-cache: false
 
       - name: Audit the ${{ matrix.scope }} lock
