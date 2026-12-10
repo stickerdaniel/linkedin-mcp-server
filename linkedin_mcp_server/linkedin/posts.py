@@ -44,10 +44,10 @@ _MEDIA_BUTTON_SELECTOR = (
     'dialog[open] button[aria-label="Mídia"]'
 )
 _MEDIA_NEXT_SELECTOR = (
-    'dialog[open] button:text-is("Next"), '
-    'dialog[open] button:text-is("Done"), '
-    'dialog[open] button:text-is("Avançar"), '
-    'dialog[open] button:text-is("Concluir")'
+    'dialog[open] button:has-text("Next"), '
+    'dialog[open] button:has-text("Done"), '
+    'dialog[open] button:has-text("Avançar"), '
+    'dialog[open] button:has-text("Concluir")'
 )
 
 # Content search is an infinite scroll with no ``&start=`` pagination, so
@@ -263,6 +263,7 @@ class PostComposer:
 
         if image_path is not None:
             resolved_path = str(Path(image_path.strip()).expanduser().resolve())
+            initial_imgs = await page.locator("dialog[open] img").count()
             async with page.expect_file_chooser(timeout=10000) as fc_info:
                 await media_btn.click()
             file_chooser = await fc_info.value
@@ -286,8 +287,18 @@ class PostComposer:
                         break
                 await page.wait_for_timeout(1000)
             except PlaywrightTimeoutError:
-                # Fallback if LinkedIn attached directly without a Next/Done step.
-                await page.wait_for_timeout(2000)
+                pass
+
+            if await page.locator("dialog[open] img").count() <= initial_imgs:
+                return post_action_result(
+                    page.url,
+                    "post_failed",
+                    "Image upload did not attach to the post composer.",
+                    posted=False,
+                    retry_safe=True,
+                    character_count=char_count,
+                    has_image=True,
+                )
 
         await page.wait_for_timeout(300)
         if await post_btn.is_disabled():
