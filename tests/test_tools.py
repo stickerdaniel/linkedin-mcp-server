@@ -2869,7 +2869,9 @@ class TestGetCompanyEmployeesTool:
         )
         assert "employees" in result["sections"]
         mock_extractor.get_company_employees.assert_awaited_once_with(
-            "https://www.linkedin.com/company/anthropic/", keywords=None
+            "https://www.linkedin.com/company/anthropic/",
+            keywords=None,
+            max_scrolls=None,
         )
 
     async def test_get_company_employees_with_keywords(
@@ -2891,8 +2893,60 @@ class TestGetCompanyEmployeesTool:
         result = await tool_fn("anthropic", mock_context, keywords="engineer")
         assert "employees" in result["sections"]
         mock_extractor.get_company_employees.assert_awaited_once_with(
-            "anthropic", keywords="engineer"
+            "anthropic", keywords="engineer", max_scrolls=None
         )
+
+    async def test_get_company_employees_passes_max_scrolls(
+        self, mock_context, serve_extractor
+    ):
+        mock_extractor = _make_mock_extractor({})
+
+        from linkedin_mcp_server.tools.company import register_company_tools
+
+        mcp = FastMCP("test")
+        register_company_tools(mcp)
+
+        serve_extractor(mock_extractor)
+        tool_fn = await get_tool_fn(mcp, "get_company_employees")
+        await tool_fn("anthropic", mock_context, max_scrolls=25)
+
+        assert (
+            mock_extractor.get_company_employees.call_args.kwargs["max_scrolls"] == 25
+        )
+
+    @pytest.mark.parametrize("max_scrolls", [0, 21])
+    async def test_get_company_employees_rejects_out_of_range_max_scrolls(
+        self, max_scrolls
+    ):
+        from fastmcp.exceptions import ValidationError
+
+        from linkedin_mcp_server.tools.company import register_company_tools
+
+        mcp = FastMCP("test")
+        register_company_tools(mcp)
+
+        with pytest.raises(ValidationError, match="max_scrolls"):
+            await mcp.call_tool(
+                "get_company_employees",
+                {"company_name": "anthropic", "max_scrolls": max_scrolls},
+            )
+
+    async def test_get_company_employees_logs_max_scrolls(
+        self, mock_context, serve_extractor, caplog
+    ):
+        mock_extractor = _make_mock_extractor({})
+
+        from linkedin_mcp_server.tools.company import register_company_tools
+
+        mcp = FastMCP("test")
+        register_company_tools(mcp)
+
+        serve_extractor(mock_extractor)
+        tool_fn = await get_tool_fn(mcp, "get_company_employees")
+        with caplog.at_level(logging.INFO, logger="linkedin_mcp_server.tools.company"):
+            await tool_fn("anthropic", mock_context, max_scrolls=7)
+
+        assert "max_scrolls=7" in caplog.text
 
     async def test_get_company_employees_error(self, mock_context, serve_extractor):
         from fastmcp.exceptions import ToolError

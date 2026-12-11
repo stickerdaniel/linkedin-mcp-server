@@ -171,6 +171,20 @@
           ],
           "default": null,
           "description": "Optional filter by name, job title, or skill (e.g., \"engineer\", \"sales\")"
+        },
+        "max_scrolls": {
+          "anyOf": [
+            {
+              "maximum": 20,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Maximum \"Show more results\" clicks, and scroll-to-bottom\niterations, to load more of the employee list (1-20). Default\n(None) uses 5. Each click can take a few seconds, so the cap\nkeeps the call inside its timeout. When the cap ends the read\nfirst, section_errors[\"employees\"] says the list is incomplete."
         }
       },
       "required": [

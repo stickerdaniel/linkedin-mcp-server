@@ -102,3 +102,17 @@ class TestCompanyArguments:
             await extractor.read_company("testcorp", {"posts"}, max_scrolls=25)
 
         read_company.assert_awaited_once_with("testcorp", {"posts"}, None, 25)
+
+    async def test_max_scrolls_reaches_the_employees_reader(self, mock_page):
+        extractor = LinkedInExtractor(mock_page)
+        with patch.object(
+            CompanyReader,
+            "get_company_employees",
+            new_callable=AsyncMock,
+            return_value={},
+        ) as get_company_employees:
+            await extractor.get_company_employees(
+                "testcorp", "engineer", max_scrolls=25
+            )
+
+        get_company_employees.assert_awaited_once_with("testcorp", "engineer", 25)

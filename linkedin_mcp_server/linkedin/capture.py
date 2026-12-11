@@ -579,22 +579,42 @@ class SectionCapture:
             except PlaywrightTimeoutError:
                 logger.debug("Detail section content did not appear on %s", url)
 
-        if CaptureMode.DETAILS in plan.mode:
+        # Detail pages and the company /people/ listing (issue #1077) both
+        # grow through a "Show more" button at the end of the list.
+        pager_error: dict[str, str] | None = None
+        clicks = 0
+        # True once the loop saw the pager gone.
+        ended = False
+        if plan.mode & (CaptureMode.DETAILS | CaptureMode.COMPANY_PEOPLE):
+            people = CaptureMode.COMPANY_PEOPLE in plan.mode
+            pattern = (
+                self._detail_text.people_pager_pattern
+                if people
+                else self._detail_text.expansion_button_pattern
+            )
             max_clicks = plan.max_scrolls if plan.max_scrolls is not None else 5
             for i in range(max_clicks):
+                if people:
+                    # The people pager renders at the end of the list, so the
+                    # page is at its end before each look.
+                    await self._session.scroll_body(pause_time=0.5, max_scrolls=1)
                 button = self._session.page.locator("main button").filter(
-                    has_text=self._detail_text.expansion_button_pattern
+                    has_text=pattern
                 )
                 try:
                     if await button.count() == 0:
                         logger.debug("No 'Show more' button after %d clicks", i)
+                        ended = True
                         break
-                    target = button.first
+                    # The people pager follows the list, so it is the last
+                    # match in <main>.
+                    target = button.last if people else button.first
                     if not await target.is_visible():
                         break
                     async with linkedin_element(target, timeout=2000) as button:
                         await button.scroll_into_view_if_needed(timeout=2000)
                         await button.click(timeout=2000)
+                    clicks += 1
                     await self._session.delay(1.0)
                 except OffLinkedInLandingError:
                     raise
@@ -633,6 +653,11 @@ class SectionCapture:
             scrolls = plan.max_scrolls if plan.max_scrolls is not None else 5
             await self._session.scroll_body(pause_time=0.5, max_scrolls=scrolls)
 
+        # Checked after the read's own scroll, which can bring back a pager
+        # the click loop saw gone.
+        if CaptureMode.COMPANY_PEOPLE in plan.mode:
+            pager_error = await self._pager_outlasted(clicks, ended=ended)
+
         raw_result = await self._content._extract_root_content(["main"])
         raw = raw_result["text"]
 
@@ -651,9 +676,10 @@ class SectionCapture:
             references = append_permalink_references(
                 references, captured, context=section_name
             )
-        if wheel_error is not None:
+        list_error = wheel_error or pager_error
+        if list_error is not None:
             return ExtractedSection(
-                text=cleaned, references=references, error=wheel_error
+                text=cleaned, references=references, error=list_error
             )
         if not settled:
             return ExtractedSection(
@@ -662,6 +688,37 @@ class SectionCapture:
                 error=unsettled_page_section_error(_SETTLE_CAP),
             )
         return ExtractedSection(text=cleaned, references=references)
+
+    async def _pager_outlasted(
+        self, clicks: int, *, ended: bool
+    ) -> dict[str, str] | None:
+        """The ``list_incomplete`` error when the people pager outlasted the loop.
+
+        Runs once the page is scrolled to its end. Returns None once the pager
+        is gone or hidden. A pager still shown after the click loop stopped,
+        whether its budget ran out, a click failed or a late batch brought it
+        back, means the list holds more than the read loaded. A check that
+        fails cannot show the list ended, so it reports it incomplete too,
+        unless the loop already saw the pager gone (``ended``).
+        """
+        try:
+            button = self._session.page.locator("main button").filter(
+                has_text=self._detail_text.people_pager_pattern
+            )
+            if await button.count() == 0 or not await button.last.is_visible():
+                return None
+        except OffLinkedInLandingError:
+            raise
+        except Exception as e:
+            logger.debug("Show more check failed: %s", e)
+            if ended:
+                return None
+        logger.warning("Show more pager still shown after %d clicks", clicks)
+        return list_incomplete_section_error(
+            f'The read stopped after {clicks} "Show more results" clicks before '
+            "the list showed its end; a higher max_scrolls or another call may "
+            "return more."
+        )
 
     async def _wheel_load(self, max_scrolls: int | None) -> dict[str, str] | None:
         """Wheel over the page until the text in ``<main>`` stops growing.
