@@ -25,7 +25,7 @@ from linkedin_mcp_server.linkedin.jobs import JobReader
 from linkedin_mcp_server.linkedin.message_sender import MessageSender
 from linkedin_mcp_server.linkedin.navigation import PageNavigator
 from linkedin_mcp_server.linkedin.person import PersonReader
-from linkedin_mcp_server.linkedin.posts import PostSearch
+from linkedin_mcp_server.linkedin.posts import PostComposer, PostSearch
 from linkedin_mcp_server.linkedin.profile_page import ProfilePageReader
 from linkedin_mcp_server.linkedin.session import PageSession
 from linkedin_mcp_server.linkedin.text import (
@@ -67,6 +67,7 @@ class LinkedInExtractor:
         job_pages = JobPageReader(session, navigator, content)
         self._jobs = JobReader(navigator, capture, job_pages)
         self._posts = PostSearch(session, capture)
+        self._post_composer = PostComposer(session, navigator)
         self._conversations = ConversationReader(
             session, navigator, content, profile_page
         )
@@ -263,6 +264,18 @@ class LinkedInExtractor:
             max_pages=max_pages,
             content_type=content_type,
             sort_by=sort_by,
+        )
+
+    async def create_post(
+        self,
+        text: str,
+        *,
+        confirm_post: bool = False,
+        image_path: str | None = None,
+    ) -> dict[str, Any]:
+        """Create and optionally publish a LinkedIn post."""
+        return await self._post_composer.create_post(
+            text, confirm_post=confirm_post, image_path=image_path
         )
 
     async def get_inbox(self, limit: int = 20) -> dict[str, Any]:
