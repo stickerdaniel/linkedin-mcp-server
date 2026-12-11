@@ -127,6 +127,58 @@ class TestExtractSearchPage:
         assert result.text == "Sample page text"
         assert result.error is None
 
+    @pytest.mark.parametrize("seconds_left,left", [(60.0, True), (3.0, False)])
+    async def test_the_redesign_is_left_only_while_a_reload_fits(
+        self, mock_page, seconds_left, left
+    ):
+        """Out of time, the page in hand is read rather than thrown away."""
+        mock_page.url = "https://www.linkedin.com/jobs/search/?keywords=python"
+
+        async def redirect_to_the_redesign(url, *args, **kwargs):
+            navigate(
+                mock_page,
+                "https://www.linkedin.com/jobs/search-results/?keywords=python",
+            )
+
+        reader = _reader(mock_page)
+        with (
+            patch.object(
+                PageNavigator,
+                "_navigate_to_page",
+                new_callable=AsyncMock,
+                side_effect=redirect_to_the_redesign,
+            ),
+            patch(
+                "linkedin_mcp_server.linkedin.job_pages.detect_rate_limit",
+                new_callable=AsyncMock,
+            ),
+            patch(
+                "linkedin_mcp_server.linkedin.job_pages.handle_modal_close",
+                new_callable=AsyncMock,
+            ),
+            patch(
+                "linkedin_mcp_server.linkedin.job_pages.scroll_job_sidebar",
+                new_callable=AsyncMock,
+                return_value=False,
+            ) as scroll,
+            patch.object(
+                reader._content,
+                "_extract_root_content",
+                new_callable=AsyncMock,
+                return_value={"source": "root", "text": "Jobs", "references": []},
+            ),
+        ):
+            capture = await reader._extract_search_page(
+                "https://www.linkedin.com/jobs/search/?keywords=python",
+                section_name="search_results",
+                page_deadline=time.monotonic() + seconds_left,
+                leave_redesign=True,
+            )
+
+        assert capture.left_for_redesign is left
+        assert capture.section.text == ("" if left else "Jobs")
+        assert scroll.await_count == (0 if left else 1)
+
     async def test_a_route_change_off_the_search_still_ends_the_page(self, mock_page):
         """The loosening is between the two search routes and nowhere else.
 

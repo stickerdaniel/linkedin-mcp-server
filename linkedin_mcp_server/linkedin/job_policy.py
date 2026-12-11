@@ -124,30 +124,31 @@ def dropped_offset_section_error(offset: int, landed: str) -> dict[str, str]:
     }
 
 
-# The two filters the redesigned route reads out of the query's words instead
-# of its parameters. Every other filter it drops (`f_JT`, `f_E`, `sortBy`) has
-# no such second home, so naming the keywords for one of those would offer a
-# repair that does not exist.
-_KEYWORD_FILTERS = frozenset({"location", "f_WT"})
+# The filter the redesigned route still reads out of the query's words.
+# Work type, and the experience and job-type values with an ``f_SAL`` token,
+# are sent as that parameter (#1459), so they are not in this set: telling a
+# caller to rewrite them into the keywords would describe a filter that was
+# sent. ``f_JT``, ``f_E`` and ``sortBy`` are still dropped when they are what
+# was sent, and the keywords cannot carry those either.
+_KEYWORD_FILTERS = frozenset({"location"})
 
 
 def dropped_filters_section_error(names: list[str], landed: str) -> dict[str, str]:
     """The ``section_errors`` entry for filters LinkedIn did not keep.
 
     Reported rather than raised, and the results kept: they are broader than
-    the caller asked for and still about the same keywords, so a location or
-    a work type LinkedIn dropped costs relevance rather than correctness.
-    Saying nothing is what cannot be defended, since a search for remote
-    Python in Berlin then returns Python anywhere and reads as though Berlin
-    had none.
+    the caller asked for and still about the same keywords, so a location
+    LinkedIn dropped costs relevance rather than correctness. Saying nothing
+    is what cannot be defended, since a search for Python in Berlin then
+    returns Python anywhere and reads as though Berlin had none.
 
-    Of the parameters this server sends, the redesigned route keeps only the
-    keywords, `f_TPR`, `f_AL` and `start`, and it reads a location and a work
-    type from the words of the query instead, so there the message says where
-    they go. Measured: "remote forward deployed engineer in France" returned
-    remote postings in France. Only when one of those two is what was dropped:
-    the route drops the rest as well, and a search that lost its job type is
-    told to rewrite keywords that cannot carry one.
+    Of the parameters this server sends, the redesigned route keeps the
+    keywords, `f_TPR`, `f_AL`, `f_SAL` and `start`. A place name is still
+    `location`, which that route does not read, so when location was dropped
+    the message says to put the place in the keywords. Measured (#1030):
+    "remote forward deployed engineer in France" returned remote postings in
+    France. The sentence names the place only, because work type is sent as
+    `f_SAL`. A job type or a sort the route drops is not recovered by rewording.
     """
     message = (
         f"LinkedIn did not keep {', '.join(names)} (landed on {landed}), "
@@ -155,8 +156,8 @@ def dropped_filters_section_error(names: list[str], landed: str) -> dict[str, st
     )
     if route(landed)[1] == "/jobs/search-results" and _KEYWORD_FILTERS & set(names):
         message += (
-            " Its redesigned search reads location and work type from the "
-            'keywords instead, as in "remote python developer in France".'
+            " Its redesigned search reads a location from the keywords "
+            'instead, as in "python developer in France".'
         )
     return {"error_type": "filters_dropped", "error_message": message}
 

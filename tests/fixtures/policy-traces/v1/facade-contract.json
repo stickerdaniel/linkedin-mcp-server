@@ -756,7 +756,7 @@
                 }
               ],
               "default": null,
-              "description": "Filter by experience level, comma-separated (internship, entry, associate, mid_senior, director, executive). Classic search only."
+              "description": "Filter by experience level, comma-separated (internship, entry, associate, mid_senior, director, executive, senior, manager). entry, director and executive apply on both searches; senior and manager on the redesigned search only; internship, associate and mid_senior are Classic search only."
             },
             "job_type": {
               "anyOf": [
@@ -768,7 +768,7 @@
                 }
               ],
               "default": null,
-              "description": "Filter by job type, comma-separated (full_time, part_time, contract, temporary, volunteer, internship, other). Classic search only."
+              "description": "Filter by job type, comma-separated (full_time, part_time, contract, temporary, volunteer, internship, other). part_time and contract apply on the redesigned search; the others are Classic search only."
             },
             "keywords": {
               "description": "Search keywords (e.g., \"software engineer\", \"data scientist\")",
@@ -821,7 +821,7 @@
                 }
               ],
               "default": null,
-              "description": "Filter by work type, comma-separated (on_site, remote, hybrid). Classic search only."
+              "description": "Filter by work type, comma-separated (on_site, remote, hybrid)."
             }
           },
           "required": [

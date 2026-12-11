@@ -107,6 +107,103 @@ def test_a_job_search_url_carries_each_filter_as_the_code_linkedin_reads(
     }
 
 
+def _facet(
+    known: dict[str, tuple[str | None, str | None]],
+) -> st.SearchStrategy[tuple[str | None, str | None, str | None]]:
+    """One job facet as (raw, classic code or None, f_SAL tokens or None)."""
+    choices = [(raw, classic, sal) for raw, (classic, sal) in sorted(known.items())]
+    unknown = st.from_regex(r"x-[a-z0-9+&=%]{0,8}", fullmatch=True)
+    return (
+        st.just((None, None, None))
+        | st.just(("", None, None))
+        | st.sampled_from(choices)
+        | unknown.map(lambda value: (value, value, None))
+    )
+
+
+@given(
+    keywords=printable,
+    location=optional,
+    date_posted=_filter({"past_week": "r604800", " past_24_hours ": "r86400"}),
+    job_type=_facet(
+        {
+            "full_time": ("F", None),
+            "part_time": (None, "f_SA_id_226001:273001"),
+            "contract, x-new ,part_time": (
+                "x-new",
+                "f_SA_id_226001:274001$f_SA_id_226001:273001",
+            ),
+        }
+    ),
+    experience_level=_facet(
+        {
+            "associate": ("3", None),
+            "entry": (None, "f_SA_id_227001:276001"),
+            "senior,manager": (
+                None,
+                "f_SA_id_227001:277001$f_SA_id_227001:278001",
+            ),
+            "director,executive": (
+                None,
+                "f_SA_id_227001:272003$f_SA_id_227001:279001",
+            ),
+        }
+    ),
+    work_type=_facet(
+        {
+            "remote": (None, "f_SA_id_225001:272001"),
+            "on_site,hybrid": (
+                None,
+                "f_SA_id_225001:296001$f_SA_id_225001:1621001",
+            ),
+        }
+    ),
+    easy_apply=st.booleans(),
+    sort_by=_filter({"date": "DD", " relevance": "R"}),
+)
+def test_a_redesigned_job_search_url_carries_measured_filters_in_f_sal(
+    keywords: str,
+    location: str | None,
+    date_posted: tuple[str | None, str | None],
+    job_type: tuple[str | None, str | None, str | None],
+    experience_level: tuple[str | None, str | None, str | None],
+    work_type: tuple[str | None, str | None, str | None],
+    easy_apply: bool,
+    sort_by: tuple[str | None, str | None],
+) -> None:
+    url = build_job_search_url(
+        keywords,
+        location,
+        date_posted[0],
+        job_type[0],
+        experience_level[0],
+        work_type[0],
+        easy_apply,
+        sort_by[0],
+        redesigned=True,
+    )
+    sal = "$".join(
+        part for part in (work_type[2], job_type[2], experience_level[2]) if part
+    )
+    expected = {
+        "keywords": keywords,
+        "location": location or None,
+        "f_TPR": date_posted[1],
+        "f_JT": job_type[1],
+        "f_E": experience_level[1],
+        "f_WT": work_type[1],
+        "f_SAL": sal or None,
+        "f_AL": "true" if easy_apply else None,
+        "sortBy": sort_by[1],
+    }
+
+    assert url.startswith("https://www.linkedin.com/jobs/search/?")
+    assert urlparse(url).fragment == ""
+    assert _query(url) == {
+        key: [value] for key, value in expected.items() if value is not None
+    }
+
+
 @given(keywords=printable)
 def test_search_keywords_survive_every_search_url(keywords: str) -> None:
     for url in (

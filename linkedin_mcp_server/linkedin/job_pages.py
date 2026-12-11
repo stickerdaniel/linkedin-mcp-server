@@ -11,7 +11,7 @@ from __future__ import annotations
 import unicodedata
 from collections.abc import Mapping
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -70,7 +70,7 @@ from linkedin_mcp_server.linkedin.job_policy import (
 )
 from linkedin_mcp_server.linkedin.link_metadata import build_references
 from linkedin_mcp_server.linkedin.navigation import PageNavigator
-from linkedin_mcp_server.linkedin.session import PageSession
+from linkedin_mcp_server.linkedin.session import NAV_DELAY, PageSession
 from linkedin_mcp_server.linkedin.text import (
     JobApplyTextTable,
     JobSaveTextTable,
@@ -86,6 +86,10 @@ logger = logging.getLogger(__name__)
 # admitted with less times out in navigation, which trades the rate-limit
 # answer the first attempt already had for a timeout that explains nothing.
 _RETRY_PAGE_ALLOWANCE = 6.5
+
+
+class _LeftForRedesign(Exception):
+    """The navigation reached the redesign and the caller has another address."""
 
 
 # The id is the trailing run of digits, and LinkedIn serves the same job under
@@ -1489,6 +1493,8 @@ class JobPageCapture:
     section: ExtractedSection
     landed_url: str
     scroll_seconds: float
+    # Nothing was read, because the caller asked to leave the redesign.
+    left_for_redesign: bool = False
 
 
 @dataclass(slots=True)
@@ -2411,6 +2417,7 @@ class JobPageReader:
         section_name: str,
         scroll_deadline: float = SCROLL_DEADLINE_MAX,
         page_deadline: float | None = None,
+        leave_redesign: bool = False,
     ) -> JobPageCapture:
         """Extract innerText from a job search page with soft rate-limit retry.
 
@@ -2427,6 +2434,11 @@ class JobPageReader:
         ``page_deadline`` is where the search's budget ends, on the monotonic
         clock. Both attempts navigate and scroll against it, and the retry is
         not started when its backoff and a page will not fit before it.
+
+        With ``leave_redesign``, a navigation that lands on the redesigned
+        search is left unread for the caller to reload under that search's
+        parameters, but only while another page still fits before
+        ``page_deadline``. Otherwise it is read as it is.
         """
         charge = _ScrollCharge()
         try:
@@ -2436,6 +2448,7 @@ class JobPageReader:
                 scroll_deadline,
                 charge=charge,
                 page_deadline=page_deadline,
+                leave_redesign=leave_redesign,
             )
             if result.text != RATE_LIMITED_SECTION_TEXT:
                 return self._captured(result, charge.seconds)
@@ -2462,6 +2475,7 @@ class JobPageReader:
                 scroll_deadline / 2,
                 charge=charge,
                 page_deadline=page_deadline,
+                leave_redesign=leave_redesign,
             )
             if result.text == RATE_LIMITED_SECTION_TEXT:
                 logger.warning("Search page %s still rate-limited after retry", url)
@@ -2469,6 +2483,13 @@ class JobPageReader:
 
         except LinkedInOperationError:
             raise
+        except _LeftForRedesign:
+            return replace(
+                self._captured(
+                    ExtractedSection(text="", references=[]), charge.seconds
+                ),
+                left_for_redesign=True,
+            )
         except Exception as e:
             logger.warning("Failed to extract search page %s: %s", url, e)
             return self._captured(
@@ -2493,10 +2514,21 @@ class JobPageReader:
         *,
         charge: _ScrollCharge,
         page_deadline: float | None = None,
+        leave_redesign: bool = False,
     ) -> ExtractedSection:
         """Single attempt to navigate, scroll sidebar, and extract innerText."""
         await self._navigator._navigate_to_page(url, deadline=page_deadline)
         await detect_rate_limit(self._session.page)
+        if (
+            leave_redesign
+            and route(self._session.page.url)
+            == ("www.linkedin.com", "/jobs/search-results")
+            and (
+                page_deadline is None
+                or page_deadline - time.monotonic() >= NAV_DELAY + _RETRY_PAGE_ALLOWANCE
+            )
+        ):
+            raise _LeftForRedesign
         # Above the selector wait and the modal close, so the window this
         # opens covers everything read from here on. Taken between them, a
         # reload committing during either one became the baseline itself, and

@@ -2100,9 +2100,66 @@ class TestSearchJobs:
         assert "location=Remote" in result["url"]
         assert "f_TPR=r604800" in result["url"]
         assert "f_WT=2" in result["url"]
+        assert "f_SAL" not in result["url"]
         assert "f_AL=true" in result["url"]
         assert "f_EA" not in result["url"]
         assert mock_extract.await_count == 1
+
+    @pytest.mark.parametrize(
+        "path,sent",
+        [
+            ("search", ["f_WT=2"]),
+            ("search-results", ["f_WT=2", "f_SAL=f_SA_id_225001%3A272001"]),
+        ],
+    )
+    async def test_filters_follow_the_search_the_account_lands_on(
+        self, mock_page, path, sent
+    ):
+        """The classic search keeps f_WT; the redesign gets f_SAL instead."""
+        reader = _reader(mock_page)
+        asked: list[str] = []
+        ids = iter([["1"], ["2"]])
+
+        async def land(url, *, leave_redesign=False, **_kwargs):
+            asked.append(url)
+            return JobPageCapture(
+                section=extracted("Job posting text"),
+                landed_url=url.replace("/jobs/search/", f"/jobs/{path}/"),
+                scroll_seconds=0.0,
+                left_for_redesign=leave_redesign and path == "search-results",
+            )
+
+        with (
+            patch.object(reader._pages, "_extract_search_page", side_effect=land),
+            patch.object(
+                reader._pages,
+                "_extract_job_ids",
+                new_callable=AsyncMock,
+                side_effect=lambda **_kwargs: next(ids),
+            ),
+            patch.object(
+                reader._pages,
+                "_get_total_search_pages",
+                new_callable=AsyncMock,
+                return_value=None,
+            ),
+            patch(
+                "linkedin_mcp_server.linkedin.jobs.asyncio.sleep",
+                new_callable=AsyncMock,
+            ),
+        ):
+            result = await reader.search_jobs("python", max_pages=2, work_type="remote")
+
+        base = "https://www.linkedin.com/jobs/search/?keywords=python&"
+        # One extra navigation on the redesign, then every page uses its address.
+        assert asked == [
+            *(base + query for query in sent),
+            f"{base}{sent[-1]}&start=1",
+        ]
+        assert result["url"] == base + sent[-1]
+        assert result["job_ids"] == ["1", "2"]
+        assert result["pagination"]["pages_fetched"] == 2
+        assert "section_errors" not in result
 
     async def test_page_texts_joined_with_separator(self, mock_page):
         """Multiple pages should join text with --- separator."""
