@@ -633,6 +633,35 @@ async def _feed_response_scenario(*, body_failure: bool) -> dict[str, Any]:
     )
 
 
+async def _saved_posts_scenario() -> dict[str, Any]:
+    name = "extract_saved_posts__urn_stop"
+    recorder = TraceRecorder(name, _COMMON_ALLOWED)
+    clock = FakeClock(recorder)
+    # The stop post loads on the second step, so one scroll runs.
+    page = (
+        _page(recorder)
+        .script(
+            "evaluate:loaded_post_ids",
+            ["7000000000000000002"],
+            ["7000000000000000002", "7000000000000000001"],
+        )
+        .script("evaluate:root_content", _root("Saved posts content"))
+    )
+    extractor = _extractor(page)
+    arguments = {
+        "num_posts": 10,
+        "stop_at_urns": ["urn:li:activity:7000000000000000001"],
+    }
+    async with boundaries(recorder, clock):
+        with recorder.context("extract_saved_posts", "saved_posts"):
+            result = await extractor.extract_saved_posts(**arguments)
+    page.assert_clean()
+    return recorder.trace(
+        {"method": "extract_saved_posts", "arguments": arguments},
+        {"references": result.references, "text": result.text},
+    )
+
+
 _MESSAGE_PROFILE_URL = "https://www.linkedin.com/in/ada-lovelace/"
 _MESSAGE_COMPOSE_URL = (
     "https://www.linkedin.com/messaging/compose/"
@@ -1343,6 +1372,7 @@ TOOL_FACADE_METHODS = {
     "extract_feed",
     "save_job",
     "extract_page",
+    "extract_saved_posts",
     "get_company_employees",
     "get_conversation",
     "get_easy_apply_form",
@@ -1397,6 +1427,7 @@ async def build_policy_traces() -> dict[str, dict[str, Any]]:
         "save-job.json": await _save_job_scenario(already_saved=False),
         "save-job-already-saved.json": await _save_job_scenario(already_saved=True),
         "feed-stale.json": await _feed_stale_scenario(),
+        "saved-posts.json": await _saved_posts_scenario(),
         "feed-response-success.json": await _feed_response_scenario(body_failure=False),
         "feed-response-failure.json": await _feed_response_scenario(body_failure=True),
         "message-target-unavailable.json": await _message_target_scenario(

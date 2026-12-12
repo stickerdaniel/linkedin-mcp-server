@@ -2077,6 +2077,10 @@ class TestCapturePlans:
                 CaptureMode.ACTIVITY | CaptureMode.POST_PERMALINKS,
             ),
             (
+                "https://www.linkedin.com/my-items/saved-posts/",
+                CaptureMode.ACTIVITY | CaptureMode.POST_PERMALINKS,
+            ),
+            (
                 "https://www.linkedin.com/search/results/people/"
                 "?next=/company/acme/people/#/details/experience/",
                 CaptureMode.SEARCH_RESULTS,

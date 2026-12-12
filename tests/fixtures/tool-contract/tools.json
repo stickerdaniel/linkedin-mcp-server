@@ -686,6 +686,54 @@
     "_meta": {
       "fastmcp": {
         "tags": [
+          "feed"
+        ]
+      }
+    },
+    "annotations": {
+      "openWorldHint": true,
+      "readOnlyHint": true
+    },
+    "description": "Get posts saved (bookmarked) by the authenticated user, newest first.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "num_posts": {
+          "default": 10,
+          "description": "Approximate number of saved posts to load (1-50,\ndefault 10). It sets the scroll budget, not an exact count.",
+          "maximum": 50,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "stop_at_urns": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "URNs of already-processed posts, such as\n\"urn:li:activity:<id>\" (a /feed/update/ permalink or a bare\nid also works). Scrolling stops as soon as one of them has\nloaded."
+        }
+      },
+      "type": "object"
+    },
+    "name": "get_saved_posts",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "title": "Get Saved Posts"
+  },
+  {
+    "_meta": {
+      "fastmcp": {
+        "tags": [
           "session"
         ]
       }

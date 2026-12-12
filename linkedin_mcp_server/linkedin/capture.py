@@ -62,6 +62,17 @@ RATE_LIMIT_RETRY_DELAY = 5.0
 # scroll. A list stops loading after this many rounds in a row without growth,
 # and never wheels more than the round ceiling unless the caller's max_scrolls
 # says otherwise.
+# Numeric ids of the posts whose /feed/update/ permalinks are in <main>, matched
+# on the URN rather than on text, so it works in any UI language.
+_LOADED_POST_IDS = r"""() => {
+    const loadedPostIds = [];
+    for (const a of document.querySelectorAll('main a[href*="/feed/update/"]')) {
+        const m = a.href.match(/urn:li:(?:activity|ugcPost|share):(\d+)/);
+        if (m) loadedPostIds.push(m[1]);
+    }
+    return loadedPostIds;
+}"""
+
 _WHEEL_LOAD_DELTA = 2000
 _WHEEL_LOAD_PAUSE = 1.5
 _WHEEL_LOAD_MAX_STALE = 3
@@ -100,14 +111,19 @@ class CapturePlan:
 
     mode: CaptureMode = CaptureMode.STANDARD
     max_scrolls: int | None = None
+    #: Numeric post ids. An ACTIVITY scroll stops as soon as a ``/feed/update/``
+    #: permalink to one of them has loaded.
+    stop_at_ids: frozenset[str] = frozenset()
 
 
 def capture_plan_for_url(url: str, max_scrolls: int | None = None) -> CapturePlan:
     """Translate a generic compatibility URL into its historical capture policy."""
     path = urlparse(url).path
     mode = CaptureMode.STANDARD
-    if "/recent-activity/" in path or (
-        "/company/" in path and path.rstrip("/").endswith("/posts")
+    if (
+        "/recent-activity/" in path
+        or ("/company/" in path and path.rstrip("/").endswith("/posts"))
+        or path.startswith("/my-items/saved-posts")
     ):
         mode |= CaptureMode.ACTIVITY | CaptureMode.POST_PERMALINKS
     if "/search/results/" in path:
@@ -628,7 +644,10 @@ class SectionCapture:
 
         if CaptureMode.ACTIVITY in plan.mode:
             scrolls = plan.max_scrolls if plan.max_scrolls is not None else 10
-            await self._session.scroll_body(pause_time=1.0, max_scrolls=scrolls)
+            if plan.stop_at_ids:
+                await self._scroll_until_ids(plan.stop_at_ids, scrolls)
+            else:
+                await self._session.scroll_body(pause_time=1.0, max_scrolls=scrolls)
         else:
             scrolls = plan.max_scrolls if plan.max_scrolls is not None else 5
             await self._session.scroll_body(pause_time=0.5, max_scrolls=scrolls)
@@ -662,6 +681,17 @@ class SectionCapture:
                 error=unsettled_page_section_error(_SETTLE_CAP),
             )
         return ExtractedSection(text=cleaned, references=references)
+
+    async def _scroll_until_ids(self, ids: frozenset[str], max_scrolls: int) -> None:
+        """Scroll one step at a time until a permalink to one of *ids* has loaded."""
+        # ponytail: no bottom detection, so a short list idles out the budget
+        # (at most ten one-second steps for get_saved_posts).
+        for i in range(max_scrolls):
+            loaded = await self._session.page.evaluate(_LOADED_POST_IDS)
+            if ids.intersection(loaded):
+                logger.debug("Stop post loaded after %d scrolls", i)
+                return
+            await self._session.scroll_body(pause_time=1.0, max_scrolls=1)
 
     async def _wheel_load(self, max_scrolls: int | None) -> dict[str, str] | None:
         """Wheel over the page until the text in ``<main>`` stops growing.
