@@ -59,7 +59,7 @@ instances, clear profiles, or replace the user's browser session.
   the Easy Apply form, so use it only when the user is preparing an
   application. Read the form before answering it: `submit_easy_apply` keys its
   answers by the exact labels that read returned.
-- Content: `get_feed` and `search_posts`.
+- Content: `get_feed`, `get_saved_posts` and `search_posts`.
 - Messages: `get_inbox`, `get_conversation`, and `search_conversations`.
 - Writes: `send_message`, `reply_to_conversation` (answer an existing thread,
   InMail included), `connect_with_person`, `archive_conversation`,

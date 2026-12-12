@@ -37,6 +37,7 @@ PUBLIC_SIGNATURES = {
         "(self, num_posts: 'int' = 10, max_scrolls: 'int | None' = None)"
         " -> 'ExtractedSection'"
     ),
+    "extract_saved_posts": "(self, num_posts: 'int' = 10, stop_at_urns: 'list[str] | None' = None) -> 'ExtractedSection'",
     "extract_page": "(self, url: 'str', section_name: 'str', max_scrolls: 'int | None' = None) -> 'ExtractedSection'",
     "get_company_employees": "(self, company_name: 'str', keywords: 'str | None' = None) -> 'dict[str, Any]'",
     "get_conversation": "(self, linkedin_username: 'str | None' = None, thread_id: 'str | None' = None, index: 'int' = 0) -> 'dict[str, Any]'",
@@ -67,6 +68,7 @@ DELEGATES = {
     "click_button_by_text": ("_content", "click_button_by_text"),
     "connect_with_person": ("_connection", "connect_with_person"),
     "extract_feed": ("_feed", "extract_feed"),
+    "extract_saved_posts": ("_posts", "extract_saved_posts"),
     "extract_page": ("_capture", "extract_page"),
     "get_company_employees": ("_company", "get_company_employees"),
     "get_conversation": ("_conversations", "get_conversation"),
@@ -97,6 +99,7 @@ DELEGATE_CALLS = {
     "click_button_by_text": "self._content.click_button_by_text(text, scope=scope, timeout=timeout)",
     "connect_with_person": "self._connection.connect_with_person(username, note=note)",
     "extract_feed": "self._feed.extract_feed(num_posts, max_scrolls)",
+    "extract_saved_posts": "self._posts.extract_saved_posts(num_posts, stop_at_urns)",
     "extract_page": "self._capture.extract_page(url, section_name, max_scrolls)",
     "get_company_employees": "self._company.get_company_employees(company_name, keywords)",
     "get_conversation": "self._conversations.get_conversation(linkedin_username, thread_id, index)",

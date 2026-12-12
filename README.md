@@ -94,6 +94,7 @@ Give your AI agents access to LinkedIn through your own browser session. Read pr
 | `get_easy_apply_form` | Read an Easy Apply form's fields, options and prefilled values. Never submits. |
 | `submit_easy_apply` | Answer an Easy Apply form by label and send it. Every run saves the answers. |
 | `get_feed` | Read recent posts from your home feed, with links to the original posts. |
+| `get_saved_posts` | Read your saved posts, optionally stopping at already-processed ones. |
 | `search_posts` | Search posts by keyword, optionally filtered by recency or content type. |
 | `get_session_status` | Check your saved login and browser state without opening a browser. |
 | `close_session` | Close the shared browser session without deleting your saved login. |

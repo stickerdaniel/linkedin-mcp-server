@@ -67,6 +67,9 @@ def _make_mock_extractor(result: dict) -> MagicMock:
         return_value=ExtractedSection(text="some text", references=[])
     )
     mock.extract_feed = AsyncMock(return_value=ExtractedSection(text="", references=[]))
+    mock.extract_saved_posts = AsyncMock(
+        return_value=ExtractedSection(text="", references=[])
+    )
     return mock
 
 
@@ -300,6 +303,13 @@ def serve_extractor(monkeypatch: pytest.MonkeyPatch) -> Callable[[Any], AsyncMoc
             {"keywords": ""},
             "keywords",
         ),
+        ("feed", "get_saved_posts", {"stop_at_urns": [""]}, "stop_at_urns"),
+        (
+            "feed",
+            "get_saved_posts",
+            {"stop_at_urns": ["Après ZapFast et DBDelve"]},
+            "stop_at_urns",
+        ),
     ],
 )
 async def test_invalid_reference_is_rejected_before_extractor(
@@ -308,6 +318,7 @@ async def test_invalid_reference_is_rejected_before_extractor(
     from fastmcp.exceptions import ToolError
 
     from linkedin_mcp_server.tools.company import register_company_tools
+    from linkedin_mcp_server.tools.feed import register_feed_tools
     from linkedin_mcp_server.tools.job import register_job_tools
     from linkedin_mcp_server.tools.messaging import register_messaging_tools
     from linkedin_mcp_server.tools.person import register_person_tools
@@ -315,6 +326,7 @@ async def test_invalid_reference_is_rejected_before_extractor(
 
     register_by_module = {
         "company": register_company_tools,
+        "feed": register_feed_tools,
         "job": register_job_tools,
         "messaging": register_messaging_tools,
         "person": register_person_tools,
@@ -367,6 +379,7 @@ _A_VALID_CALL = [
         {"thread_id": "2-abc123", "message": "Hello", "confirm_send": False},
     ),
     ("feed", "get_feed", {}),
+    ("feed", "get_saved_posts", {}),
     ("post", "search_posts", {"keywords": "python"}),
 ]
 
@@ -3421,13 +3434,18 @@ _facet_lists = st.lists(
 )
 
 
+#: Tools whose extractor method is not named after the tool.
+_EXTRACTOR_METHOD = {"get_saved_posts": "extract_saved_posts"}
+
+
 @given(values=_facet_lists)
 def test_a_list_argument_reads_the_same_as_its_json_string(
     tool_boundary: _ToolBoundary, values: list[str]
 ):
     async def reach(tool_name: str, arguments: dict[str, object]) -> tuple[object, ...]:
         search = AsyncMock(side_effect=_PageTouched(tool_name))
-        with patch.object(tool_boundary.extractor, tool_name, search):
+        method = _EXTRACTOR_METHOD.get(tool_name, tool_name)
+        with patch.object(tool_boundary.extractor, method, search):
             outcome = await tool_boundary.call(tool_name, arguments)
         return outcome, search.await_args
 

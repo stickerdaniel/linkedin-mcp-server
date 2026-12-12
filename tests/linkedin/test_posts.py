@@ -18,11 +18,12 @@ from linkedin_mcp_server.linkedin.content import PageContentReader
 from linkedin_mcp_server.linkedin.contracts import (
     RATE_LIMITED_SECTION_TEXT,
     ExtractedSection,
+    FilterValidationError,
     rate_limited_section_error,
 )
 from linkedin_mcp_server.linkedin.link_metadata import Reference
 from linkedin_mcp_server.linkedin.navigation import PageNavigator
-from linkedin_mcp_server.linkedin.posts import PostSearch
+from linkedin_mcp_server.linkedin.posts import PostSearch, saved_post_stop_ids
 from linkedin_mcp_server.linkedin.session import PageSession
 
 
@@ -485,3 +486,17 @@ def test_one_requested_page_is_five_scrolls():
     changed scroll budget belongs in a diff that says so.
     """
     assert posts_module._CONTENT_SCROLLS_PER_REQUESTED_PAGE == 5
+
+
+def test_saved_post_stop_ids_accept_urns_permalinks_and_bare_ids():
+    assert saved_post_stop_ids(
+        [
+            "urn:li:activity:1",
+            "https://www.linkedin.com/feed/update/urn:li:ugcPost:2/",
+            "/feed/update/urn:li:share:3/",
+            " 4 ",
+        ]
+    ) == frozenset({"1", "2", "3", "4"})
+    for bad in ["", "Some saved post text", "urn:li:activity:"]:
+        with pytest.raises(FilterValidationError, match="stop_at_urns"):
+            saved_post_stop_ids([bad])

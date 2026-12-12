@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+from dataclasses import replace
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -11,8 +13,13 @@ from linkedin_mcp_server.linkedin.capture import (
     CaptureMode,
     CapturePlan,
     SectionCapture,
+    capture_plan_for_url,
 )
-from linkedin_mcp_server.linkedin.contracts import RATE_LIMITED_SECTION_TEXT
+from linkedin_mcp_server.linkedin.contracts import (
+    RATE_LIMITED_SECTION_TEXT,
+    ExtractedSection,
+    FilterValidationError,
+)
 from linkedin_mcp_server.linkedin.link_metadata import Reference
 from linkedin_mcp_server.linkedin.search_urls import (
     CONTENT_SORT_BY_MAP,
@@ -24,6 +31,26 @@ from linkedin_mcp_server.linkedin.session import PageSession
 # ``max_pages`` caps scroll depth instead of fetching discrete pages. One
 # nominal "page" is this many scrolls.
 _CONTENT_SCROLLS_PER_REQUESTED_PAGE = 5
+
+SAVED_POSTS_URL = "https://www.linkedin.com/my-items/saved-posts/"
+# The saved posts page loads about five posts per scroll.
+_SAVED_POSTS_PER_SCROLL = 5
+_POST_URN_RE = re.compile(r"urn:li:(?:activity|ugcPost|share):(\d+)")
+
+
+def saved_post_stop_ids(stop_at_urns: list[str]) -> frozenset[str]:
+    """Numeric ids of *stop_at_urns*: URNs, permalinks or bare ids."""
+    ids = set()
+    for value in stop_at_urns:
+        match = _POST_URN_RE.search(value) or re.fullmatch(r"(\d+)", value.strip())
+        if match is None:
+            raise FilterValidationError(
+                "stop_at_urns entries must be post URNs such as "
+                '"urn:li:activity:<id>", /feed/update/ permalinks or numeric ids; '
+                f"got {value!r}."
+            )
+        ids.add(match.group(1))
+    return frozenset(ids)
 
 
 def _retains_sort(landed_url: str, token: str) -> bool:
@@ -150,3 +177,26 @@ class PostSearch:
         if section_errors:
             result["section_errors"] = section_errors
         return result
+
+    async def extract_saved_posts(
+        self, num_posts: int = 10, stop_at_urns: list[str] | None = None
+    ) -> ExtractedSection:
+        """Read the account's saved posts page, newest first.
+
+        Args:
+            num_posts: Approximate number of saved posts to load. It sets the
+                scroll budget (about five posts per scroll, at most 20
+                scrolls); it does not trim the result.
+            stop_at_urns: Post URNs (``"urn:li:activity:<id>"``), permalinks
+                or bare ids already processed. Scrolling stops as soon as a
+                permalink to one of them has loaded; the text is not cut at
+                that post. Malformed entries raise ``FilterValidationError``.
+        """
+        stop_ids = saved_post_stop_ids(stop_at_urns or [])
+        scrolls = min(max(1, -(-num_posts // _SAVED_POSTS_PER_SCROLL)), 20)
+        plan = replace(
+            capture_plan_for_url(SAVED_POSTS_URL, scrolls), stop_at_ids=stop_ids
+        )
+        return await self._capture.capture(
+            SAVED_POSTS_URL, section_name="saved_posts", plan=plan
+        )

@@ -679,6 +679,7 @@ def semantic_program_id(program: str) -> str:
         ("wheelLoadMain", "wheel_load_text_length"),
         ("settleMain", "settle_text_length"),
         ("collectPostBoundaries", "feed_post_boundaries"),
+        ("loadedPostIds", "loaded_post_ids"),
         ("SIDEBAR_SECTIONS", "sidebar_profiles"),
         ("showAllUrls", "sidebar_profiles"),
         ("hasInvite", "connection_action_signals"),

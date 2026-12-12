@@ -36,6 +36,10 @@
         "coroutine": true,
         "signature": "(self, url: 'str', section_name: 'str', max_scrolls: 'int | None' = None) -> 'ExtractedSection'"
       },
+      "extract_saved_posts": {
+        "coroutine": true,
+        "signature": "(self, num_posts: 'int' = 10, stop_at_urns: 'list[str] | None' = None) -> 'ExtractedSection'"
+      },
       "get_company_employees": {
         "coroutine": true,
         "signature": "(self, company_name: 'str', keywords: 'str | None' = None) -> 'dict[str, Any]'"
@@ -127,6 +131,7 @@
       "dismiss_job",
       "extract_feed",
       "extract_page",
+      "extract_saved_posts",
       "get_company_employees",
       "get_conversation",
       "get_easy_apply_form",
@@ -593,6 +598,40 @@
                 "archived"
               ],
               "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "output": {
+          "additionalProperties": true,
+          "type": "object"
+        }
+      },
+      "get_saved_posts": {
+        "input": {
+          "additionalProperties": false,
+          "properties": {
+            "num_posts": {
+              "default": 10,
+              "description": "Approximate number of saved posts to load (1-50,\ndefault 10). It sets the scroll budget, not an exact count.",
+              "maximum": 50,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "stop_at_urns": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "URNs of already-processed posts, such as\n\"urn:li:activity:<id>\" (a /feed/update/ permalink or a bare\nid also works). Scrolling stops as soon as one of them has\nloaded. The text is not cut there: it still holds that post\nand any loaded after it, so drop them on your side."
             }
           },
           "type": "object"

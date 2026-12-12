@@ -52,6 +52,7 @@ TOOL_DELEGATES = {
     "get_company_profile": "read_company",
     "get_conversation": "get_conversation",
     "get_feed": "extract_feed",
+    "get_saved_posts": "extract_saved_posts",
     "get_inbox": "get_inbox",
     "get_job_apply_url": "get_job_apply_url",
     "get_easy_apply_form": "get_easy_apply_form",
