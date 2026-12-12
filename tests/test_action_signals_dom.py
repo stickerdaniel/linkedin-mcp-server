@@ -310,7 +310,7 @@ def pending_top_card(labels: Labels) -> str:
   <div class="actions">
     <a href="/messaging/compose/?profileUrn=urn%3Ali%3Afsd_profile%3ADDD"
       >{labels.message}</a>
-    <a href="https://www.linkedin.com/in/florian/"
+    <a href="https://www.linkedin.com/in/{USER}/"
       aria-label="{labels.pending}">{labels.pending}</a>
     <button type="button" aria-expanded="false">{labels.more}</button>
   </div>
@@ -532,6 +532,40 @@ class TestConnectionStateIsStructural:
     )
     async def test_state_is_the_same_in_every_locale(self, dom_page, build, expected):
         await _in_every_locale(dom_page, build, expected, _state)
+
+    async def test_labeled_message_link_is_not_a_pending_invitation(self, dom_page):
+        def labeled_message(labels: Labels) -> str:
+            return follow_only_top_card(labels).replace(
+                f">{labels.message}</a>",
+                f'aria-label="{labels.message}">{labels.message}</a>',
+            )
+
+        await _in_every_locale(dom_page, labeled_message, "follow_only", _state)
+
+    @pytest.mark.parametrize(
+        ("target", "disabled", "expected"),
+        [
+            (USER, "false", "connectable"),
+            (USER, "true", "follow_only"),
+            ("someone-else", "false", "follow_only"),
+        ],
+    )
+    async def test_profile_connect_link(self, dom_page, target, disabled, expected):
+        def modern_connect(labels: Labels) -> str:
+            return f"""
+<section>
+  <div>
+    <a href="/in/{target}/" aria-label="{labels.connect}" aria-disabled="{disabled}"
+       componentkey="ConnectButtonstate:invitation:urn:li:member:123_connect">
+      {labels.connect}
+    </a>
+    <a href="/messaging/compose/" aria-disabled="false">{labels.message}</a>
+    <button aria-expanded="false" aria-label="{labels.more}">{labels.more}</button>
+  </div>
+</section>
+"""
+
+        await _in_every_locale(dom_page, modern_connect, expected, _state)
 
     async def test_a_sidebar_invite_for_another_user_is_not_connectable(self, dom_page):
         # The invite anchor is vanityName-scoped, so a mutual-connection card
