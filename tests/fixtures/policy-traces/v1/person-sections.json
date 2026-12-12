@@ -1,0 +1,1774 @@
+{
+  "call": {
+    "arguments": {
+      "requested": [
+        "main_profile",
+        "experience",
+        "education",
+        "interests",
+        "honors",
+        "volunteering",
+        "languages",
+        "certifications",
+        "skills",
+        "projects",
+        "contact_info",
+        "posts"
+      ],
+      "username": "ada-lovelace"
+    },
+    "method": "read_person"
+  },
+  "events": [
+    {
+      "call": "read_person",
+      "kind": "callback.start",
+      "operation": "person profile",
+      "url": "https://www.linkedin.com/in/ada-lovelace"
+    },
+    {
+      "call": "read_person",
+      "callback_id": "callback-1",
+      "event": "request",
+      "kind": "listener.add"
+    },
+    {
+      "call": "read_person",
+      "callback_id": "callback-2",
+      "event": "requestfinished",
+      "kind": "listener.add"
+    },
+    {
+      "call": "read_person",
+      "callback_id": "callback-3",
+      "event": "requestfailed",
+      "kind": "listener.add"
+    },
+    {
+      "call": "read_person",
+      "callback_id": "callback-4",
+      "event": "framenavigated",
+      "kind": "listener.add"
+    },
+    {
+      "call": "read_person",
+      "extra": {
+        "target_url": "https://www.linkedin.com/in/ada-lovelace/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-before-goto"
+    },
+    {
+      "call": "read_person",
+      "kind": "navigate",
+      "landed_url": "https://www.linkedin.com/in/ada-lovelace/",
+      "requested_url": "https://www.linkedin.com/in/ada-lovelace/",
+      "timeout_ms": 30000,
+      "wait_until": "domcontentloaded"
+    },
+    {
+      "call": "read_person",
+      "description": "goto https://www.linkedin.com/in/ada-lovelace/",
+      "kind": "boundary.stabilize",
+      "result": null
+    },
+    {
+      "call": "read_person",
+      "extra": {
+        "target_url": "https://www.linkedin.com/in/ada-lovelace/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-after-goto"
+    },
+    {
+      "call": "read_person",
+      "kind": "boundary.auth_quick",
+      "result": null
+    },
+    {
+      "call": "read_person",
+      "callback_id": "callback-4",
+      "event": "framenavigated",
+      "kind": "listener.remove"
+    },
+    {
+      "call": "read_person",
+      "kind": "boundary.rate_limit"
+    },
+    {
+      "call": "read_person",
+      "kind": "wait_for_selector",
+      "operation": "main",
+      "selector": "main",
+      "state": "visible",
+      "timeout_ms": null
+    },
+    {
+      "call": "read_person",
+      "dismissed": false,
+      "kind": "boundary.modal"
+    },
+    {
+      "call": "read_person",
+      "kind": "evaluate",
+      "operation": "settle_text_length",
+      "program_digest": "1e4628dcad3f"
+    },
+    {
+      "call": "read_person",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "read_person",
+      "kind": "evaluate",
+      "operation": "settle_text_length",
+      "program_digest": "1e4628dcad3f"
+    },
+    {
+      "call": "read_person",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "read_person",
+      "kind": "evaluate",
+      "operation": "settle_text_length",
+      "program_digest": "1e4628dcad3f"
+    },
+    {
+      "call": "read_person",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "read_person",
+      "kind": "evaluate",
+      "operation": "settle_text_length",
+      "program_digest": "1e4628dcad3f"
+    },
+    {
+      "call": "read_person",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "read_person",
+      "kind": "evaluate",
+      "operation": "settle_text_length",
+      "program_digest": "1e4628dcad3f"
+    },
+    {
+      "call": "read_person",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "read_person",
+      "kind": "evaluate",
+      "operation": "settle_text_length",
+      "program_digest": "1e4628dcad3f"
+    },
+    {
+      "call": "read_person",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "read_person",
+      "kind": "evaluate",
+      "operation": "settle_text_length",
+      "program_digest": "1e4628dcad3f"
+    },
+    {
+      "call": "read_person",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "read_person",
+      "kind": "evaluate",
+      "operation": "settle_text_length",
+      "program_digest": "1e4628dcad3f"
+    },
+    {
+      "call": "read_person",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "read_person",
+      "kind": "evaluate",
+      "operation": "settle_text_length",
+      "program_digest": "1e4628dcad3f"
+    },
+    {
+      "call": "read_person",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "read_person",
+      "kind": "evaluate",
+      "operation": "settle_text_length",
+      "program_digest": "1e4628dcad3f"
+    },
+    {
+      "actual_scrolls": 2,
+      "call": "read_person",
+      "kind": "boundary.scroll_body",
+      "max_scrolls": 5,
+      "pause_time": 0.5
+    },
+    {
+      "arg": {
+        "selectors": [
+          "main"
+        ]
+      },
+      "call": "read_person",
+      "kind": "evaluate",
+      "operation": "root_content",
+      "program_digest": "e6b2be4ebddd"
+    },
+    {
+      "call": "read_person",
+      "callback_id": "callback-5",
+      "event": "request",
+      "kind": "listener.remove"
+    },
+    {
+      "call": "read_person",
+      "callback_id": "callback-6",
+      "event": "requestfinished",
+      "kind": "listener.remove"
+    },
+    {
+      "call": "read_person",
+      "callback_id": "callback-7",
+      "event": "requestfailed",
+      "kind": "listener.remove"
+    },
+    {
+      "arg": null,
+      "call": "read_person",
+      "kind": "wait_for_function",
+      "operation": "profile_message_target_ready",
+      "program_digest": "3019786723e3",
+      "timeout_ms": 1000
+    },
+    {
+      "call": "read_person",
+      "kind": "evaluate",
+      "operation": "profile_message_target",
+      "program_digest": "717aa5e8c7c8"
+    },
+    {
+      "call": "read_person",
+      "kind": "callback.progress",
+      "message": "Read main_profile (1/12)",
+      "percent": 8
+    },
+    {
+      "call": "read_person",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 2.0
+    },
+    {
+      "call": "read_person",
+      "callback_id": "callback-8",
+      "event": "framenavigated",
+      "kind": "listener.add"
+    },
+    {
+      "call": "read_person",
+      "extra": {
+        "target_url": "https://www.linkedin.com/in/ada-lovelace/details/experience/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-before-goto"
+    },
+    {
+      "call": "read_person",
+      "kind": "navigate",
+      "landed_url": "https://www.linkedin.com/in/ada-lovelace/details/experience/",
+      "requested_url": "https://www.linkedin.com/in/ada-lovelace/details/experience/",
+      "timeout_ms": 30000,
+      "wait_until": "domcontentloaded"
+    },
+    {
+      "call": "read_person",
+      "description": "goto https://www.linkedin.com/in/ada-lovelace/details/experience/",
+      "kind": "boundary.stabilize",
+      "result": null
+    },
+    {
+      "call": "read_person",
+      "extra": {
+        "target_url": "https://www.linkedin.com/in/ada-lovelace/details/experience/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-after-goto"
+    },
+    {
+      "call": "read_person",
+      "kind": "boundary.auth_quick",
+      "result": null
+    },
+    {
+      "call": "read_person",
+      "callback_id": "callback-8",
+      "event": "framenavigated",
+      "kind": "listener.remove"
+    },
+    {
+      "call": "read_person",
+      "kind": "boundary.rate_limit"
+    },
+    {
+      "call": "read_person",
+      "kind": "wait_for_selector",
+      "operation": "main",
+      "selector": "main",
+      "state": "visible",
+      "timeout_ms": null
+    },
+    {
+      "call": "read_person",
+      "dismissed": false,
+      "kind": "boundary.modal"
+    },
+    {
+      "arg": null,
+      "call": "read_person",
+      "kind": "wait_for_function",
+      "operation": "profile_details_ready",
+      "program_digest": "652e003606ba",
+      "timeout_ms": 10000
+    },
+    {
+      "call": "read_person",
+      "kind": "locator.create",
+      "locator": "show_more",
+      "parent": null,
+      "selector": "main button"
+    },
+    {
+      "call": "read_person",
+      "kind": "locator.derive",
+      "locator": "show_more.filtered",
+      "operation": "filter:^Show (more|all)\\b/re.IGNORECASE|re.UNICODE",
+      "parent": "show_more"
+    },
+    {
+      "call": "read_person",
+      "kind": "locator.count",
+      "locator": "show_more.filtered"
+    },
+    {
+      "actual_scrolls": 2,
+      "call": "read_person",
+      "kind": "boundary.scroll_body",
+      "max_scrolls": 5,
+      "pause_time": 0.5
+    },
+    {
+      "arg": {
+        "selectors": [
+          "main"
+        ]
+      },
+      "call": "read_person",
+      "kind": "evaluate",
+      "operation": "root_content",
+      "program_digest": "e6b2be4ebddd"
+    },
+    {
+      "call": "read_person",
+      "kind": "callback.progress",
+      "message": "Read experience (2/12)",
+      "percent": 16
+    },
+    {
+      "call": "read_person",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 2.0
+    },
+    {
+      "call": "read_person",
+      "callback_id": "callback-9",
+      "event": "framenavigated",
+      "kind": "listener.add"
+    },
+    {
+      "call": "read_person",
+      "extra": {
+        "target_url": "https://www.linkedin.com/in/ada-lovelace/details/education/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-before-goto"
+    },
+    {
+      "call": "read_person",
+      "kind": "navigate",
+      "landed_url": "https://www.linkedin.com/in/ada-lovelace/details/education/",
+      "requested_url": "https://www.linkedin.com/in/ada-lovelace/details/education/",
+      "timeout_ms": 30000,
+      "wait_until": "domcontentloaded"
+    },
+    {
+      "call": "read_person",
+      "description": "goto https://www.linkedin.com/in/ada-lovelace/details/education/",
+      "kind": "boundary.stabilize",
+      "result": null
+    },
+    {
+      "call": "read_person",
+      "extra": {
+        "target_url": "https://www.linkedin.com/in/ada-lovelace/details/education/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-after-goto"
+    },
+    {
+      "call": "read_person",
+      "kind": "boundary.auth_quick",
+      "result": null
+    },
+    {
+      "call": "read_person",
+      "callback_id": "callback-9",
+      "event": "framenavigated",
+      "kind": "listener.remove"
+    },
+    {
+      "call": "read_person",
+      "kind": "boundary.rate_limit"
+    },
+    {
+      "call": "read_person",
+      "kind": "wait_for_selector",
+      "operation": "main",
+      "selector": "main",
+      "state": "visible",
+      "timeout_ms": null
+    },
+    {
+      "call": "read_person",
+      "dismissed": false,
+      "kind": "boundary.modal"
+    },
+    {
+      "arg": null,
+      "call": "read_person",
+      "kind": "wait_for_function",
+      "operation": "profile_details_ready",
+      "program_digest": "652e003606ba",
+      "timeout_ms": 10000
+    },
+    {
+      "call": "read_person",
+      "kind": "locator.create",
+      "locator": "show_more",
+      "parent": null,
+      "selector": "main button"
+    },
+    {
+      "call": "read_person",
+      "kind": "locator.derive",
+      "locator": "show_more.filtered",
+      "operation": "filter:^Show (more|all)\\b/re.IGNORECASE|re.UNICODE",
+      "parent": "show_more"
+    },
+    {
+      "call": "read_person",
+      "kind": "locator.count",
+      "locator": "show_more.filtered"
+    },
+    {
+      "actual_scrolls": 2,
+      "call": "read_person",
+      "kind": "boundary.scroll_body",
+      "max_scrolls": 5,
+      "pause_time": 0.5
+    },
+    {
+      "arg": {
+        "selectors": [
+          "main"
+        ]
+      },
+      "call": "read_person",
+      "kind": "evaluate",
+      "operation": "root_content",
+      "program_digest": "e6b2be4ebddd"
+    },
+    {
+      "call": "read_person",
+      "kind": "callback.progress",
+      "message": "Read education (3/12)",
+      "percent": 24
+    },
+    {
+      "call": "read_person",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 2.0
+    },
+    {
+      "call": "read_person",
+      "callback_id": "callback-10",
+      "event": "framenavigated",
+      "kind": "listener.add"
+    },
+    {
+      "call": "read_person",
+      "extra": {
+        "target_url": "https://www.linkedin.com/in/ada-lovelace/details/interests/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-before-goto"
+    },
+    {
+      "call": "read_person",
+      "kind": "navigate",
+      "landed_url": "https://www.linkedin.com/in/ada-lovelace/details/interests/",
+      "requested_url": "https://www.linkedin.com/in/ada-lovelace/details/interests/",
+      "timeout_ms": 30000,
+      "wait_until": "domcontentloaded"
+    },
+    {
+      "call": "read_person",
+      "description": "goto https://www.linkedin.com/in/ada-lovelace/details/interests/",
+      "kind": "boundary.stabilize",
+      "result": null
+    },
+    {
+      "call": "read_person",
+      "extra": {
+        "target_url": "https://www.linkedin.com/in/ada-lovelace/details/interests/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-after-goto"
+    },
+    {
+      "call": "read_person",
+      "kind": "boundary.auth_quick",
+      "result": null
+    },
+    {
+      "call": "read_person",
+      "callback_id": "callback-10",
+      "event": "framenavigated",
+      "kind": "listener.remove"
+    },
+    {
+      "call": "read_person",
+      "kind": "boundary.rate_limit"
+    },
+    {
+      "call": "read_person",
+      "kind": "wait_for_selector",
+      "operation": "main",
+      "selector": "main",
+      "state": "visible",
+      "timeout_ms": null
+    },
+    {
+      "call": "read_person",
+      "dismissed": false,
+      "kind": "boundary.modal"
+    },
+    {
+      "arg": null,
+      "call": "read_person",
+      "kind": "wait_for_function",
+      "operation": "profile_details_ready",
+      "program_digest": "652e003606ba",
+      "timeout_ms": 10000
+    },
+    {
+      "call": "read_person",
+      "kind": "locator.create",
+      "locator": "show_more",
+      "parent": null,
+      "selector": "main button"
+    },
+    {
+      "call": "read_person",
+      "kind": "locator.derive",
+      "locator": "show_more.filtered",
+      "operation": "filter:^Show (more|all)\\b/re.IGNORECASE|re.UNICODE",
+      "parent": "show_more"
+    },
+    {
+      "call": "read_person",
+      "kind": "locator.count",
+      "locator": "show_more.filtered"
+    },
+    {
+      "actual_scrolls": 2,
+      "call": "read_person",
+      "kind": "boundary.scroll_body",
+      "max_scrolls": 5,
+      "pause_time": 0.5
+    },
+    {
+      "arg": {
+        "selectors": [
+          "main"
+        ]
+      },
+      "call": "read_person",
+      "kind": "evaluate",
+      "operation": "root_content",
+      "program_digest": "e6b2be4ebddd"
+    },
+    {
+      "call": "read_person",
+      "kind": "callback.progress",
+      "message": "Read interests (4/12)",
+      "percent": 32
+    },
+    {
+      "call": "read_person",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 2.0
+    },
+    {
+      "call": "read_person",
+      "callback_id": "callback-11",
+      "event": "framenavigated",
+      "kind": "listener.add"
+    },
+    {
+      "call": "read_person",
+      "extra": {
+        "target_url": "https://www.linkedin.com/in/ada-lovelace/details/honors/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-before-goto"
+    },
+    {
+      "call": "read_person",
+      "kind": "navigate",
+      "landed_url": "https://www.linkedin.com/in/ada-lovelace/details/honors/",
+      "requested_url": "https://www.linkedin.com/in/ada-lovelace/details/honors/",
+      "timeout_ms": 30000,
+      "wait_until": "domcontentloaded"
+    },
+    {
+      "call": "read_person",
+      "description": "goto https://www.linkedin.com/in/ada-lovelace/details/honors/",
+      "kind": "boundary.stabilize",
+      "result": null
+    },
+    {
+      "call": "read_person",
+      "extra": {
+        "target_url": "https://www.linkedin.com/in/ada-lovelace/details/honors/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-after-goto"
+    },
+    {
+      "call": "read_person",
+      "kind": "boundary.auth_quick",
+      "result": null
+    },
+    {
+      "call": "read_person",
+      "callback_id": "callback-11",
+      "event": "framenavigated",
+      "kind": "listener.remove"
+    },
+    {
+      "call": "read_person",
+      "kind": "boundary.rate_limit"
+    },
+    {
+      "call": "read_person",
+      "kind": "wait_for_selector",
+      "operation": "main",
+      "selector": "main",
+      "state": "visible",
+      "timeout_ms": null
+    },
+    {
+      "call": "read_person",
+      "dismissed": false,
+      "kind": "boundary.modal"
+    },
+    {
+      "arg": null,
+      "call": "read_person",
+      "kind": "wait_for_function",
+      "operation": "profile_details_ready",
+      "program_digest": "652e003606ba",
+      "timeout_ms": 10000
+    },
+    {
+      "call": "read_person",
+      "kind": "locator.create",
+      "locator": "show_more",
+      "parent": null,
+      "selector": "main button"
+    },
+    {
+      "call": "read_person",
+      "kind": "locator.derive",
+      "locator": "show_more.filtered",
+      "operation": "filter:^Show (more|all)\\b/re.IGNORECASE|re.UNICODE",
+      "parent": "show_more"
+    },
+    {
+      "call": "read_person",
+      "kind": "locator.count",
+      "locator": "show_more.filtered"
+    },
+    {
+      "actual_scrolls": 2,
+      "call": "read_person",
+      "kind": "boundary.scroll_body",
+      "max_scrolls": 5,
+      "pause_time": 0.5
+    },
+    {
+      "arg": {
+        "selectors": [
+          "main"
+        ]
+      },
+      "call": "read_person",
+      "kind": "evaluate",
+      "operation": "root_content",
+      "program_digest": "e6b2be4ebddd"
+    },
+    {
+      "call": "read_person",
+      "kind": "callback.progress",
+      "message": "Read honors (5/12)",
+      "percent": 40
+    },
+    {
+      "call": "read_person",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 2.0
+    },
+    {
+      "call": "read_person",
+      "callback_id": "callback-12",
+      "event": "framenavigated",
+      "kind": "listener.add"
+    },
+    {
+      "call": "read_person",
+      "extra": {
+        "target_url": "https://www.linkedin.com/in/ada-lovelace/details/volunteering-experiences/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-before-goto"
+    },
+    {
+      "call": "read_person",
+      "kind": "navigate",
+      "landed_url": "https://www.linkedin.com/in/ada-lovelace/details/volunteering-experiences/",
+      "requested_url": "https://www.linkedin.com/in/ada-lovelace/details/volunteering-experiences/",
+      "timeout_ms": 30000,
+      "wait_until": "domcontentloaded"
+    },
+    {
+      "call": "read_person",
+      "description": "goto https://www.linkedin.com/in/ada-lovelace/details/volunteering-experiences/",
+      "kind": "boundary.stabilize",
+      "result": null
+    },
+    {
+      "call": "read_person",
+      "extra": {
+        "target_url": "https://www.linkedin.com/in/ada-lovelace/details/volunteering-experiences/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-after-goto"
+    },
+    {
+      "call": "read_person",
+      "kind": "boundary.auth_quick",
+      "result": null
+    },
+    {
+      "call": "read_person",
+      "callback_id": "callback-12",
+      "event": "framenavigated",
+      "kind": "listener.remove"
+    },
+    {
+      "call": "read_person",
+      "kind": "boundary.rate_limit"
+    },
+    {
+      "call": "read_person",
+      "kind": "wait_for_selector",
+      "operation": "main",
+      "selector": "main",
+      "state": "visible",
+      "timeout_ms": null
+    },
+    {
+      "call": "read_person",
+      "dismissed": false,
+      "kind": "boundary.modal"
+    },
+    {
+      "arg": null,
+      "call": "read_person",
+      "kind": "wait_for_function",
+      "operation": "profile_details_ready",
+      "program_digest": "652e003606ba",
+      "timeout_ms": 10000
+    },
+    {
+      "call": "read_person",
+      "kind": "locator.create",
+      "locator": "show_more",
+      "parent": null,
+      "selector": "main button"
+    },
+    {
+      "call": "read_person",
+      "kind": "locator.derive",
+      "locator": "show_more.filtered",
+      "operation": "filter:^Show (more|all)\\b/re.IGNORECASE|re.UNICODE",
+      "parent": "show_more"
+    },
+    {
+      "call": "read_person",
+      "kind": "locator.count",
+      "locator": "show_more.filtered"
+    },
+    {
+      "actual_scrolls": 2,
+      "call": "read_person",
+      "kind": "boundary.scroll_body",
+      "max_scrolls": 5,
+      "pause_time": 0.5
+    },
+    {
+      "arg": {
+        "selectors": [
+          "main"
+        ]
+      },
+      "call": "read_person",
+      "kind": "evaluate",
+      "operation": "root_content",
+      "program_digest": "e6b2be4ebddd"
+    },
+    {
+      "call": "read_person",
+      "kind": "callback.progress",
+      "message": "Read volunteering (6/12)",
+      "percent": 48
+    },
+    {
+      "call": "read_person",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 2.0
+    },
+    {
+      "call": "read_person",
+      "callback_id": "callback-13",
+      "event": "framenavigated",
+      "kind": "listener.add"
+    },
+    {
+      "call": "read_person",
+      "extra": {
+        "target_url": "https://www.linkedin.com/in/ada-lovelace/details/languages/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-before-goto"
+    },
+    {
+      "call": "read_person",
+      "kind": "navigate",
+      "landed_url": "https://www.linkedin.com/in/ada-lovelace/details/languages/",
+      "requested_url": "https://www.linkedin.com/in/ada-lovelace/details/languages/",
+      "timeout_ms": 30000,
+      "wait_until": "domcontentloaded"
+    },
+    {
+      "call": "read_person",
+      "description": "goto https://www.linkedin.com/in/ada-lovelace/details/languages/",
+      "kind": "boundary.stabilize",
+      "result": null
+    },
+    {
+      "call": "read_person",
+      "extra": {
+        "target_url": "https://www.linkedin.com/in/ada-lovelace/details/languages/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-after-goto"
+    },
+    {
+      "call": "read_person",
+      "kind": "boundary.auth_quick",
+      "result": null
+    },
+    {
+      "call": "read_person",
+      "callback_id": "callback-13",
+      "event": "framenavigated",
+      "kind": "listener.remove"
+    },
+    {
+      "call": "read_person",
+      "kind": "boundary.rate_limit"
+    },
+    {
+      "call": "read_person",
+      "kind": "wait_for_selector",
+      "operation": "main",
+      "selector": "main",
+      "state": "visible",
+      "timeout_ms": null
+    },
+    {
+      "call": "read_person",
+      "dismissed": false,
+      "kind": "boundary.modal"
+    },
+    {
+      "arg": null,
+      "call": "read_person",
+      "kind": "wait_for_function",
+      "operation": "profile_details_ready",
+      "program_digest": "652e003606ba",
+      "timeout_ms": 10000
+    },
+    {
+      "call": "read_person",
+      "kind": "locator.create",
+      "locator": "show_more",
+      "parent": null,
+      "selector": "main button"
+    },
+    {
+      "call": "read_person",
+      "kind": "locator.derive",
+      "locator": "show_more.filtered",
+      "operation": "filter:^Show (more|all)\\b/re.IGNORECASE|re.UNICODE",
+      "parent": "show_more"
+    },
+    {
+      "call": "read_person",
+      "kind": "locator.count",
+      "locator": "show_more.filtered"
+    },
+    {
+      "actual_scrolls": 2,
+      "call": "read_person",
+      "kind": "boundary.scroll_body",
+      "max_scrolls": 5,
+      "pause_time": 0.5
+    },
+    {
+      "arg": {
+        "selectors": [
+          "main"
+        ]
+      },
+      "call": "read_person",
+      "kind": "evaluate",
+      "operation": "root_content",
+      "program_digest": "e6b2be4ebddd"
+    },
+    {
+      "call": "read_person",
+      "kind": "callback.progress",
+      "message": "Read languages (7/12)",
+      "percent": 55
+    },
+    {
+      "call": "read_person",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 2.0
+    },
+    {
+      "call": "read_person",
+      "callback_id": "callback-14",
+      "event": "framenavigated",
+      "kind": "listener.add"
+    },
+    {
+      "call": "read_person",
+      "extra": {
+        "target_url": "https://www.linkedin.com/in/ada-lovelace/details/certifications/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-before-goto"
+    },
+    {
+      "call": "read_person",
+      "kind": "navigate",
+      "landed_url": "https://www.linkedin.com/in/ada-lovelace/details/certifications/",
+      "requested_url": "https://www.linkedin.com/in/ada-lovelace/details/certifications/",
+      "timeout_ms": 30000,
+      "wait_until": "domcontentloaded"
+    },
+    {
+      "call": "read_person",
+      "description": "goto https://www.linkedin.com/in/ada-lovelace/details/certifications/",
+      "kind": "boundary.stabilize",
+      "result": null
+    },
+    {
+      "call": "read_person",
+      "extra": {
+        "target_url": "https://www.linkedin.com/in/ada-lovelace/details/certifications/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-after-goto"
+    },
+    {
+      "call": "read_person",
+      "kind": "boundary.auth_quick",
+      "result": null
+    },
+    {
+      "call": "read_person",
+      "callback_id": "callback-14",
+      "event": "framenavigated",
+      "kind": "listener.remove"
+    },
+    {
+      "call": "read_person",
+      "kind": "boundary.rate_limit"
+    },
+    {
+      "call": "read_person",
+      "kind": "wait_for_selector",
+      "operation": "main",
+      "selector": "main",
+      "state": "visible",
+      "timeout_ms": null
+    },
+    {
+      "call": "read_person",
+      "dismissed": false,
+      "kind": "boundary.modal"
+    },
+    {
+      "arg": null,
+      "call": "read_person",
+      "kind": "wait_for_function",
+      "operation": "profile_details_ready",
+      "program_digest": "652e003606ba",
+      "timeout_ms": 10000
+    },
+    {
+      "call": "read_person",
+      "kind": "locator.create",
+      "locator": "show_more",
+      "parent": null,
+      "selector": "main button"
+    },
+    {
+      "call": "read_person",
+      "kind": "locator.derive",
+      "locator": "show_more.filtered",
+      "operation": "filter:^Show (more|all)\\b/re.IGNORECASE|re.UNICODE",
+      "parent": "show_more"
+    },
+    {
+      "call": "read_person",
+      "kind": "locator.count",
+      "locator": "show_more.filtered"
+    },
+    {
+      "actual_scrolls": 2,
+      "call": "read_person",
+      "kind": "boundary.scroll_body",
+      "max_scrolls": 5,
+      "pause_time": 0.5
+    },
+    {
+      "arg": {
+        "selectors": [
+          "main"
+        ]
+      },
+      "call": "read_person",
+      "kind": "evaluate",
+      "operation": "root_content",
+      "program_digest": "e6b2be4ebddd"
+    },
+    {
+      "call": "read_person",
+      "kind": "callback.progress",
+      "message": "Read certifications (8/12)",
+      "percent": 63
+    },
+    {
+      "call": "read_person",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 2.0
+    },
+    {
+      "call": "read_person",
+      "callback_id": "callback-15",
+      "event": "framenavigated",
+      "kind": "listener.add"
+    },
+    {
+      "call": "read_person",
+      "extra": {
+        "target_url": "https://www.linkedin.com/in/ada-lovelace/details/skills/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-before-goto"
+    },
+    {
+      "call": "read_person",
+      "kind": "navigate",
+      "landed_url": "https://www.linkedin.com/in/ada-lovelace/details/skills/",
+      "requested_url": "https://www.linkedin.com/in/ada-lovelace/details/skills/",
+      "timeout_ms": 30000,
+      "wait_until": "domcontentloaded"
+    },
+    {
+      "call": "read_person",
+      "description": "goto https://www.linkedin.com/in/ada-lovelace/details/skills/",
+      "kind": "boundary.stabilize",
+      "result": null
+    },
+    {
+      "call": "read_person",
+      "extra": {
+        "target_url": "https://www.linkedin.com/in/ada-lovelace/details/skills/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-after-goto"
+    },
+    {
+      "call": "read_person",
+      "kind": "boundary.auth_quick",
+      "result": null
+    },
+    {
+      "call": "read_person",
+      "callback_id": "callback-15",
+      "event": "framenavigated",
+      "kind": "listener.remove"
+    },
+    {
+      "call": "read_person",
+      "kind": "boundary.rate_limit"
+    },
+    {
+      "call": "read_person",
+      "kind": "wait_for_selector",
+      "operation": "main",
+      "selector": "main",
+      "state": "visible",
+      "timeout_ms": null
+    },
+    {
+      "call": "read_person",
+      "dismissed": false,
+      "kind": "boundary.modal"
+    },
+    {
+      "arg": null,
+      "call": "read_person",
+      "kind": "wait_for_function",
+      "operation": "profile_details_ready",
+      "program_digest": "652e003606ba",
+      "timeout_ms": 10000
+    },
+    {
+      "call": "read_person",
+      "kind": "locator.create",
+      "locator": "show_more",
+      "parent": null,
+      "selector": "main button"
+    },
+    {
+      "call": "read_person",
+      "kind": "locator.derive",
+      "locator": "show_more.filtered",
+      "operation": "filter:^Show (more|all)\\b/re.IGNORECASE|re.UNICODE",
+      "parent": "show_more"
+    },
+    {
+      "call": "read_person",
+      "kind": "locator.count",
+      "locator": "show_more.filtered"
+    },
+    {
+      "call": "read_person",
+      "kind": "mouse.move",
+      "x": 640,
+      "y": 360
+    },
+    {
+      "call": "read_person",
+      "kind": "evaluate",
+      "operation": "wheel_load_text_length",
+      "program_digest": "095957826b5e"
+    },
+    {
+      "call": "read_person",
+      "delta_x": 0,
+      "delta_y": 2000,
+      "kind": "mouse.wheel"
+    },
+    {
+      "call": "read_person",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 1.5
+    },
+    {
+      "call": "read_person",
+      "kind": "evaluate",
+      "operation": "wheel_load_text_length",
+      "program_digest": "095957826b5e"
+    },
+    {
+      "call": "read_person",
+      "delta_x": 0,
+      "delta_y": 2000,
+      "kind": "mouse.wheel"
+    },
+    {
+      "call": "read_person",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 1.5
+    },
+    {
+      "call": "read_person",
+      "kind": "evaluate",
+      "operation": "wheel_load_text_length",
+      "program_digest": "095957826b5e"
+    },
+    {
+      "call": "read_person",
+      "delta_x": 0,
+      "delta_y": 2000,
+      "kind": "mouse.wheel"
+    },
+    {
+      "call": "read_person",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 1.5
+    },
+    {
+      "call": "read_person",
+      "kind": "evaluate",
+      "operation": "wheel_load_text_length",
+      "program_digest": "095957826b5e"
+    },
+    {
+      "actual_scrolls": 2,
+      "call": "read_person",
+      "kind": "boundary.scroll_body",
+      "max_scrolls": 5,
+      "pause_time": 0.5
+    },
+    {
+      "arg": {
+        "selectors": [
+          "main"
+        ]
+      },
+      "call": "read_person",
+      "kind": "evaluate",
+      "operation": "root_content",
+      "program_digest": "e6b2be4ebddd"
+    },
+    {
+      "call": "read_person",
+      "kind": "callback.progress",
+      "message": "Read skills (9/12)",
+      "percent": 71
+    },
+    {
+      "call": "read_person",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 2.0
+    },
+    {
+      "call": "read_person",
+      "callback_id": "callback-16",
+      "event": "framenavigated",
+      "kind": "listener.add"
+    },
+    {
+      "call": "read_person",
+      "extra": {
+        "target_url": "https://www.linkedin.com/in/ada-lovelace/details/projects/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-before-goto"
+    },
+    {
+      "call": "read_person",
+      "kind": "navigate",
+      "landed_url": "https://www.linkedin.com/in/ada-lovelace/details/projects/",
+      "requested_url": "https://www.linkedin.com/in/ada-lovelace/details/projects/",
+      "timeout_ms": 30000,
+      "wait_until": "domcontentloaded"
+    },
+    {
+      "call": "read_person",
+      "description": "goto https://www.linkedin.com/in/ada-lovelace/details/projects/",
+      "kind": "boundary.stabilize",
+      "result": null
+    },
+    {
+      "call": "read_person",
+      "extra": {
+        "target_url": "https://www.linkedin.com/in/ada-lovelace/details/projects/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-after-goto"
+    },
+    {
+      "call": "read_person",
+      "kind": "boundary.auth_quick",
+      "result": null
+    },
+    {
+      "call": "read_person",
+      "callback_id": "callback-16",
+      "event": "framenavigated",
+      "kind": "listener.remove"
+    },
+    {
+      "call": "read_person",
+      "kind": "boundary.rate_limit"
+    },
+    {
+      "call": "read_person",
+      "kind": "wait_for_selector",
+      "operation": "main",
+      "selector": "main",
+      "state": "visible",
+      "timeout_ms": null
+    },
+    {
+      "call": "read_person",
+      "dismissed": false,
+      "kind": "boundary.modal"
+    },
+    {
+      "arg": null,
+      "call": "read_person",
+      "kind": "wait_for_function",
+      "operation": "profile_details_ready",
+      "program_digest": "652e003606ba",
+      "timeout_ms": 10000
+    },
+    {
+      "call": "read_person",
+      "kind": "locator.create",
+      "locator": "show_more",
+      "parent": null,
+      "selector": "main button"
+    },
+    {
+      "call": "read_person",
+      "kind": "locator.derive",
+      "locator": "show_more.filtered",
+      "operation": "filter:^Show (more|all)\\b/re.IGNORECASE|re.UNICODE",
+      "parent": "show_more"
+    },
+    {
+      "call": "read_person",
+      "kind": "locator.count",
+      "locator": "show_more.filtered"
+    },
+    {
+      "actual_scrolls": 2,
+      "call": "read_person",
+      "kind": "boundary.scroll_body",
+      "max_scrolls": 5,
+      "pause_time": 0.5
+    },
+    {
+      "arg": {
+        "selectors": [
+          "main"
+        ]
+      },
+      "call": "read_person",
+      "kind": "evaluate",
+      "operation": "root_content",
+      "program_digest": "e6b2be4ebddd"
+    },
+    {
+      "call": "read_person",
+      "kind": "callback.progress",
+      "message": "Read projects (10/12)",
+      "percent": 79
+    },
+    {
+      "call": "read_person",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 2.0
+    },
+    {
+      "call": "read_person",
+      "callback_id": "callback-17",
+      "event": "framenavigated",
+      "kind": "listener.add"
+    },
+    {
+      "call": "read_person",
+      "extra": {
+        "target_url": "https://www.linkedin.com/in/ada-lovelace/overlay/contact-info/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-before-goto"
+    },
+    {
+      "call": "read_person",
+      "kind": "navigate",
+      "landed_url": "https://www.linkedin.com/in/ada-lovelace/overlay/contact-info/",
+      "requested_url": "https://www.linkedin.com/in/ada-lovelace/overlay/contact-info/",
+      "timeout_ms": 30000,
+      "wait_until": "domcontentloaded"
+    },
+    {
+      "call": "read_person",
+      "description": "goto https://www.linkedin.com/in/ada-lovelace/overlay/contact-info/",
+      "kind": "boundary.stabilize",
+      "result": null
+    },
+    {
+      "call": "read_person",
+      "extra": {
+        "target_url": "https://www.linkedin.com/in/ada-lovelace/overlay/contact-info/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-after-goto"
+    },
+    {
+      "call": "read_person",
+      "kind": "boundary.auth_quick",
+      "result": null
+    },
+    {
+      "call": "read_person",
+      "callback_id": "callback-17",
+      "event": "framenavigated",
+      "kind": "listener.remove"
+    },
+    {
+      "call": "read_person",
+      "kind": "boundary.rate_limit"
+    },
+    {
+      "call": "read_person",
+      "kind": "wait_for_selector",
+      "operation": "dialog",
+      "selector": "dialog[open], .artdeco-modal__content",
+      "state": "visible",
+      "timeout_ms": null
+    },
+    {
+      "arg": {
+        "selectors": [
+          "dialog[open]",
+          ".artdeco-modal__content"
+        ]
+      },
+      "call": "read_person",
+      "kind": "evaluate",
+      "operation": "root_content",
+      "program_digest": "e6b2be4ebddd"
+    },
+    {
+      "call": "read_person",
+      "kind": "callback.progress",
+      "message": "Read contact_info (11/12)",
+      "percent": 87
+    },
+    {
+      "call": "read_person",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 2.0
+    },
+    {
+      "call": "read_person",
+      "callback_id": "callback-18",
+      "event": "response",
+      "kind": "listener.add"
+    },
+    {
+      "call": "read_person",
+      "callback_id": "callback-19",
+      "event": "framenavigated",
+      "kind": "listener.add"
+    },
+    {
+      "call": "read_person",
+      "extra": {
+        "target_url": "https://www.linkedin.com/in/ada-lovelace/recent-activity/all/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-before-goto"
+    },
+    {
+      "call": "read_person",
+      "kind": "navigate",
+      "landed_url": "https://www.linkedin.com/in/ada-lovelace/recent-activity/all/",
+      "requested_url": "https://www.linkedin.com/in/ada-lovelace/recent-activity/all/",
+      "timeout_ms": 30000,
+      "wait_until": "domcontentloaded"
+    },
+    {
+      "call": "read_person",
+      "description": "goto https://www.linkedin.com/in/ada-lovelace/recent-activity/all/",
+      "kind": "boundary.stabilize",
+      "result": null
+    },
+    {
+      "call": "read_person",
+      "extra": {
+        "target_url": "https://www.linkedin.com/in/ada-lovelace/recent-activity/all/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-after-goto"
+    },
+    {
+      "call": "read_person",
+      "kind": "boundary.auth_quick",
+      "result": null
+    },
+    {
+      "call": "read_person",
+      "callback_id": "callback-19",
+      "event": "framenavigated",
+      "kind": "listener.remove"
+    },
+    {
+      "call": "read_person",
+      "kind": "boundary.rate_limit"
+    },
+    {
+      "call": "read_person",
+      "kind": "wait_for_selector",
+      "operation": "main",
+      "selector": "main",
+      "state": "visible",
+      "timeout_ms": null
+    },
+    {
+      "call": "read_person",
+      "dismissed": false,
+      "kind": "boundary.modal"
+    },
+    {
+      "arg": null,
+      "call": "read_person",
+      "kind": "wait_for_function",
+      "operation": "main_text_200",
+      "program_digest": "24943facf9de",
+      "timeout_ms": 10000
+    },
+    {
+      "actual_scrolls": 2,
+      "call": "read_person",
+      "kind": "boundary.scroll_body",
+      "max_scrolls": 10,
+      "pause_time": 1.0
+    },
+    {
+      "arg": {
+        "selectors": [
+          "main"
+        ]
+      },
+      "call": "read_person",
+      "kind": "evaluate",
+      "operation": "root_content",
+      "program_digest": "e6b2be4ebddd"
+    },
+    {
+      "call": "read_person",
+      "callback_id": "callback-20",
+      "event": "response",
+      "kind": "listener.remove"
+    },
+    {
+      "call": "read_person",
+      "kind": "callback.progress",
+      "message": "Read posts (12/12)",
+      "percent": 95
+    },
+    {
+      "call": "read_person",
+      "kind": "callback.complete",
+      "operation": "person profile",
+      "result_url": "https://www.linkedin.com/in/ada-lovelace/"
+    }
+  ],
+  "result": {
+    "profile_urn": "ACoAA-policy",
+    "references": {
+      "experience": [
+        {
+          "context": "experience",
+          "kind": "company",
+          "text": "Employer 0",
+          "url": "/company/policy-employer-0/"
+        },
+        {
+          "context": "experience",
+          "kind": "company",
+          "text": "Employer 1",
+          "url": "/company/policy-employer-1/"
+        },
+        {
+          "context": "experience",
+          "kind": "company",
+          "text": "Employer 2",
+          "url": "/company/policy-employer-2/"
+        },
+        {
+          "context": "experience",
+          "kind": "company",
+          "text": "Employer 3",
+          "url": "/company/policy-employer-3/"
+        },
+        {
+          "context": "experience",
+          "kind": "company",
+          "text": "Employer 4",
+          "url": "/company/policy-employer-4/"
+        },
+        {
+          "context": "experience",
+          "kind": "company",
+          "text": "Employer 5",
+          "url": "/company/policy-employer-5/"
+        },
+        {
+          "context": "experience",
+          "kind": "company",
+          "text": "Employer 6",
+          "url": "/company/policy-employer-6/"
+        },
+        {
+          "context": "experience",
+          "kind": "company",
+          "text": "Employer 7",
+          "url": "/company/policy-employer-7/"
+        },
+        {
+          "context": "experience",
+          "kind": "company",
+          "text": "Employer 8",
+          "url": "/company/policy-employer-8/"
+        },
+        {
+          "context": "experience",
+          "kind": "company",
+          "text": "Employer 9",
+          "url": "/company/policy-employer-9/"
+        },
+        {
+          "context": "experience",
+          "kind": "company",
+          "text": "Employer 10",
+          "url": "/company/policy-employer-10/"
+        },
+        {
+          "context": "experience",
+          "kind": "company",
+          "text": "Employer 11",
+          "url": "/company/policy-employer-11/"
+        }
+      ]
+    },
+    "section_names": [
+      "main_profile",
+      "experience",
+      "education",
+      "interests",
+      "honors",
+      "volunteering",
+      "languages",
+      "certifications",
+      "skills",
+      "projects",
+      "contact_info",
+      "posts"
+    ],
+    "sections": {
+      "certifications": "certifications content",
+      "contact_info": "contact_info content",
+      "education": "education content",
+      "experience": "experience content",
+      "honors": "honors content",
+      "interests": "interests content",
+      "languages": "languages content",
+      "main_profile": "main_profile content",
+      "posts": "posts content",
+      "projects": "projects content",
+      "skills": "skills content",
+      "volunteering": "volunteering content"
+    },
+    "url": "https://www.linkedin.com/in/ada-lovelace/"
+  },
+  "scenario": "read_person__all_sections",
+  "schema_version": 1
+}

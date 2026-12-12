@@ -4,8 +4,12 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from linkedin_mcp_server.core.exceptions import RateLimitError
-from linkedin_mcp_server.core.utils import detect_rate_limit, scroll_to_bottom
+from linkedin_mcp_server.core.exceptions import (
+    AccountRestrictedError,
+    AuthenticationError,
+    RateLimitError,
+)
+from linkedin_mcp_server.core.utils import detect_rate_limit, scroll_job_sidebar
 
 
 @pytest.fixture
@@ -22,15 +26,36 @@ def mock_page():
 
 
 class TestDetectRateLimit:
-    async def test_checkpoint_url_raises(self, mock_page):
-        mock_page.url = "https://www.linkedin.com/checkpoint/challenge/123"
-        with pytest.raises(RateLimitError, match="security checkpoint"):
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://www.linkedin.com/checkpoint/challenge/123",
+            "https://www.linkedin.com/authwall?trk=login",
+        ],
+    )
+    async def test_challenge_url_needs_login(self, mock_page, url):
+        """Waiting clears no challenge, so it must not read as a rate limit."""
+        mock_page.url = url
+        with pytest.raises(AuthenticationError, match="--login"):
             await detect_rate_limit(mock_page)
 
-    async def test_authwall_url_raises(self, mock_page):
-        mock_page.url = "https://www.linkedin.com/authwall?trk=login"
-        with pytest.raises(RateLimitError, match="security checkpoint"):
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://www.linkedin.com/flagship-web/login/login-restriction/",
+            # Also a `/login` route, so only the order keeps it a restriction.
+            "https://www.linkedin.com/login/login-restriction/",
+        ],
+    )
+    async def test_restriction_url_is_not_a_login(self, mock_page, url):
+        mock_page.url = url
+        with pytest.raises(AccountRestrictedError):
             await detect_rate_limit(mock_page)
+
+    async def test_challenge_word_in_slug_passes(self, mock_page):
+        """A false match here would retire a working session."""
+        mock_page.url = "https://www.linkedin.com/in/authwall-checkpoint/"
+        await detect_rate_limit(mock_page)
 
     async def test_normal_page_with_main_skips_body_heuristic(self, mock_page):
         """A normal page with <main> should NOT trigger body text checks."""
@@ -111,41 +136,56 @@ class TestDetectRateLimit:
         await detect_rate_limit(mock_page)
 
 
-class TestScrollToBottom:
-    async def test_stop_fingerprint_halts_before_scrolling(self):
+class TestScrollDeadline:
+    """A spent scroll budget must not turn into no deadline at all."""
+
+    @staticmethod
+    def _page() -> MagicMock:
         page = MagicMock()
-        page.evaluate = AsyncMock(return_value="A post already processed")
+        page.url = "https://www.linkedin.com/jobs/search/?keywords=python"
+        page.wait_for_selector = AsyncMock()
+        page.evaluate = AsyncMock(return_value={"status": "gone"})
+        return page
 
-        await scroll_to_bottom(
-            page, pause_time=0, stop_fingerprints=["already processed"]
-        )
+    async def test_a_spent_budget_skips_the_scroll(self):
+        """Patchright reads a zero timeout as no timeout.
 
-        # Only the fingerprint probe ran — nothing was scrolled
-        page.evaluate.assert_awaited_once()
-        await_args = page.evaluate.await_args
-        assert await_args is not None
-        assert "innerText" in await_args.args[0]
+        A search that has spent its budget would then wait on a page with no
+        job card until the tool is cancelled, and cancellation throws away
+        every page gathered before it.
+        """
+        page = self._page()
 
-    async def test_without_fingerprints_scrolls_until_height_stable(self):
-        page = MagicMock()
-        page.evaluate = AsyncMock(return_value=1000)  # height never grows
+        assert await scroll_job_sidebar(page, deadline=0) is False
+        page.wait_for_selector.assert_not_called()
 
-        await scroll_to_bottom(page, pause_time=0, max_scrolls=5)
+    async def test_a_sliver_of_budget_is_still_a_timeout(self):
+        """`int(0.0004 * 1000)` is zero, which the guard above does not catch."""
+        page = self._page()
 
-        scripts = [call.args[0] for call in page.evaluate.await_args_list]
-        assert "window.scrollTo(0, document.body.scrollHeight)" in scripts
-        assert not any("innerText" in s for s in scripts)
-        assert len(scripts) == 3  # prev height, scroll, new height -> stop
+        await scroll_job_sidebar(page, deadline=0.0004)
 
-    async def test_empty_fingerprint_is_dropped(self):
-        """An empty string matches every page — it must not stop the scroll."""
-        page = MagicMock()
-        page.evaluate = AsyncMock(return_value=1000)
+        assert page.wait_for_selector.await_args.kwargs["timeout"] == 1
 
-        await scroll_to_bottom(
-            page, pause_time=0, max_scrolls=5, stop_fingerprints=[""]
-        )
+    async def test_a_deadline_spent_releasing_the_rail_still_ends_the_call(self):
+        """Releasing the rail handle is shielded, so a tool deadline that falls
+        inside it would otherwise be swallowed and the scroll return normally
+        after the caller's time was up."""
+        import asyncio
 
-        scripts = [call.args[0] for call in page.evaluate.await_args_list]
-        assert "window.scrollTo(0, document.body.scrollHeight)" in scripts
-        assert not any("innerText" in s for s in scripts)
+        import anyio
+
+        page = self._page()
+        holder = MagicMock()
+
+        async def slow_dispose() -> None:
+            await asyncio.sleep(0.3)
+
+        holder.dispose = AsyncMock(side_effect=slow_dispose)
+        page.evaluate_handle = AsyncMock(return_value=holder)
+
+        with pytest.raises(TimeoutError):
+            with anyio.fail_after(0.1):
+                await scroll_job_sidebar(page)
+
+        holder.dispose.assert_awaited_once()

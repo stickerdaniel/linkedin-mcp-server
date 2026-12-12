@@ -6,19 +6,30 @@ on:
     branches: [main]
     paths: ['pyproject.toml']  # Only trigger when pyproject.toml changes
 
+# Every job then declares what it needs on top of this. Nothing here may run
+# third-party code and hold a credential it does not need: a job with
+# id-token: write can mint an OIDC token for PyPI, so anything executing a
+# build backend, an npm package or a Dockerfile stays in a job without it.
+permissions:
+  contents: read
+
 jobs:
   check-version-bump:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       should-release: ${{ steps.check.outputs.should-release }}
       new-version: ${{ steps.check.outputs.new-version }}
     steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 2  # Need to compare with previous commit
+          persist-credentials: false
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39 # v8.2.0
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           enable-cache: true
 
@@ -45,126 +56,239 @@ jobs:
             echo "should-release=false" >> $GITHUB_OUTPUT
           fi
 
-  release:
+      # The release publishes and tags this commit as it is, so every file
+      # that repeats the version has to agree with pyproject.toml already. CI
+      # checks the same on the bump pull request; this repeats it on the commit
+      # being released, before anything is built or published.
+      - name: Check the versioned files agree
+        if: steps.check.outputs.should-release == 'true'
+        run: python3 scripts/prepare_release.py --check
+
+      # Composed here, before build and publish-pypi, so a CHANGELOG without a
+      # section for this version stops the release while nothing exists yet
+      # that would have to be withdrawn. The previous version is read on its
+      # own and an unreadable parent manifest fails the step. The author of
+      # every pull request the section links is looked up for its credit, and
+      # a failed lookup fails the step too. An author other than the owner or
+      # a bot whose merged pull requests all sit in this section is searched
+      # for and named as a new contributor.
+      - name: Compose release notes
+        if: steps.check.outputs.should-release == 'true'
+        env:
+          VERSION: ${{ steps.check.outputs.new-version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          PREVIOUS=$(git show HEAD~1:pyproject.toml | python3 -c \
+            'import sys, tomllib; print(tomllib.load(sys.stdin.buffer)["project"]["version"])')
+          echo "Previous version: $PREVIOUS"
+          git ls-remote --exit-code --tags origin "refs/tags/v$PREVIOUS"
+          PULLS=$(python3 scripts/compose_release_notes.py --list-pull-requests \
+            --changelog docs/CHANGELOG.md \
+            --version "$VERSION" \
+            --repository "$GITHUB_REPOSITORY")
+          : > "$RUNNER_TEMP/pr-authors.txt"
+          for N in $PULLS; do
+            LOGIN=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$N" --jq .user.login)
+            printf '%s %s\n' "$N" "$LOGIN" >> "$RUNNER_TEMP/pr-authors.txt"
+          done
+          python3 -c 'import json, sys; print(json.dumps(dict(line.split() for line in sys.stdin)))' \
+            < "$RUNNER_TEMP/pr-authors.txt" > "$RUNNER_TEMP/pr-authors.json"
+          OWNER=${GITHUB_REPOSITORY%%/*}
+          cut -d' ' -f2 "$RUNNER_TEMP/pr-authors.txt" | sort -u > "$RUNNER_TEMP/authors.txt"
+          : > "$RUNNER_TEMP/first-contributors.txt"
+          # Read on fd 3, so nothing inside the loop can consume the list.
+          while read -r LOGIN <&3; do
+            case "$LOGIN" in *'[bot]') continue ;; esac
+            if printf '%s\n' "$LOGIN" | grep -qixF "$OWNER"; then continue; fi
+            # Search allows 30 requests a minute; stay under it however many
+            # authors a release credits.
+            sleep 2
+            MERGED=$(gh api -X GET search/issues \
+              -f q="repo:$GITHUB_REPOSITORY is:pr is:merged author:$LOGIN" \
+              -f per_page=100 \
+              --jq '[.incomplete_results, .total_count, .items[].number] | map(tostring) | join(" ")')
+            # Only a complete search that finds this release's pull request and
+            # nothing older names a first contribution; a search that timed out
+            # or found nothing leaves the author unmarked.
+            FIRST=$(python3 -c 'import sys; incomplete, total, *merged = sys.argv[1].split(); print(incomplete == "false" and bool(merged) and int(total) <= 100 and set(merged) <= set(sys.argv[2].split()))' \
+              "$MERGED" "$PULLS")
+            if [ "$FIRST" = True ]; then
+              echo "$LOGIN" >> "$RUNNER_TEMP/first-contributors.txt"
+            fi
+          done 3< "$RUNNER_TEMP/authors.txt"
+          python3 -c 'import json, sys; print(json.dumps(sys.stdin.read().split()))' \
+            < "$RUNNER_TEMP/first-contributors.txt" > "$RUNNER_TEMP/first-contributors.json"
+          python3 scripts/compose_release_notes.py \
+            --changelog docs/CHANGELOG.md \
+            --template .github/RELEASE_NOTES_TEMPLATE.md \
+            --fragments-dir changelog.d \
+            --version "$VERSION" \
+            --previous-version "$PREVIOUS" \
+            --repository "$GITHUB_REPOSITORY" \
+            --pr-authors "$RUNNER_TEMP/pr-authors.json" \
+            --first-contributors "$RUNNER_TEMP/first-contributors.json" \
+            --pyproject pyproject.toml \
+            --output RELEASE_NOTES.md
+
+      - name: Upload release notes
+        if: steps.check.outputs.should-release == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-notes
+          path: RELEASE_NOTES.md
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  # Builds the distributions without any publishing credentials: the build
+  # backend is third-party code and must not run where it could reach the OIDC
+  # identity. Its output travels to the publishing job as an artifact.
+  build:
     needs: check-version-bump
     if: needs.check-version-bump.outputs.should-release == 'true'
     runs-on: ubuntu-latest
-    env:
-      VERSION: ${{ needs.check-version-bump.outputs.new-version }}
     permissions:
-      contents: write
-      packages: write
-      id-token: write  # Required for PyPI Trusted Publishing
-
+      contents: read
     steps:
-      - name: Checkout code
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39 # v8.2.0
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           enable-cache: true
 
-      # PyPI is the cutover-critical artifact: publish first so a failure in
-      # any later step (Docker build, MCPB pack) cannot leave the README
-      # pointing at a package version that does not exist yet.
+      # requirements/build-constraints.txt pins the build backend to a hashed version, so a
+      # tampered setuptools release cannot slip into the distributions. The
+      # requirement in pyproject.toml stays a lower bound, because an exact pin
+      # there would be baked into every published sdist.
       - name: Build package distributions
         run: |
-          uv build
+          uv build --no-sources --build-constraint requirements/build-constraints.txt --require-hashes
           echo "Built package distributions:"
           ls -lh dist/
 
+      - name: Optimize uv cache for CI
+        run: uv cache prune --ci
+
+      # The upload is not the last thing the job does: a post step such as the
+      # uv cache save can still fail it. Artifacts are immutable, so overwrite
+      # keeps a retry from tripping over the one the failed attempt wrote.
+      - name: Upload distributions
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-package-distributions
+          path: dist/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  # The tag and the GitHub release wait for this job, so neither names a
+  # package version that does not exist yet. Docker publishes beside it, each
+  # behind its own environment.
+  #
+  # This job holds the OIDC identity of the project, so it runs no repository
+  # code: no checkout, no build, only the artifact download and the upload.
+  publish-pypi:
+    needs: [check-version-bump, build]
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/mcp-server-linkedin/${{ needs.check-version-bump.outputs.new-version }}/
+    permissions:
+      id-token: write  # Required for PyPI Trusted Publishing
+    steps:
+      - name: Download distributions
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: python-package-distributions
+          path: dist/
+
       - name: Publish to PyPI
-        uses: pypa/gh-action-pypi-publish@cef221092ed1bacb1cc03d23a2d87d1d172e277b # v1.14.0
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           print-hash: true
           verbose: true
           skip-existing: true
 
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+  # Tags the commit this run was triggered by. The bump pull request carries
+  # every versioned file, so that commit is already the release and nothing is
+  # committed here. Runs after PyPI, so a tag never names a version that failed
+  # to publish. Holds only the job's own token and runs no package manager.
+  tag:
+    needs: [check-version-bump, publish-pypi]
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.check-version-bump.outputs.new-version }}
+    permissions:
+      contents: write
+    steps:
+      # The only checkout that keeps its credentials: this job pushes the tag.
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7 # zizmor: ignore[artipacked]
+        with:
+          ref: ${{ github.sha }}
 
-      - name: Update manifest.json and docker-compose.yml version
-        run: |
-          set -e
-          sed -i 's/"version": ".*"/"version": "'$VERSION'"/' manifest.json
-          sed -i 's/stickerdaniel\/linkedin-mcp-server:[^ ]*/stickerdaniel\/linkedin-mcp-server:'$VERSION'/' docker-compose.yml
-          echo "✅ Updated manifest.json and docker-compose.yml to version $VERSION"
-
-      - name: Remove branch protection (temporary)
-        run: |
-          gh api repos/${{ github.repository }}/branches/main/protection \
-            --method DELETE
-        env:
-          GH_TOKEN: ${{ secrets.GH_ADMIN_TOKEN }}
-
-      - name: Commit version updates
-        run: |
-          set -e
-          git config --local user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git config --local user.name "github-actions[bot]"
-          git add manifest.json docker-compose.yml
-          if git diff --staged --quiet; then
-            echo "ℹ️ No changes to commit"
-          else
-            git commit -m "chore: update manifest.json and docker-compose.yml to v$VERSION [skip ci]"
-            git push origin main
-            echo "✅ Committed version updates"
-          fi
-
-      - name: Restore branch protection
-        if: always()
-        env:
-          GH_TOKEN: ${{ secrets.GH_ADMIN_TOKEN }}
-          PAYLOAD: >-
-            {
-              "required_status_checks": {
-                "strict": true,
-                "checks": [
-                  {"context": "lint-and-check", "app_id": 15368},
-                  {"context": "test", "app_id": 15368}
-                ]
-              },
-              "enforce_admins": true,
-              "required_pull_request_reviews": {
-                "dismiss_stale_reviews": false,
-                "require_code_owner_reviews": false,
-                "required_approving_review_count": 0
-              },
-              "restrictions": null
-            }
-        run: |
-          echo "$PAYLOAD" | gh api repos/${{ github.repository }}/branches/main/protection \
-            --method PUT \
-            --input -
-
+      # A rerun finds the tag it pushed before and succeeds. A tag on any
+      # other commit fails the job, so a release never reuses a version that
+      # already names different code. `ls-remote --exit-code` answers 2 when
+      # nothing matches. Asking for the peeled ref as well lists the commit an
+      # annotated tag points at, after the tag object, so the last line is the
+      # commit for either kind of tag.
       - name: Create release tag
         run: |
-          set -e
-          git config --local user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git config --local user.name "github-actions[bot]"
-
-          if git tag -l "v$VERSION" | grep -q "v$VERSION"; then
-            echo "⚠️ Tag v$VERSION already exists, skipping tag creation"
+          set -euo pipefail
+          TAG="v$VERSION"
+          STATUS=0
+          REMOTE=$(git ls-remote --exit-code --tags origin \
+            "refs/tags/$TAG" "refs/tags/$TAG^{}") || STATUS=$?
+          if [ "$STATUS" -eq 2 ]; then
+            git tag "$TAG" "$GITHUB_SHA"
+            git push origin "refs/tags/$TAG"
+            echo "Created and pushed tag $TAG at $GITHUB_SHA"
+          elif [ "$STATUS" -ne 0 ]; then
+            exit "$STATUS"
           else
-            git tag "v$VERSION"
-            git push origin "v$VERSION"
-            echo "✅ Created and pushed tag v$VERSION"
+            EXISTING=$(printf '%s\n' "$REMOTE" | tail -n 1 | cut -f 1)
+            if [ "$EXISTING" != "$GITHUB_SHA" ]; then
+              echo "::error::Tag $TAG points at $EXISTING, not $GITHUB_SHA"
+              exit 1
+            fi
+            echo "Tag $TAG already points at $GITHUB_SHA"
           fi
 
+  # The Docker Hub credentials live in the docker environment, so this job is
+  # the only one that receives them, and it waits for approval there beside
+  # publish-pypi. It builds the commit this run was triggered by, the same one
+  # PyPI receives and the tag names.
+  docker:
+    needs: [check-version-bump, build]
+    runs-on: ubuntu-latest
+    environment: docker
+    env:
+      VERSION: ${{ needs.check-version-bump.outputs.new-version }}
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout released commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
       - name: Log in to Docker Hub
-        uses: docker/login-action@650006c6eb7dba73a995cc03b0b2d7f5ca915bee # v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_PASSWORD }}
 
       - name: Build and push Docker images
-        uses: docker/build-push-action@f9f3042f7e2789586610d6e8b85c8f03e5195baf # v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           push: true
@@ -183,32 +307,75 @@ jobs:
           repository: stickerdaniel/linkedin-mcp-server
           readme-filepath: docs/docker-hub.md
 
-      - name: Optimize uv cache for CI
-        run: uv cache prune --ci
+  build-mcpb:
+    needs: check-version-bump
+    if: needs.check-version-bump.outputs.should-release == 'true'
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.check-version-bump.outputs.new-version }}
+      MCPB_VERSION: 2.1.2
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout released commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
 
       - name: Validate and build MCP bundle
         run: |
-          bunx @anthropic-ai/mcpb validate manifest.json
-          bunx @anthropic-ai/mcpb pack .
+          bunx "@anthropic-ai/mcpb@$MCPB_VERSION" validate manifest.json
+          bunx "@anthropic-ai/mcpb@$MCPB_VERSION" pack .
           mv linkedin-mcp-server.mcpb linkedin-mcp-server-v$VERSION.mcpb
 
-      - name: Generate release notes
-        run: |
-          envsubst < RELEASE_NOTES_TEMPLATE.md > RELEASE_NOTES.md
-          echo "✅ Generated release notes from template"
+      # Overwrites for the same reason as the distributions upload: the bun
+      # cache save runs after this and can fail the job around it.
+      - name: Upload release assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: github-release-assets
+          path: linkedin-mcp-server-v${{ env.VERSION }}.mcpb
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  # Waits for the tag, which follows PyPI, and for Docker, so the release never
+  # announces a package or an image that failed to publish. Runs no repository
+  # code, only the artifact download and the release.
+  create-github-release:
+    needs: [check-version-bump, tag, docker, build-mcpb]
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.check-version-bump.outputs.new-version }}
+    permissions:
+      contents: write
+    steps:
+      - name: Download release assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: github-release-assets
+
+      - name: Download release notes
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-notes
 
       - name: Create GitHub Release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        uses: softprops/action-gh-release@b4309332981a82ec1c5618f44dd2e27cc8bfbfda # v3
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
         with:
           tag_name: v${{ env.VERSION }}
           files: |
             *.mcpb
-          generate_release_notes: true
+          generate_release_notes: false
           draft: false
           prerelease: false
-          name: "LinkedIn MCP Server v${{ env.VERSION }}"
+          name: "v${{ env.VERSION }}"
           body_path: RELEASE_NOTES.md
 
       - name: Summary
