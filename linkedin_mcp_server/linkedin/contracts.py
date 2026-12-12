@@ -255,6 +255,40 @@ def invalid_note_reason(note: str) -> str | None:
     return _invalid_message_reason(note, "Note")
 
 
+MAX_COMMENT_LENGTH = 1250
+
+
+def invalid_comment_reason(text: str) -> str | None:
+    """Why a comment body would be refused before opening the browser."""
+    reason = _invalid_message_reason(text, "Comment text")
+    if reason is not None:
+        return reason
+    normalized = normalize_message_text(text)
+    if len(normalized) > MAX_COMMENT_LENGTH:
+        return f"Comment text exceeds LinkedIn's {MAX_COMMENT_LENGTH}-character limit."
+    return None
+
+
+def comment_action_result(
+    url: str,
+    status: str,
+    message: str,
+    *,
+    commented: bool = False,
+    retry_safe: bool = True,
+    character_count: int = 0,
+) -> dict[str, Any]:
+    """Return the normalized response dict for comment_on_post."""
+    return {
+        "url": url,
+        "status": status,
+        "message": message,
+        "commented": commented,
+        "retry_safe": retry_safe,
+        "character_count": character_count,
+    }
+
+
 def refuse_an_invalid_message(
     linkedin_username: str, message: str
 ) -> dict[str, Any] | None:
