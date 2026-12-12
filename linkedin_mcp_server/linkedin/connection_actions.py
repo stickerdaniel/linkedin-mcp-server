@@ -159,8 +159,8 @@ function findIncomingActionRow(main) {
 #
 # - hasInvite: vanityName-scoped invite anchor anywhere in document.
 #   Searches document (not main) so a post-More-menu reread sees
-#   portal-rendered menu items. The vanityName parameter is unique to
-#   the target user, so document-wide search has no false-positive risk.
+#   portal-rendered menu items. New profile cards can also expose Connect
+#   as a link to the target profile with a Connect component key.
 # - hasComposeInActionRoot: any /messaging/compose/ anchor exists inside
 #   the action root. Scoped to main (not document) to avoid the More
 #   menu's "Send profile in a message" anchor, which is a compose URL
@@ -170,11 +170,8 @@ function findIncomingActionRow(main) {
 #   action root. Primary action buttons (Follow / Connect /
 #   Save in Sales Navigator) carry aria-label for screen readers; the
 #   profile More button uses aria-expanded instead and is not counted.
-# - hasLabeledActionAnchor: at least one <a[aria-label]> inside the
-#   action root. LinkedIn renders the Pending state as an anchor (linking
-#   back to the profile URL) carrying aria-label like "Pending, click to
-#   withdraw…". The Message anchor has only aria-disabled, so a labeled
-#   anchor is the locale-independent Pending signal.
+# - hasLabeledActionAnchor: a labeled link back to the target profile in
+#   the action root. A Connect action with a component key takes precedence.
 # - hasIncomingActionRow: the incoming-request fingerprint matched (see
 #   _FIND_INCOMING_ACTION_ROW_FN_JS). Computed independently of
 #   findActionRoot, which cannot locate the top-card row on incoming
@@ -195,10 +192,11 @@ ACTION_SIGNALS_JS = (
   if (!main) return null;
 
   const safe = CSS.escape(username);
+  const profilePath = `/in/${encodeURIComponent(username)}`;
   const inviteSel = `a[href*="/preload/custom-invite/?vanityName=${safe}"]`;
   const editSel = `a[href*="/in/${safe}/edit/intro/"]`;
 
-  const hasInvite = !!document.querySelector(inviteSel);
+  let hasInvite = !!document.querySelector(inviteSel);
   const hasEditIntro = !!main.querySelector(editSel);
 
   const actionRoot = findActionRoot(main);
@@ -215,10 +213,16 @@ ACTION_SIGNALS_JS = (
         break;
       }
     }
-    for (const a of actionRoot.querySelectorAll('a')) {
-      if (a.hasAttribute('aria-label')) {
+    for (const a of actionRoot.querySelectorAll('a[href][aria-label]')) {
+      if (a.origin !== location.origin ||
+          a.pathname.replace(/\/$/, '') !== profilePath) continue;
+
+      // The Connect component key distinguishes it from the Pending link.
+      const key = a.getAttribute('componentkey') || '';
+      if (/^ConnectButtonstate:invitation:urn:li:member:\d+_connect$/.test(key)) {
+        if (a.getAttribute('aria-disabled') !== 'true') hasInvite = true;
+      } else {
         hasLabeledActionAnchor = true;
-        break;
       }
     }
   }
