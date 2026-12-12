@@ -17,7 +17,12 @@ from pydantic import Field
 from linkedin_mcp_server.config.schema import DEFAULT_TOOL_TIMEOUT_SECONDS
 from linkedin_mcp_server.dependencies import get_ready_extractor, tool_errors
 from linkedin_mcp_server.error_handler import CodedToolError, ErrorCode
-from linkedin_mcp_server.linkedin.contracts import FilterValidationError
+from linkedin_mcp_server.linkedin.contracts import (
+    FilterValidationError,
+    comment_action_result,
+    invalid_comment_reason,
+)
+from linkedin_mcp_server.linkedin.posts import normalize_post_url
 from linkedin_mcp_server.linkedin.search_urls import build_content_search_url
 
 logger = logging.getLogger(__name__)
@@ -120,6 +125,79 @@ def register_post_tools(
             # ToolError so mask_error_details doesn't reduce them to a
             # generic "Error calling tool 'search_posts'".
             raise CodedToolError(str(e), ErrorCode.INVALID_ARGUMENT) from e
+
+        await ctx.report_progress(progress=100, total=100, message="Complete")
+
+        return result
+
+    @mcp.tool(
+        timeout=tool_timeout,
+        title="Comment on Post",
+        annotations={
+            "readOnlyHint": False,
+            "destructiveHint": True,
+            "idempotentHint": False,
+            "openWorldHint": True,
+        },
+        tags={"post", "actions"},
+    )
+    @tool_errors
+    async def comment_on_post(
+        post_url: str,
+        text: str,
+        ctx: Context,
+        confirm_comment: bool = False,
+    ) -> dict[str, Any]:
+        """
+        Add a comment to a LinkedIn post.
+
+        Validates the post URL/URN and comment body before opening the browser
+        (refuses empty strings, control characters other than line breaks, and
+        texts longer than 1250 characters). When ``confirm_comment`` is False
+        (the default), verifies the comment editor is ready without submitting.
+        Set ``confirm_comment=True`` only after the user explicitly approves
+        the comment text.
+
+        Args:
+            post_url: LinkedIn post URL (/feed/update/... or /posts/...) or post URN (urn:li:activity:...).
+            text: Comment text (up to 1250 characters). Line breaks are preserved.
+            ctx: FastMCP context for progress reporting
+            confirm_comment: Must be True to submit the comment (default False).
+
+        Returns:
+            Dict with url, status (preview, commented, invalid_comment,
+            composer_unavailable, comment_failed, or outcome_unknown), message,
+            commented, retry_safe, and character_count.
+        """
+        try:
+            canonical_url = normalize_post_url(post_url)
+        except ValueError as e:
+            raise CodedToolError(str(e), ErrorCode.INVALID_ARGUMENT) from e
+
+        if reason := invalid_comment_reason(text):
+            return comment_action_result(
+                canonical_url,
+                "invalid_comment",
+                reason,
+                commented=False,
+                retry_safe=True,
+                character_count=0,
+            )
+
+        extractor = await get_ready_extractor(ctx, tool_name="comment_on_post")
+        logger.info(
+            "Commenting on LinkedIn post %s (confirm_comment=%s)",
+            canonical_url,
+            confirm_comment,
+        )
+
+        await ctx.report_progress(
+            progress=0, total=100, message="Opening LinkedIn post"
+        )
+
+        result = await extractor.comment_on_post(
+            canonical_url, text, confirm_comment=confirm_comment
+        )
 
         await ctx.report_progress(progress=100, total=100, message="Complete")
 
