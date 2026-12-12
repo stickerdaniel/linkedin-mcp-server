@@ -132,7 +132,8 @@ def register_feed_tools(
             stop_at_urns: URNs of already-processed posts, such as
                 "urn:li:activity:<id>" (a /feed/update/ permalink or a bare
                 id also works). Scrolling stops as soon as one of them has
-                loaded.
+                loaded. The text is not cut there: it still holds that post
+                and any loaded after it, so drop them on your side.
 
         Returns:
             Dict with url, sections (saved_posts -> raw text), and optional

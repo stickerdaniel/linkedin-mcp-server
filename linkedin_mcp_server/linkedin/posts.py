@@ -189,8 +189,8 @@ class PostSearch:
                 scrolls); it does not trim the result.
             stop_at_urns: Post URNs (``"urn:li:activity:<id>"``), permalinks
                 or bare ids already processed. Scrolling stops as soon as a
-                permalink to one of them has loaded. Malformed entries raise
-                ``FilterValidationError``.
+                permalink to one of them has loaded; the text is not cut at
+                that post. Malformed entries raise ``FilterValidationError``.
         """
         stop_ids = saved_post_stop_ids(stop_at_urns or [])
         scrolls = min(max(1, -(-num_posts // _SAVED_POSTS_PER_SCROLL)), 20)
