@@ -35,21 +35,27 @@ _CONTENT_SCROLLS_PER_REQUESTED_PAGE = 5
 SAVED_POSTS_URL = "https://www.linkedin.com/my-items/saved-posts/"
 # The saved posts page loads about five posts per scroll.
 _SAVED_POSTS_PER_SCROLL = 5
-_POST_URN_RE = re.compile(r"urn:li:(?:activity|ugcPost|share):(\d+)")
+# The whole value must be a URN, a /feed/update/ permalink (absolute or not,
+# query and fragment allowed) or a bare id: a URN inside other text is refused.
+_STOP_ID_RE = re.compile(
+    r"(?:(?:https?://(?:www\.)?linkedin\.com)?/feed/update/)?"
+    r"urn:li:(?:activity|ugcPost|share):(\d+)(?:/?(?:[?#].*)?)"
+    r"|(\d+)"
+)
 
 
 def saved_post_stop_ids(stop_at_urns: list[str]) -> frozenset[str]:
     """Numeric ids of *stop_at_urns*: URNs, permalinks or bare ids."""
     ids = set()
     for value in stop_at_urns:
-        match = _POST_URN_RE.search(value) or re.fullmatch(r"(\d+)", value.strip())
+        match = _STOP_ID_RE.fullmatch(value.strip())
         if match is None:
             raise FilterValidationError(
                 "stop_at_urns entries must be post URNs such as "
                 '"urn:li:activity:<id>", /feed/update/ permalinks or numeric ids; '
                 f"got {value!r}."
             )
-        ids.add(match.group(1))
+        ids.add(match.group(1) or match.group(2))
     return frozenset(ids)
 
 

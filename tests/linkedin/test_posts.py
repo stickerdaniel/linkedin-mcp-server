@@ -495,8 +495,15 @@ def test_saved_post_stop_ids_accept_urns_permalinks_and_bare_ids():
             "https://www.linkedin.com/feed/update/urn:li:ugcPost:2/",
             "/feed/update/urn:li:share:3/",
             " 4 ",
+            "https://www.linkedin.com/feed/update/urn:li:activity:5/?utm_source=share",
         ]
-    ) == frozenset({"1", "2", "3", "4"})
-    for bad in ["", "Some saved post text", "urn:li:activity:"]:
+    ) == frozenset({"1", "2", "3", "4", "5"})
+    for bad in [
+        "",
+        "Some saved post text",
+        "urn:li:activity:",
+        "Saved post urn:li:activity:6 text",
+        "https://example.com/?next=urn:li:activity:7",
+    ]:
         with pytest.raises(FilterValidationError, match="stop_at_urns"):
             saved_post_stop_ids([bad])
