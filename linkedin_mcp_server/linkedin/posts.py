@@ -2,23 +2,53 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import json
+
+from patchright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from linkedin_mcp_server.linkedin.capture import (
     CaptureMode,
     CapturePlan,
     SectionCapture,
 )
-from linkedin_mcp_server.linkedin.contracts import RATE_LIMITED_SECTION_TEXT
+from linkedin_mcp_server.linkedin.contracts import (
+    RATE_LIMITED_SECTION_TEXT,
+    normalize_message_text,
+    post_action_result,
+)
 from linkedin_mcp_server.linkedin.link_metadata import Reference
+from linkedin_mcp_server.linkedin.navigation import PageNavigator
 from linkedin_mcp_server.linkedin.search_urls import (
     CONTENT_SORT_BY_MAP,
     build_content_search_url,
 )
 from linkedin_mcp_server.linkedin.session import PageSession
+
+POST_COMPOSE_URL = "https://www.linkedin.com/sharing/compose"
+_EDITOR_SELECTOR = (
+    'dialog[open] [role="textbox"][contenteditable="true"], '
+    '.share-creation-state [role="textbox"][contenteditable="true"], '
+    '[data-testid="ui-core-tiptap-text-editor-wrapper"] [role="textbox"]'
+)
+_POST_BUTTON_SELECTOR = (
+    'dialog[open] button:has-text("Post"), '
+    'dialog[open] button:has-text("Publicar"), '
+    "button.share-actions__primary-action"
+)
+_MEDIA_BUTTON_SELECTOR = (
+    'dialog[open] button[aria-label="Media"], '
+    'dialog[open] button[aria-label="Mídia"]'
+)
+_MEDIA_NEXT_SELECTOR = (
+    'dialog[open] button:has-text("Next"), '
+    'dialog[open] button:has-text("Done"), '
+    'dialog[open] button:has-text("Avançar"), '
+    'dialog[open] button:has-text("Concluir")'
+)
 
 # Content search is an infinite scroll with no ``&start=`` pagination, so
 # ``max_pages`` caps scroll depth instead of fetching discrete pages. One
@@ -150,3 +180,177 @@ class PostSearch:
         if section_errors:
             result["section_errors"] = section_errors
         return result
+
+
+class PostComposer:
+    """Create and publish a LinkedIn post through /sharing/compose."""
+
+    def __init__(self, session: PageSession, navigator: PageNavigator):
+        self._session = session
+        self._navigator = navigator
+
+    async def create_post(
+        self,
+        text: str,
+        *,
+        confirm_post: bool = False,
+        image_path: str | None = None,
+    ) -> dict[str, Any]:
+        """Navigate to the post composer, optionally attach *image_path*, type *text*, and publish if confirmed."""
+        normalized = normalize_message_text(text)
+        char_count = len(normalized)
+        has_image = image_path is not None
+
+        await self._navigator._navigate_to_page(POST_COMPOSE_URL)
+        page = self._session.page
+
+        editor = page.locator(_EDITOR_SELECTOR).first
+        try:
+            await editor.wait_for(state="visible", timeout=10000)
+        except PlaywrightTimeoutError:
+            return post_action_result(
+                page.url,
+                "composer_unavailable",
+                "LinkedIn post composer editor did not become visible.",
+                posted=False,
+                retry_safe=True,
+                character_count=char_count,
+                has_image=has_image,
+            )
+
+        post_btn = page.locator(_POST_BUTTON_SELECTOR).last
+        if await post_btn.count() == 0:
+            return post_action_result(
+                page.url,
+                "composer_unavailable",
+                "LinkedIn Post button was not found in the composer.",
+                posted=False,
+                retry_safe=True,
+                character_count=char_count,
+                has_image=has_image,
+            )
+
+        media_btn = page.locator(_MEDIA_BUTTON_SELECTOR).first
+        if has_image and await media_btn.count() == 0:
+            return post_action_result(
+                page.url,
+                "composer_unavailable",
+                "LinkedIn Media upload button was not found in the composer.",
+                posted=False,
+                retry_safe=True,
+                character_count=char_count,
+                has_image=has_image,
+            )
+
+        if not confirm_post:
+            return post_action_result(
+                page.url,
+                "preview",
+                "Post preview ready. Call again with confirm_post=True to publish.",
+                posted=False,
+                retry_safe=True,
+                character_count=char_count,
+                has_image=has_image,
+            )
+
+        await editor.click()
+        lines = normalized.split("\n")
+        for idx, line in enumerate(lines):
+            if line:
+                await page.keyboard.insert_text(line)
+            if idx < len(lines) - 1:
+                await page.keyboard.press("Enter")
+
+        if image_path is not None:
+            resolved_path = str(Path(image_path.strip()).expanduser().resolve())
+            initial_imgs = await page.locator("dialog[open] img").count()
+            async with page.expect_file_chooser(timeout=10000) as fc_info:
+                await media_btn.click()
+            file_chooser = await fc_info.value
+            await file_chooser.set_files(resolved_path)
+
+            # LinkedIn opens a secondary Media Editor dialog with a "Next"/"Done"
+            # button; we must click it so the media attaches to the compose dialog
+            # before clicking Post.
+            next_btn = page.locator(_MEDIA_NEXT_SELECTOR).last
+            try:
+                await next_btn.wait_for(state="visible", timeout=10000)
+                for _ in range(20):
+                    if not await next_btn.is_disabled():
+                        break
+                    await page.wait_for_timeout(250)
+                await next_btn.click()
+                # Wait for the secondary media dialog to close and attach to compose.
+                for _ in range(20):
+                    await page.wait_for_timeout(300)
+                    if await page.locator("dialog[open]").count() <= 1:
+                        break
+                await page.wait_for_timeout(1000)
+            except PlaywrightTimeoutError:
+                pass
+
+            if await page.locator("dialog[open] img").count() <= initial_imgs:
+                return post_action_result(
+                    page.url,
+                    "post_failed",
+                    "Image upload did not attach to the post composer.",
+                    posted=False,
+                    retry_safe=True,
+                    character_count=char_count,
+                    has_image=True,
+                )
+
+        await page.wait_for_timeout(300)
+        if await post_btn.is_disabled():
+            return post_action_result(
+                page.url,
+                "post_failed",
+                "Post button remained disabled after entering post text.",
+                posted=False,
+                retry_safe=True,
+                character_count=char_count,
+                has_image=has_image,
+            )
+
+        # A long post with an image preview can push the footer button past the
+        # 720px viewport edge inside the fixed dialog, so dispatch the DOM click
+        # directly instead of relying on viewport hit-testing.
+        await post_btn.evaluate("el => el.click()")
+
+        # Wait for LinkedIn to close the compose dialog or navigate away.
+        try:
+            await page.locator("dialog[open]").first.wait_for(
+                state="hidden", timeout=10000
+            )
+            return post_action_result(
+                page.url,
+                "posted",
+                "Post published successfully.",
+                posted=True,
+                retry_safe=False,
+                character_count=char_count,
+                has_image=has_image,
+            )
+        except PlaywrightTimeoutError:
+            if "/sharing/compose" not in page.url:
+                return post_action_result(
+                    page.url,
+                    "posted",
+                    "Post published successfully.",
+                    posted=True,
+                    retry_safe=False,
+                    character_count=char_count,
+                    has_image=has_image,
+                )
+            return post_action_result(
+                page.url,
+                "outcome_unknown",
+                (
+                    "Post button was clicked, but the compose dialog stayed open. "
+                    "Check LinkedIn before retrying."
+                ),
+                posted=False,
+                retry_safe=False,
+                character_count=char_count,
+                has_image=has_image,
+            )
