@@ -364,3 +364,27 @@ async def test_a_listing_read_to_the_last_page_has_ended(dom_page):
     assert not listing.listed
     assert listing.pages_read == 2
     assert listing.ended
+
+
+async def test_a_full_page_the_tab_count_covers_has_ended(dom_page):
+    """Eleven jobs less the one removed from page two: ten, and no pager."""
+    full = tuple(card(str(100 + index)) for index in range(10))
+
+    listing = await _listing(dom_page, tracker(*full, strip="Saved · 10"), "999")
+
+    assert not listing.listed
+    assert listing.ended
+
+    listing = await _listing(dom_page, tracker(*full, strip="Saved · 11"), "999")
+
+    assert not listing.ended
+
+
+async def test_a_full_page_the_tab_count_covers_does_not_hold_the_job(dom_page):
+    full = tuple(card(str(100 + index)) for index in range(10))
+
+    assert await act(dom_page, tracker(*full, strip="Saved · 10"), "999") == "absent"
+    assert (
+        await act(dom_page, tracker(*full, strip="Saved · 11"), "999")
+        == "beyond_first_page"
+    )

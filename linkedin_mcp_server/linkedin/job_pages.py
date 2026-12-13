@@ -3361,22 +3361,42 @@ class JobPageReader:
                 return "advanced"
         return "stalled"
 
-    async def _tracker_tab_is_empty(
+    async def _tracker_tab_total(
         self, stage: JobsTrackerStage, text: JobTrackerTextTable
-    ) -> bool:
-        """Whether the tab strip counts zero jobs on ``stage``'s tab.
+    ) -> int | None:
+        """The job count the tab strip shows for ``stage``'s tab, if any.
 
-        The only proof that a tab which rendered no card is empty rather than
-        still loading or broken. The archived tab shows no count, so it can
-        never be proven empty this way.
+        The only proof of how much a tab holds when its pager says nothing: a
+        tab that rendered no card may still be loading, and a full page with
+        no pager may be the whole tab or the first of several. The archived
+        tab shows no count, so neither can ever be proven there.
         """
         label = text.tab_labels.get(stage)
         if label is None:
-            return False
+            return None
         page_text = await self._session.page.evaluate(
             "() => (document.querySelector('main') || document.body).innerText"
         )
-        return tracker_tab_count(str(page_text or ""), label) == 0
+        return tracker_tab_count(str(page_text or ""), label)
+
+    async def _tracker_tab_is_empty(
+        self, stage: JobsTrackerStage, text: JobTrackerTextTable
+    ) -> bool:
+        """Whether the tab strip counts zero jobs on ``stage``'s tab."""
+        return await self._tracker_tab_total(stage, text) == 0
+
+    async def _tracker_tab_ends_at(
+        self, stage: JobsTrackerStage, text: JobTrackerTextTable, shown: int, seen: int
+    ) -> bool:
+        """Whether a page with no pager under it is the tab's last.
+
+        A short page is. A full one is only when the tab strip counts exactly
+        the ``seen`` jobs the walk read, as when a removal leaves eleven jobs
+        at ten and the pager goes with the second page.
+        """
+        if shown < SAVED_JOBS_PAGE_SIZE:
+            return True
+        return await self._tracker_tab_total(stage, text) == seen
 
     async def read_tracker_listing(
         self,
@@ -3404,7 +3424,8 @@ class JobPageReader:
             move = await self.advance_tracker_page(pages_read + 1)
             if move != "advanced":
                 ended = move == "exhausted" or (
-                    move == "unpaged" and shown < SAVED_JOBS_PAGE_SIZE
+                    move == "unpaged"
+                    and await self._tracker_tab_ends_at(stage, text, shown, cards)
                 )
                 break
             pages_read += 1
@@ -3437,8 +3458,9 @@ class JobPageReader:
 
         A job the walk never meets is ``absent`` only when the walk saw the
         end of the tab. A budget that ran out, a pager that stopped answering,
-        and a full page with no pager to read past all stay
-        ``beyond_first_page``: the tab may hold the job further on. A tab that
+        and a full page with no pager to read past, unless the tab strip
+        counts exactly the jobs read, all stay ``beyond_first_page``: the tab
+        may hold the job further on. A tab that
         rendered no card at all is ``unloaded`` unless its count says zero.
         """
         await self._open_tracker_stage(stage)
@@ -3448,6 +3470,7 @@ class JobPageReader:
                 return TrackerCardAction("unloaded", 1)
             return TrackerCardAction("absent", 1)
         pages_read = 1
+        seen = int(found["cards"])
         while not found["listed"]:
             if pages_read >= max_pages:
                 return TrackerCardAction("beyond_first_page", pages_read)
@@ -3455,13 +3478,16 @@ class JobPageReader:
             if move == "exhausted":
                 return TrackerCardAction("absent", pages_read)
             if move == "unpaged":
-                if int(found["cards"]) < SAVED_JOBS_PAGE_SIZE:
+                if await self._tracker_tab_ends_at(
+                    stage, text, int(found["cards"]), seen
+                ):
                     return TrackerCardAction("absent", pages_read)
                 return TrackerCardAction("beyond_first_page", pages_read)
             if move != "advanced":
                 return TrackerCardAction("beyond_first_page", pages_read)
             pages_read += 1
             found = await self._find_tracker_card(job_id, text)
+            seen += int(found["cards"])
         if found["menus"] != 1:
             return TrackerCardAction("no_menu", pages_read)
 
