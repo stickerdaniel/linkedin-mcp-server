@@ -96,6 +96,46 @@ JOB_POSTING_EN_US = _JOB_POSTING_TEXT["en-US"]
 
 
 @dataclass(frozen=True)
+class JobTrackerTextTable:
+    """Visible-text policy for the job tracker's per-job actions."""
+
+    # Whole visible text of the items in a tracker card's overflow menu. Each
+    # item is a `[role="button"]` with no aria-label, no href and no attribute
+    # telling it from its neighbours, and the set changes with the tab: a saved
+    # card offers Change stage, Archive, Unsave and Delete, an applied card the
+    # same without Unsave. Measured on 2026-09-21.
+    unsave_item: str
+    archive_item: str
+    # The tab strip's label for each stage, which LinkedIn follows with the
+    # tab's job count ("Applied · 10"). The archived tab shows no count.
+    # Measured on 2026-10-06. The count is the only evidence that a tab which
+    # rendered no card is empty rather than still loading.
+    tab_labels: dict[str, str]
+    # The values of `document.documentElement.lang` the labels hold for. A
+    # tracker in any other language is refused before a card is marked, since
+    # the menu items are told apart by their text alone.
+    page_languages: tuple[str, ...]
+
+
+_JOB_TRACKER_TEXT: dict[str, JobTrackerTextTable] = {
+    "en-US": JobTrackerTextTable(
+        unsave_item="Unsave",
+        archive_item="Archive",
+        tab_labels={
+            "saved": "Saved",
+            "in_progress": "In Progress",
+            "applied": "Applied",
+            "archived": "Archived",
+        },
+        page_languages=("en", "en-US"),
+    ),
+}
+
+# Same locale contract as `DETAIL_CAPTURE_EN_US`.
+JOB_TRACKER_EN_US = _JOB_TRACKER_TEXT["en-US"]
+
+
+@dataclass(frozen=True)
 class JobApplyTextTable:
     """Visible-text policy for reading how a job posting takes applications."""
 

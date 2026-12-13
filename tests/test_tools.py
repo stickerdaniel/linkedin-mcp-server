@@ -48,6 +48,8 @@ def _make_mock_extractor(result: dict) -> MagicMock:
     mock.get_saved_jobs = AsyncMock(return_value=result)
     mock.get_job_apply_url = AsyncMock(return_value=result)
     mock.save_job = AsyncMock(return_value=result)
+    mock.unsave_job = AsyncMock(return_value=result)
+    mock.archive_job = AsyncMock(return_value=result)
     mock.dismiss_job = AsyncMock(return_value=result)
     mock.get_easy_apply_form = AsyncMock(return_value=result)
     mock.submit_easy_apply = AsyncMock(return_value=result)
@@ -182,6 +184,18 @@ def serve_extractor(monkeypatch: pytest.MonkeyPatch) -> Callable[[Any], AsyncMoc
         (
             "job",
             "save_job",
+            {"job_id": "/feed/"},
+            "job_id is not a LinkedIn id",
+        ),
+        (
+            "job",
+            "unsave_job",
+            {"job_id": "/feed/"},
+            "job_id is not a LinkedIn id",
+        ),
+        (
+            "job",
+            "archive_job",
             {"job_id": "/feed/"},
             "job_id is not a LinkedIn id",
         ),
@@ -349,6 +363,8 @@ _A_VALID_CALL = [
     ("job", "search_jobs", {"keywords": "python"}),
     ("job", "get_saved_jobs", {}),
     ("job", "save_job", {"job_id": "4252026496"}),
+    ("job", "unsave_job", {"job_id": "4252026496"}),
+    ("job", "archive_job", {"job_id": "4252026496"}),
     ("job", "dismiss_job", {"job_id": "4252026496"}),
     ("job", "get_easy_apply_form", {"job_id": "4252026496"}),
     ("job", "submit_easy_apply", {"job_id": "4252026496"}),
@@ -1857,6 +1873,49 @@ class TestJobTools:
         assert tool is not None and tool.annotations is not None
         assert tool.annotations.read_only_hint is False
         assert tool.annotations.destructive_hint is True
+
+    async def test_unsave_job(self, mock_context, serve_extractor):
+        expected = {
+            "url": "https://www.linkedin.com/jobs-tracker/?stage=saved",
+            "job_id": "12345",
+            "saved": False,
+            "already_unsaved": False,
+        }
+        mock_extractor = _make_mock_extractor(expected)
+
+        from linkedin_mcp_server.tools.job import register_job_tools
+
+        mcp = FastMCP("test")
+        register_job_tools(mcp)
+
+        serve_extractor(mock_extractor)
+        tool_fn = await get_tool_fn(mcp, "unsave_job")
+        result = await tool_fn("12345", mock_context)
+        assert result == expected
+        mock_extractor.unsave_job.assert_awaited_once_with("12345")
+
+    async def test_archive_job_defaults_to_the_applied_tab(
+        self, mock_context, serve_extractor
+    ):
+        expected = {
+            "url": "https://www.linkedin.com/jobs-tracker/?stage=archived",
+            "job_id": "12345",
+            "stage": "applied",
+            "archived": True,
+            "already_archived": False,
+        }
+        mock_extractor = _make_mock_extractor(expected)
+
+        from linkedin_mcp_server.tools.job import register_job_tools
+
+        mcp = FastMCP("test")
+        register_job_tools(mcp)
+
+        serve_extractor(mock_extractor)
+        tool_fn = await get_tool_fn(mcp, "archive_job")
+        result = await tool_fn("12345", mock_context)
+        assert result == expected
+        mock_extractor.archive_job.assert_awaited_once_with("12345", stage="applied")
 
 
 class TestGetSidebarProfilesTool:
