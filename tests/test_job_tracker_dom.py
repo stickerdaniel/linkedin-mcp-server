@@ -328,3 +328,39 @@ async def test_a_listing_read_walks_the_pages_too(dom_page):
 
     assert listing.listed
     assert listing.cards == 11
+
+
+async def _listing(page, html: str, job_id: str):
+    await page.goto(SAVED_URL)
+    await page.set_content(html)
+    session = PageSession(page)
+    reader = JobPageReader(session, PageNavigator(session), PageContentReader(session))
+    with patch.object(reader._navigator, "_navigate_to_page", new_callable=AsyncMock):
+        return await reader.read_tracker_listing("saved", job_id)
+
+
+async def test_a_listing_read_the_pager_cut_short_has_not_ended(dom_page):
+    """Not listed on the pages read is not "not listed" when pages were left."""
+    html = paged_tracker(
+        tuple(card(str(100 + index)) for index in range(10)),
+        (card("222"),),
+    ).replace("document.querySelector('main ul').innerHTML = lists[page - 1];", "")
+
+    listing = await _listing(dom_page, html, "222")
+
+    assert not listing.listed
+    assert listing.pages_read == 1
+    assert not listing.ended
+
+
+async def test_a_listing_read_to_the_last_page_has_ended(dom_page):
+    html = paged_tracker(
+        tuple(card(str(100 + index)) for index in range(10)),
+        (card("200"),),
+    )
+
+    listing = await _listing(dom_page, html, "999")
+
+    assert not listing.listed
+    assert listing.pages_read == 2
+    assert listing.ended

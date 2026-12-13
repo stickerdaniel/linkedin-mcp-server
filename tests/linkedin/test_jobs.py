@@ -4369,6 +4369,45 @@ class TestTrackerActions:
 
         reading.assert_awaited_once_with("saved", "123", JOB_TRACKER_EN_US, max_pages=3)
 
+    async def test_a_recheck_the_pager_cut_short_does_not_confirm_a_removal(
+        self, mock_page
+    ):
+        """A job back on page three is not disproven by a walk stuck on page one."""
+        reader = _reader(mock_page)
+        act, read, sleep = self._stub(
+            reader,
+            "removed",
+            TrackerListing(False, 10, pages_read=1, ended=False),
+            pages_read=3,
+        )
+        with act, read, sleep:
+            with pytest.raises(LinkedInOperationError, match="stopped at page 1"):
+                await reader.unsave_job("123")
+
+    async def test_a_recheck_of_a_tab_that_shrank_confirms_a_removal(self, mock_page):
+        """The job was the only one on page three; the reload has two pages."""
+        reader = _reader(mock_page)
+        act, read, sleep = self._stub(
+            reader, "removed", TrackerListing(False, 20, pages_read=2), pages_read=3
+        )
+        with act, read, sleep:
+            result = await reader.unsave_job("123")
+
+        assert result["already_unsaved"] is False
+
+    async def test_an_archived_tab_the_pager_cut_short_is_not_neither_tab(
+        self, mock_page
+    ):
+        reader = _reader(mock_page)
+        act, read, sleep = self._stub(
+            reader, "absent", TrackerListing(False, 10, pages_read=1, ended=False)
+        )
+        with act, read, sleep:
+            with pytest.raises(LinkedInOperationError, match="past page 1") as raised:
+                await reader.archive_job("123")
+
+        assert not isinstance(raised.value, InvalidReferenceError)
+
     @pytest.mark.parametrize(
         ("outcome", "message"),
         [
