@@ -76,13 +76,17 @@
     {
       "arg": {
         "jobId": "123",
+        "languages": [
+          "en",
+          "en-US"
+        ],
         "mark": "data-mcp-tracker-menu",
         "selector": "a[href*=\"/jobs/view/\"], [componentkey^=\"job-card-component-ref-\"]"
       },
       "call": "archive_job",
       "kind": "evaluate",
       "operation": "job_tracker_card",
-      "program_digest": "1f723d264093"
+      "program_digest": "1a4dacc57ab6"
     },
     {
       "call": "archive_job",
@@ -159,13 +163,17 @@
     {
       "arg": {
         "jobId": "123",
+        "languages": [
+          "en",
+          "en-US"
+        ],
         "mark": "data-mcp-tracker-menu",
         "selector": "a[href*=\"/jobs/view/\"], [componentkey^=\"job-card-component-ref-\"]"
       },
       "call": "archive_job",
       "kind": "evaluate",
       "operation": "job_tracker_card",
-      "program_digest": "1f723d264093"
+      "program_digest": "1a4dacc57ab6"
     }
   ],
   "result": {

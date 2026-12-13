@@ -596,9 +596,9 @@ async def _unsave_job_scenario() -> dict[str, Any]:
     page.declare_locator("[data-mcp-tracker-item]", "tracker_menu_item")
     page.script(
         "evaluate:job_tracker_card",
-        {"cards": 3, "listed": True, "menus": 1},
-        {"cards": 2, "listed": False, "menus": 0},
-        {"cards": 2, "listed": False, "menus": 0},
+        {"cards": 3, "listed": True, "menus": 1, "lang": "en"},
+        {"cards": 2, "listed": False, "menus": 0, "lang": "en"},
+        {"cards": 2, "listed": False, "menus": 0, "lang": "en"},
     )
     page.script("evaluate:job_tracker_menu_item", {"menus": 1, "items": 1})
     page.script("tracker_card_menu.click", None)
@@ -624,8 +624,8 @@ async def _archive_job_scenario() -> dict[str, Any]:
     )
     page.script(
         "evaluate:job_tracker_card",
-        {"cards": 4, "listed": False, "menus": 0},
-        {"cards": 1, "listed": True, "menus": 1},
+        {"cards": 4, "listed": False, "menus": 0, "lang": "en"},
+        {"cards": 1, "listed": True, "menus": 1, "lang": "en"},
     )
     extractor = _extractor(page)
     arguments = {"job_id": "123", "stage": "applied"}

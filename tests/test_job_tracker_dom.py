@@ -20,6 +20,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from patchright.async_api import async_playwright
 
+from linkedin_mcp_server.core.exceptions import LinkedInOperationError
 from linkedin_mcp_server.linkedin import job_pages
 from linkedin_mcp_server.linkedin.content import PageContentReader
 from linkedin_mcp_server.linkedin.job_pages import JobPageReader
@@ -80,13 +81,18 @@ def card(
     )
 
 
-def tracker(*cards: str, script: str = MENU_SCRIPT) -> str:
-    """A tracker tab: its toolbar, then the list."""
+def tracker(
+    *cards: str,
+    script: str = MENU_SCRIPT,
+    strip: str = "In Progress · 1",
+    lang: str = "en",
+) -> str:
+    """A tracker tab: its toolbar, then the list, in the language of its table."""
     return (
-        '<main><button aria-label="Back">←</button>'
-        '<div role="button" aria-expanded="false">In Progress · 1</div>'
+        f'<html lang="{lang}"><body><main><button aria-label="Back">←</button>'
+        f'<div role="button" aria-expanded="false">{strip}</div>'
         f"<ul>{''.join(cards)}</ul></main>"
-        f"<script>{script}</script>"
+        f"<script>{script}</script></body></html>"
     )
 
 
@@ -156,7 +162,22 @@ async def test_a_short_list_without_the_job_does_not_hold_it(dom_page):
 
 
 async def test_an_empty_tab_does_not_hold_it(dom_page):
-    assert await act(dom_page, tracker(), "999") == "absent"
+    assert await act(dom_page, tracker(strip="Saved · 0"), "999") == "absent"
+
+
+async def test_a_tab_with_no_card_and_no_zero_count_may_not_have_loaded(dom_page):
+    # The strip counts other tabs only: nothing says this one is empty.
+    assert await act(dom_page, tracker(strip="In Progress · 1"), "999") == "unloaded"
+    assert await act(dom_page, tracker(strip="Saved · 3"), "999") == "unloaded"
+
+
+async def test_a_tracker_in_another_language_is_refused_before_a_click(dom_page):
+    html = tracker(card("111"), lang="fr")
+
+    with pytest.raises(LinkedInOperationError, match="not in English"):
+        await act(dom_page, html, "111")
+    assert await chosen(dom_page) == []
+    assert await dom_page.locator("[data-mcp-tracker-menu]").count() == 0
 
 
 async def test_a_full_page_without_the_job_may_hold_it_later(dom_page):

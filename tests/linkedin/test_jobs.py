@@ -4256,9 +4256,9 @@ class TestTrackerActions:
             result = await reader.unsave_job("/jobs/view/4400000101/")
 
         acting.assert_awaited_once_with(
-            "saved", "4400000101", JOB_TRACKER_EN_US.unsave_item
+            "saved", "4400000101", JOB_TRACKER_EN_US.unsave_item, JOB_TRACKER_EN_US
         )
-        reading.assert_awaited_once_with("saved", "4400000101")
+        reading.assert_awaited_once_with("saved", "4400000101", JOB_TRACKER_EN_US)
         assert result == {
             "url": "https://www.linkedin.com/jobs-tracker/?stage=saved",
             "job_id": "4400000101",
@@ -4307,9 +4307,9 @@ class TestTrackerActions:
             result = await reader.archive_job("123")
 
         acting.assert_awaited_once_with(
-            "applied", "123", JOB_TRACKER_EN_US.archive_item
+            "applied", "123", JOB_TRACKER_EN_US.archive_item, JOB_TRACKER_EN_US
         )
-        reading.assert_awaited_once_with("applied", "123")
+        reading.assert_awaited_once_with("applied", "123", JOB_TRACKER_EN_US)
         assert result == {
             "url": "https://www.linkedin.com/jobs-tracker/?stage=archived",
             "job_id": "123",
@@ -4324,7 +4324,7 @@ class TestTrackerActions:
         with act, read as reading, sleep:
             result = await reader.archive_job("123", stage="saved")
 
-        reading.assert_awaited_once_with("archived", "123")
+        reading.assert_awaited_once_with("archived", "123", JOB_TRACKER_EN_US)
         assert result["already_archived"] is True
 
     async def test_a_job_in_neither_tab_is_an_error(self, mock_page):
@@ -4352,7 +4352,7 @@ class TestTrackerActions:
         with act, read as reading, sleep:
             result = await reader.archive_job("123")
 
-        reading.assert_awaited_once_with("archived", "123")
+        reading.assert_awaited_once_with("archived", "123", JOB_TRACKER_EN_US)
         assert result["already_archived"] is True
 
     async def test_a_full_tab_and_no_archived_job_is_the_paging_error(self, mock_page):
@@ -4363,3 +4363,50 @@ class TestTrackerActions:
         with act, read, sleep:
             with pytest.raises(LinkedInOperationError, match="first page"):
                 await reader.archive_job("123")
+
+    async def test_an_unloaded_tab_is_an_error_and_nothing_is_rechecked(
+        self, mock_page
+    ):
+        reader = _reader(mock_page)
+        act, read, sleep = self._stub(reader, "unloaded")
+        with act, read as reading, sleep:
+            with pytest.raises(LinkedInOperationError, match="not have finished"):
+                await reader.unsave_job("123")
+
+        reading.assert_not_awaited()
+
+    async def test_a_reload_that_shows_nothing_does_not_confirm_a_removal(
+        self, mock_page
+    ):
+        reader = _reader(mock_page)
+        act, read, sleep = self._stub(
+            reader, "removed", TrackerListing(False, 0, loaded=False)
+        )
+        with act, read, sleep:
+            with pytest.raises(LinkedInOperationError, match="could not be confirmed"):
+                await reader.unsave_job("123")
+
+    async def test_a_reload_proven_empty_confirms_a_removal(self, mock_page):
+        """Removing the last saved job leaves a tab that counts zero."""
+        reader = _reader(mock_page)
+        act, read, sleep = self._stub(reader, "removed", TrackerListing(False, 0))
+        with act, read, sleep:
+            result = await reader.unsave_job("123")
+
+        assert result["already_unsaved"] is False
+
+    async def test_an_archived_tab_that_showed_nothing_is_not_neither_tab(
+        self, mock_page
+    ):
+        """The archived tab has no count, so an empty read of it proves nothing."""
+        reader = _reader(mock_page)
+        act, read, sleep = self._stub(
+            reader, "absent", TrackerListing(False, 0, loaded=False)
+        )
+        with act, read, sleep:
+            with pytest.raises(
+                LinkedInOperationError, match="could not be told"
+            ) as raised:
+                await reader.archive_job("123")
+
+        assert not isinstance(raised.value, InvalidReferenceError)

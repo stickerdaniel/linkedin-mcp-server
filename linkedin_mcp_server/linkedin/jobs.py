@@ -1130,7 +1130,17 @@ class JobReader:
         )
         if outcome != "removed":
             await asyncio.sleep(NAV_DELAY)
-            listing = await self._pages.read_tracker_listing("archived", job_id)
+            listing = await self._pages.read_tracker_listing(
+                "archived", job_id, self._tracker_text
+            )
+            if not listing.listed and not listing.loaded:
+                # The archived tab shows no job count, so an empty read of it
+                # is never proof: it may simply not have loaded.
+                raise LinkedInOperationError(
+                    f"Job {job_id} is not in the job tracker's {stage} tab, "
+                    "and its archived tab showed no jobs, so whether the job "
+                    "is already archived could not be told. Nothing was changed."
+                )
             if not listing.listed:
                 if outcome == "beyond_first_page":
                     raise _beyond_first_page(job_id, stage)
@@ -1159,8 +1169,15 @@ class JobReader:
         the list is not yet a change LinkedIn kept, so the tab is loaded again
         and must not list the job either.
         """
-        outcome = await self._pages.act_on_tracker_card(stage, job_id, item)
+        outcome = await self._pages.act_on_tracker_card(
+            stage, job_id, item, self._tracker_text
+        )
         tab = f"the job tracker's {stage} tab"
+        if outcome == "unloaded":
+            raise LinkedInOperationError(
+                f"{tab.capitalize()} showed no jobs and no count of zero, so it "
+                "may not have finished loading. Nothing was changed."
+            )
         if outcome == "no_menu":
             raise LinkedInOperationError(
                 f"Job {job_id} is listed in {tab}, but its menu could not be "
@@ -1176,11 +1193,19 @@ class JobReader:
             )
         if outcome == "removed":
             await asyncio.sleep(NAV_DELAY)
-            listing = await self._pages.read_tracker_listing(stage, job_id)
+            listing = await self._pages.read_tracker_listing(
+                stage, job_id, self._tracker_text
+            )
             if listing.listed:
                 raise LinkedInOperationError(
                     f"{item!r} was chosen for job {job_id} and it left {tab}, "
                     "but it was back after a reload."
+                )
+            if not listing.loaded:
+                raise LinkedInOperationError(
+                    f"{item!r} was chosen for job {job_id} and it left {tab}, "
+                    "but the reload showed no jobs and no count of zero, so "
+                    "whether the change held could not be confirmed."
                 )
         return outcome
 

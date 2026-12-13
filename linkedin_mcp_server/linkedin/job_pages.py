@@ -71,13 +71,16 @@ from linkedin_mcp_server.linkedin.job_policy import (
     route,
     same_job_search,
     tracker_stage_url,
+    tracker_tab_count,
 )
 from linkedin_mcp_server.linkedin.link_metadata import build_references
 from linkedin_mcp_server.linkedin.navigation import PageNavigator
 from linkedin_mcp_server.linkedin.session import PageSession
 from linkedin_mcp_server.linkedin.text import (
+    JOB_TRACKER_EN_US,
     JobApplyTextTable,
     JobSaveTextTable,
+    JobTrackerTextTable,
     filter_linkedin_noise_lines,
     truncate_linkedin_noise,
 )
@@ -1050,10 +1053,12 @@ SaveControlState = Literal[
 # Measured on 2026-09-21: every card carries two such buttons, one of them in
 # a collapsed layout with no size, and the tabs' own dropdowns are `div`s.
 # More than one match is refused rather than guessed at, so a re-render that
-# doubles a card cannot move the click onto a neighbour.
+# doubles a card cannot move the click onto a neighbour. A page whose `lang`
+# the text table does not list marks nothing, since its menu items would be
+# matched against labels in another language.
 TRACKER_CARD_JS = (
     r"""(opts) => {
-    const {selector, jobId, mark} = opts;
+    const {selector, jobId, mark, languages} = opts;
 """
     + _RAIL_PICK_JS
     + r"""
@@ -1086,8 +1091,11 @@ TRACKER_CARD_JS = (
         const ids = idsOf(card);
         if (ids.size === 1 && ids.has(jobId)) menus.push(button);
     }
-    if (menus.length === 1) menus[0].setAttribute(mark, '');
-    return {cards: listed.size, listed: listed.has(jobId), menus: menus.length};
+    const lang = document.documentElement.lang || '';
+    if (menus.length === 1 && languages.includes(lang)) {
+        menus[0].setAttribute(mark, '');
+    }
+    return {cards: listed.size, listed: listed.has(jobId), menus: menus.length, lang};
 }"""
 )
 
@@ -1132,6 +1140,9 @@ TrackerCardOutcome = Literal[
     # A full page without this job: it may be on a later page, which the
     # tracker does not let a URL reach.
     "beyond_first_page",
+    # The tab rendered no card and its tab strip does not count zero jobs, so
+    # it may not have finished loading.
+    "unloaded",
     # The job is listed but no single overflow menu could be told to be its.
     "no_menu",
     # The menu opened without the item, as an applied card's has no Unsave.
@@ -1572,10 +1583,15 @@ def refuse_unused_easy_apply_answers(
 
 @dataclass(frozen=True, slots=True)
 class TrackerListing:
-    """What one tracker tab showed of one job."""
+    """What one tracker tab showed of one job.
+
+    ``loaded`` is false when the tab rendered no card and nothing proves it
+    empty, so ``listed`` being false says nothing about the job.
+    """
 
     listed: bool
     cards: int
+    loaded: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -3167,7 +3183,8 @@ class JobPageReader:
         the page to the auth-barrier check, because a tab that is not the one
         asked for holds cards that are not the ones meant. A tab with no cards
         renders none, so the wait for a card ends in silence rather than an
-        error and the caller counts what is there.
+        error, and a caller that counts no card asks the tab strip whether the
+        tab is empty before believing it.
         """
         await self._navigator._navigate_to_page(tracker_stage_url(stage))
         await self._session.check_rate_limit()
@@ -3190,14 +3207,23 @@ class JobPageReader:
         except PlaywrightTimeoutError:
             logger.debug("No job card rendered on the tracker's %s tab", stage)
 
-    async def _find_tracker_card(self, job_id: str) -> dict[str, int | bool]:
-        """Count the tab's cards and mark ``job_id``'s overflow menu."""
+    async def _find_tracker_card(
+        self, job_id: str, text: JobTrackerTextTable
+    ) -> dict[str, int | bool]:
+        """Count the tab's cards and mark ``job_id``'s overflow menu.
+
+        Raises when the page declares a language ``text`` does not hold for,
+        before anything is clicked: the menu items are told apart by their
+        text alone, so a translated menu would offer nothing to match, or the
+        wrong item to a label that happens to coincide.
+        """
         found = await self._session.page.evaluate(
             TRACKER_CARD_JS,
             {
                 "selector": _JOB_CARD_SELECTOR,
                 "jobId": job_id,
                 "mark": _TRACKER_MENU_MARK,
+                "languages": list(text.page_languages),
             },
         )
         if not isinstance(found, dict):
@@ -3205,18 +3231,50 @@ class JobPageReader:
             raise LinkedInOperationError(
                 "The job tracker page has no main content to read"
             )
+        if found.get("lang") not in text.page_languages:
+            raise LinkedInOperationError(
+                "The job tracker is not in English, the only language whose "
+                "menu labels are known, so nothing was clicked."
+            )
         return found
 
+    async def _tracker_tab_is_empty(
+        self, stage: JobsTrackerStage, text: JobTrackerTextTable
+    ) -> bool:
+        """Whether the tab strip counts zero jobs on ``stage``'s tab.
+
+        The only proof that a tab which rendered no card is empty rather than
+        still loading or broken. The archived tab shows no count, so it can
+        never be proven empty this way.
+        """
+        label = text.tab_labels.get(stage)
+        if label is None:
+            return False
+        page_text = await self._session.page.evaluate(
+            "() => (document.querySelector('main') || document.body).innerText"
+        )
+        return tracker_tab_count(str(page_text or ""), label) == 0
+
     async def read_tracker_listing(
-        self, stage: JobsTrackerStage, job_id: str
+        self,
+        stage: JobsTrackerStage,
+        job_id: str,
+        text: JobTrackerTextTable = JOB_TRACKER_EN_US,
     ) -> TrackerListing:
         """Whether a tracker tab's first page lists ``job_id``."""
         await self._open_tracker_stage(stage)
-        found = await self._find_tracker_card(job_id)
-        return TrackerListing(listed=bool(found["listed"]), cards=int(found["cards"]))
+        found = await self._find_tracker_card(job_id, text)
+        cards = int(found["cards"])
+        listed = bool(found["listed"])
+        loaded = listed or cards > 0 or await self._tracker_tab_is_empty(stage, text)
+        return TrackerListing(listed=listed, cards=cards, loaded=loaded)
 
     async def act_on_tracker_card(
-        self, stage: JobsTrackerStage, job_id: str, item: str
+        self,
+        stage: JobsTrackerStage,
+        job_id: str,
+        item: str,
+        text: JobTrackerTextTable = JOB_TRACKER_EN_US,
     ) -> TrackerCardOutcome:
         """Choose ``item`` from ``job_id``'s overflow menu on a tracker tab.
 
@@ -3227,9 +3285,12 @@ class JobPageReader:
         caller confirms it against a fresh load of the tab.
         """
         await self._open_tracker_stage(stage)
-        found = await self._find_tracker_card(job_id)
+        found = await self._find_tracker_card(job_id, text)
         if not found["listed"]:
-            if int(found["cards"]) < SAVED_JOBS_PAGE_SIZE:
+            cards = int(found["cards"])
+            if cards == 0 and not await self._tracker_tab_is_empty(stage, text):
+                return "unloaded"
+            if cards < SAVED_JOBS_PAGE_SIZE:
                 return "absent"
             return "beyond_first_page"
         if found["menus"] != 1:
@@ -3254,6 +3315,6 @@ class JobPageReader:
         deadline = self._session.monotonic() + _TRACKER_REMOVAL_TIMEOUT
         while self._session.monotonic() < deadline:
             await self._session.delay(_TRACKER_POLL)
-            if not (await self._find_tracker_card(job_id))["listed"]:
+            if not (await self._find_tracker_card(job_id, text))["listed"]:
                 return "removed"
         return "not_removed"

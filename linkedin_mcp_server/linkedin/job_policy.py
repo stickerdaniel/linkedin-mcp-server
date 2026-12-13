@@ -90,6 +90,12 @@ def lost_keywords_section_error(asked: str, landed: str) -> dict[str, str]:
     }
 
 
+def tracker_tab_count(text: str, label: str) -> int | None:
+    """The job count the tracker's tab strip shows beside ``label``, if any."""
+    match = re.search(rf"^{re.escape(label)} · (\d+)$", text, re.MULTILINE)
+    return int(match.group(1)) if match else None
+
+
 def no_matching_jobs_section_error(keywords: str) -> dict[str, str]:
     """The ``section_errors`` entry for a search LinkedIn found nothing for.
 
