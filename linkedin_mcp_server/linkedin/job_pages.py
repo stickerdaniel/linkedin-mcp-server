@@ -1119,26 +1119,66 @@ TRACKER_MENU_ITEM_JS = r"""(opts) => {
     return {menus: menus.length, items: items.length};
 }"""
 
+# The pager under a tracker tab. LinkedIn drops `start=` from the tracker's
+# address (#764), so every page after the first is reachable only by clicking
+# its number. Numbers are numerals in every locale the account can serve,
+# unlike the "Next" beside them, so they are the only text read here. A lone
+# numeral elsewhere in the tab cannot be mistaken for a pager: a group counts
+# as one only when it offers both 1 and 2, and a page is clicked only when
+# exactly one element carries its number.
+TRACKER_PAGER_JS = r"""(opts) => {
+    const {mark, page} = opts;
+    const main = document.querySelector('main');
+    if (!main) return null;
+    const visible = (el) => {
+        const box = el.getBoundingClientRect();
+        return box.width > 0 && box.height > 0;
+    };
+    for (const old of document.querySelectorAll('[' + mark + ']')) {
+        old.removeAttribute(mark);
+    }
+    const numbered = new Map();
+    for (const el of main.querySelectorAll('button, [role="button"], a')) {
+        if (!visible(el)) continue;
+        if (!/^[0-9]{1,3}$/.test((el.innerText || '').trim())) continue;
+        const number = parseInt((el.innerText || '').trim(), 10);
+        if (!number) continue;
+        numbered.set(number, [...(numbered.get(number) || []), el]);
+    }
+    if (!numbered.has(1) || !numbered.has(2)) return {pages: [], marked: false};
+    const wanted = numbered.get(page) || [];
+    if (wanted.length === 1) wanted[0].setAttribute(mark, '');
+    return {
+        pages: [...numbered.keys()].sort((a, b) => a - b),
+        marked: wanted.length === 1,
+    };
+}"""
+
 # The attributes that tie a click to the element the read chose, set in the
 # breath before it, so a re-render in between fails the click rather than
 # landing it on another card.
 _TRACKER_MENU_MARK = "data-mcp-tracker-menu"
 _TRACKER_ITEM_MARK = "data-mcp-tracker-item"
+_TRACKER_PAGER_MARK = "data-mcp-tracker-pager"
 
-# How long a tracker tab gets to render its cards, the menu to open, and the
-# card to leave the list once its item is clicked.
+# How long a tracker tab gets to render its cards, the menu to open, the
+# pager to serve another page, and the card to leave the list once its item is
+# clicked.
 _TRACKER_READY_TIMEOUT = 10.0
 _TRACKER_MENU_TIMEOUT = 5.0
 _TRACKER_REMOVAL_TIMEOUT = 10.0
 _TRACKER_POLL = 0.25
+# How many pages of a tab one call walks. The tracker holds an account's whole
+# history, and a job it does not list is only proven absent by the last page.
+_TRACKER_MAX_PAGES = 10
 
 TrackerCardOutcome = Literal[
     # The item was clicked and the card left the list.
     "removed",
     # The tab lists fewer cards than a page holds and none is this job's.
     "absent",
-    # A full page without this job: it may be on a later page, which the
-    # tracker does not let a URL reach.
+    # The pages read did not hold this job and more were left: the page
+    # budget ran out, or the pager stopped answering.
     "beyond_first_page",
     # The tab rendered no card and its tab strip does not count zero jobs, so
     # it may not have finished loading.
@@ -1149,6 +1189,19 @@ TrackerCardOutcome = Literal[
     "no_item",
     # The item was clicked and the card stayed.
     "not_removed",
+]
+
+
+TrackerPageMove = Literal[
+    # The pager was clicked and the list it serves changed.
+    "advanced",
+    # The pager offers no such page: the tab ends where it is.
+    "exhausted",
+    # No pager at all, so nothing says whether the tab has more pages.
+    "unpaged",
+    # The page exists but could not be shown: its number is behind an
+    # ellipsis, or the list did not change after the click.
+    "stalled",
 ]
 
 
@@ -1586,12 +1639,31 @@ class TrackerListing:
     """What one tracker tab showed of one job.
 
     ``loaded`` is false when the tab rendered no card and nothing proves it
-    empty, so ``listed`` being false says nothing about the job.
+    empty, so ``listed`` being false says nothing about the job. ``ended`` is
+    false when the walk stopped before the tab did.
     """
 
     listed: bool
     cards: int
     loaded: bool = True
+    # How many pages the walk read, and whether it saw the tab's last one.
+    # A walk the pager cut short has neither, and its ``listed`` covers only
+    # the pages it read.
+    pages_read: int = 1
+    ended: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class TrackerCardAction:
+    """What acting on one tracker card came to, and how far the walk went.
+
+    ``pages_read`` is what a caller rechecking the tab needs: a job found on
+    the first page is proven gone by the first page, and walking the rest to
+    say so would cost a click per page on every action.
+    """
+
+    outcome: TrackerCardOutcome
+    pages_read: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -2853,6 +2925,26 @@ class JobPageReader:
     ) -> ExtractedSection:
         """Single attempt: navigate, scroll list, and extract innerText."""
         await self._navigator._navigate_to_page(url)
+        return await self._read_tracker_document(url, section_name)
+
+    async def read_shown_tracker_page(self, section_name: str) -> JobPageCapture:
+        """Read the tracker page the browser is already on.
+
+        What the pager leaves behind: a page it clicked into has no address of
+        its own, so it is read where it stands, with the same guards as a page
+        that was navigated to and no rate-limit retry, which would need a
+        navigation that would lose the page.
+        """
+        return self._captured(
+            await self._read_tracker_document(self._session.page.url, section_name)
+        )
+
+    async def _read_tracker_document(
+        self,
+        url: str,
+        section_name: str,
+    ) -> ExtractedSection:
+        """Scroll the tracker list the browser is on and extract its innerText."""
         await detect_rate_limit(self._session.page)
         # Taken after this page's own navigation, so it belongs to the
         # document about to be read rather than to the one that was left.
@@ -3238,36 +3330,114 @@ class JobPageReader:
             )
         return found
 
-    async def _tracker_tab_is_empty(
-        self, stage: JobsTrackerStage, text: JobTrackerTextTable
-    ) -> bool:
-        """Whether the tab strip counts zero jobs on ``stage``'s tab.
+    async def advance_tracker_page(self, page_number: int) -> TrackerPageMove:
+        """Click the tracker's pager to show its ``page_number``-th page.
 
-        The only proof that a tab which rendered no card is empty rather than
-        still loading or broken. The archived tab shows no count, so it can
-        never be proven empty this way.
+        The pager is the tracker's only way forward, since the tab drops
+        `start=` from its address. Success is the list answering with other
+        jobs: the pager renders the page it is on as a number too, so a click
+        that changed nothing is indistinguishable from one that was ignored,
+        and both are reported as a stall rather than as a page.
+        """
+        pager = await self._session.page.evaluate(
+            TRACKER_PAGER_JS, {"mark": _TRACKER_PAGER_MARK, "page": page_number}
+        )
+        if not isinstance(pager, dict) or not pager["pages"]:
+            return "unpaged"
+        if not any(int(number) >= page_number for number in pager["pages"]):
+            return "exhausted"
+        if not pager["marked"]:
+            return "stalled"
+
+        before = set(await self._extract_job_ids())
+        await self._session.page.locator(f"main [{_TRACKER_PAGER_MARK}]").click(
+            timeout=5000
+        )
+        deadline = self._session.monotonic() + _TRACKER_READY_TIMEOUT
+        while self._session.monotonic() < deadline:
+            await self._session.delay(_TRACKER_POLL)
+            shown = set(await self._extract_job_ids())
+            if shown and shown != before:
+                return "advanced"
+        return "stalled"
+
+    async def _tracker_tab_total(
+        self, stage: JobsTrackerStage, text: JobTrackerTextTable
+    ) -> int | None:
+        """The job count the tab strip shows for ``stage``'s tab, if any.
+
+        The only proof of how much a tab holds when its pager says nothing: a
+        tab that rendered no card may still be loading, and a full page with
+        no pager may be the whole tab or the first of several. The archived
+        tab shows no count, so neither can ever be proven there.
         """
         label = text.tab_labels.get(stage)
         if label is None:
-            return False
+            return None
         page_text = await self._session.page.evaluate(
             "() => (document.querySelector('main') || document.body).innerText"
         )
-        return tracker_tab_count(str(page_text or ""), label) == 0
+        return tracker_tab_count(str(page_text or ""), label)
+
+    async def _tracker_tab_is_empty(
+        self, stage: JobsTrackerStage, text: JobTrackerTextTable
+    ) -> bool:
+        """Whether the tab strip counts zero jobs on ``stage``'s tab."""
+        return await self._tracker_tab_total(stage, text) == 0
+
+    async def _tracker_tab_ends_at(
+        self, stage: JobsTrackerStage, text: JobTrackerTextTable, shown: int, seen: int
+    ) -> bool:
+        """Whether a page with no pager under it is the tab's last.
+
+        A short page is. A full one is only when the tab strip counts exactly
+        the ``seen`` jobs the walk read, as when a removal leaves eleven jobs
+        at ten and the pager goes with the second page.
+        """
+        if shown < SAVED_JOBS_PAGE_SIZE:
+            return True
+        return await self._tracker_tab_total(stage, text) == seen
 
     async def read_tracker_listing(
         self,
         stage: JobsTrackerStage,
         job_id: str,
         text: JobTrackerTextTable = JOB_TRACKER_EN_US,
+        max_pages: int = _TRACKER_MAX_PAGES,
     ) -> TrackerListing:
-        """Whether a tracker tab's first page lists ``job_id``."""
+        """Whether a tracker tab lists ``job_id``, walking its pages.
+
+        ``cards`` counts every card seen on the way, ``pages_read`` how far the
+        walk got, and ``ended`` whether it saw the end of the tab. A pager
+        that stopped answering ends the walk early without ending the tab, so
+        ``listed`` being false then says nothing about the pages not read.
+        """
         await self._open_tracker_stage(stage)
         found = await self._find_tracker_card(job_id, text)
-        cards = int(found["cards"])
-        listed = bool(found["listed"])
-        loaded = listed or cards > 0 or await self._tracker_tab_is_empty(stage, text)
-        return TrackerListing(listed=listed, cards=cards, loaded=loaded)
+        cards = shown = int(found["cards"])
+        if not found["listed"] and cards == 0:
+            empty = await self._tracker_tab_is_empty(stage, text)
+            return TrackerListing(False, 0, loaded=empty, pages_read=1, ended=empty)
+        pages_read = 1
+        ended = False
+        while not found["listed"] and pages_read < max_pages:
+            move = await self.advance_tracker_page(pages_read + 1)
+            if move != "advanced":
+                ended = move == "exhausted" or (
+                    move == "unpaged"
+                    and await self._tracker_tab_ends_at(stage, text, shown, cards)
+                )
+                break
+            pages_read += 1
+            found = await self._find_tracker_card(job_id, text)
+            shown = int(found["cards"])
+            cards += shown
+        return TrackerListing(
+            listed=bool(found["listed"]),
+            cards=cards,
+            pages_read=pages_read,
+            ended=ended,
+        )
 
     async def act_on_tracker_card(
         self,
@@ -3275,26 +3445,51 @@ class JobPageReader:
         job_id: str,
         item: str,
         text: JobTrackerTextTable = JOB_TRACKER_EN_US,
-    ) -> TrackerCardOutcome:
+        max_pages: int = _TRACKER_MAX_PAGES,
+    ) -> TrackerCardAction:
         """Choose ``item`` from ``job_id``'s overflow menu on a tracker tab.
 
-        Only the first page is read: the tracker drops `start=` (#764), so no
-        address reaches a later one. The card is found by structure, the item
-        by its text from the locale table, and each is clicked through a mark
-        set the moment before. Success is the card leaving the list; the
-        caller confirms it against a fresh load of the tab.
+        The tab's pages are walked until they hold the job or run out, since
+        the tracker drops `start=` (#764) and no address reaches a later page.
+        The card is found by structure, the item by its text from the locale
+        table, and each is clicked through a mark set the moment before.
+        Success is the card leaving the list; the caller confirms it against a
+        fresh load of the tab.
+
+        A job the walk never meets is ``absent`` only when the walk saw the
+        end of the tab. A budget that ran out, a pager that stopped answering,
+        and a full page with no pager to read past, unless the tab strip
+        counts exactly the jobs read, all stay ``beyond_first_page``: the tab
+        may hold the job further on. A tab that
+        rendered no card at all is ``unloaded`` unless its count says zero.
         """
         await self._open_tracker_stage(stage)
         found = await self._find_tracker_card(job_id, text)
-        if not found["listed"]:
-            cards = int(found["cards"])
-            if cards == 0 and not await self._tracker_tab_is_empty(stage, text):
-                return "unloaded"
-            if cards < SAVED_JOBS_PAGE_SIZE:
-                return "absent"
-            return "beyond_first_page"
+        if not found["listed"] and int(found["cards"]) == 0:
+            if not await self._tracker_tab_is_empty(stage, text):
+                return TrackerCardAction("unloaded", 1)
+            return TrackerCardAction("absent", 1)
+        pages_read = 1
+        seen = int(found["cards"])
+        while not found["listed"]:
+            if pages_read >= max_pages:
+                return TrackerCardAction("beyond_first_page", pages_read)
+            move = await self.advance_tracker_page(pages_read + 1)
+            if move == "exhausted":
+                return TrackerCardAction("absent", pages_read)
+            if move == "unpaged":
+                if await self._tracker_tab_ends_at(
+                    stage, text, int(found["cards"]), seen
+                ):
+                    return TrackerCardAction("absent", pages_read)
+                return TrackerCardAction("beyond_first_page", pages_read)
+            if move != "advanced":
+                return TrackerCardAction("beyond_first_page", pages_read)
+            pages_read += 1
+            found = await self._find_tracker_card(job_id, text)
+            seen += int(found["cards"])
         if found["menus"] != 1:
-            return "no_menu"
+            return TrackerCardAction("no_menu", pages_read)
 
         page = self._session.page
         await page.locator(f"main button[{_TRACKER_MENU_MARK}]").click(timeout=5000)
@@ -3309,12 +3504,14 @@ class JobPageReader:
             await self._session.delay(_TRACKER_POLL)
         if menu["items"] != 1:
             await page.keyboard.press("Escape")
-            return "no_item" if menu["menus"] else "no_menu"
+            return TrackerCardAction(
+                "no_item" if menu["menus"] else "no_menu", pages_read
+            )
 
         await page.locator(f"[{_TRACKER_ITEM_MARK}]").click(timeout=5000)
         deadline = self._session.monotonic() + _TRACKER_REMOVAL_TIMEOUT
         while self._session.monotonic() < deadline:
             await self._session.delay(_TRACKER_POLL)
             if not (await self._find_tracker_card(job_id, text))["listed"]:
-                return "removed"
-        return "not_removed"
+                return TrackerCardAction("removed", pages_read)
+        return TrackerCardAction("not_removed", pages_read)
