@@ -704,6 +704,19 @@ class TestSentInvitationsLookup:
         await page.set_content(_page_html(html))
         return bool(await page.evaluate(INVITATION_PENDING_JS, username))
 
+    @pytest.mark.parametrize(
+        ("username", "slug"),
+        [("TestUser", "testuser"), ("jörg-müller", "j%c3%b6rg-m%c3%bcller")],
+    )
+    async def test_pending_profile_and_sent_list_match(self, dom_page, username, slug):
+        card = pending_top_card(LOCALES[0]).replace(f"/in/{USER}/", f"/in/{slug}/")
+        await dom_page.set_content(_page_html(card))
+        signals = await _actions(dom_page)._read_action_signals(username)
+        assert detect_connection_state(signals) == "pending"
+        assert await self._pending(
+            dom_page, f'<a href="/in/{slug}/">Name</a>', username
+        )
+
     async def test_finds_the_invitee(self, dom_page):
         html = (
             '<ul><li><a href="https://www.linkedin.com/in/someone/">Someone</a></li>'

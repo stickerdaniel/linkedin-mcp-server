@@ -153,6 +153,19 @@ function findIncomingActionRow(main) {
 }
 """
 
+_MATCHES_PROFILE_JS = r"""
+function matchesProfile(anchor, username) {
+  if (anchor.origin !== location.origin) return false;
+  const match = /^\/in\/([^/]+)\/?$/.exec(anchor.pathname);
+  if (!match) return false;
+  try {
+    return decodeURIComponent(match[1]).toLowerCase() === username.toLowerCase();
+  } catch {
+    return false;
+  }
+}
+"""
+
 # Locale-independent connection-state probe. Returns four booleans;
 # per AGENTS.md LinkedIn Page Rules, every signal is based on URL patterns
 # or ARIA-attribute *presence* — never on label text values.
@@ -185,6 +198,7 @@ ACTION_SIGNALS_JS = (
     r"""
 ((username) => {
 """
+    + _MATCHES_PROFILE_JS
     + _FIND_ACTION_ROOT_FN_JS
     + _FIND_INCOMING_ACTION_ROW_FN_JS
     + r"""
@@ -192,7 +206,6 @@ ACTION_SIGNALS_JS = (
   if (!main) return null;
 
   const safe = CSS.escape(username);
-  const profilePath = `/in/${encodeURIComponent(username)}`;
   const inviteSel = `a[href*="/preload/custom-invite/?vanityName=${safe}"]`;
   const editSel = `a[href*="/in/${safe}/edit/intro/"]`;
 
@@ -214,8 +227,7 @@ ACTION_SIGNALS_JS = (
       }
     }
     for (const a of actionRoot.querySelectorAll('a[href][aria-label]')) {
-      if (a.origin !== location.origin ||
-          a.pathname.replace(/\/$/, '') !== profilePath) continue;
+      if (!matchesProfile(a, username)) continue;
 
       // The Connect component key distinguishes it from the Pending link.
       const key = a.getAttribute('componentkey') || '';
@@ -323,12 +335,17 @@ ReadMainProfile = Callable[[str], Awaitable[dict[str, Any]]]
 # an older outstanding one can be missed; a miss keeps the prior state.
 SENT_INVITATIONS_URL = "https://www.linkedin.com/mynetwork/invitation-manager/sent/"
 _SENT_INVITATION_ANCHOR_SELECTOR = 'main a[href*="/in/"]'
-INVITATION_PENDING_JS = r"""
+INVITATION_PENDING_JS = (
+    r"""
 ((username) => {
-  const safe = CSS.escape(username);
-  return !!document.querySelector(`main a[href*="/in/${safe}/"]`);
+"""
+    + _MATCHES_PROFILE_JS
+    + r"""
+  const profiles = document.querySelectorAll('main a[href*="/in/"]');
+  return Array.from(profiles).some(a => matchesProfile(a, username));
 })
 """
+)
 
 
 class ConnectionActions:
