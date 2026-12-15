@@ -7,6 +7,7 @@ degrades into no hold at all (which would send the message for real).
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 
@@ -48,7 +49,13 @@ async def _open_linkedin_page(context):
 
 
 @pytest.fixture
-async def dom_context():
+def delivered() -> list[str]:
+    """The URLs of the non-GET requests that reached the LinkedIn origin."""
+    return []
+
+
+@pytest.fixture
+async def dom_context(delivered):
     """Real chromium context on a LinkedIn origin that the fixture answers."""
     async with async_playwright() as p:
         try:
@@ -57,11 +64,14 @@ async def dom_context():
         except Exception as exc:  # browser binary missing
             pytest.skip(f"chromium unavailable: {exc}")
         try:
+
+            async def answer(route):
+                if route.request.method != "GET":
+                    delivered.append(route.request.url)
+                await route.fulfill(content_type="text/html", body="ok")
+
             # Registered first, so it runs after the hold falls back to it.
-            await context.route(
-                f"{ORIGIN}/**",
-                lambda route: route.fulfill(content_type="text/html", body="ok"),
-            )
+            await context.route(f"{ORIGIN}/**", answer)
             yield context
         finally:
             await browser.close()
@@ -77,6 +87,13 @@ async def _fetch(page, method: str) -> tuple[str, float]:
     return outcome, time.monotonic() - started
 
 
+async def _logged(caplog, text: str) -> None:
+    deadline = time.monotonic() + 5
+    while not any(text in record.message for record in caplog.records):
+        assert time.monotonic() < deadline, f"never logged: {text!r}"
+        await asyncio.sleep(0.05)
+
+
 @pytest.mark.browser_dom
 @pytest.mark.xdist_group("browser_runtime")
 class TestHoldOnContext:
@@ -86,13 +103,16 @@ class TestHoldOnContext:
         page = await _open_linkedin_page(dom_context)
         assert (await _fetch(page, "POST"))[0] == "failed"
 
-    async def test_seconds_delay_a_messaging_write(self, dom_context, monkeypatch):
+    async def test_seconds_delay_a_messaging_write(
+        self, dom_context, delivered, monkeypatch
+    ):
         monkeypatch.setenv(ENV, "1")
         await hold_message_send(dom_context, logger)
         page = await _open_linkedin_page(dom_context)
         outcome, elapsed = await _fetch(page, "POST")
         assert outcome == "ok"
         assert elapsed >= 1.0
+        assert delivered == [SEND]
 
     async def test_reads_pass_untouched(self, dom_context, monkeypatch):
         monkeypatch.setenv(ENV, "abort")
@@ -115,3 +135,25 @@ class TestHoldOnContext:
         after = await _open_linkedin_page(dom_context)
         assert (await _fetch(before, "POST"))[0] == "failed"
         assert (await _fetch(after, "POST"))[0] == "failed"
+
+    async def test_a_write_held_past_its_page_is_dropped_and_said(
+        self, dom_context, delivered, monkeypatch, caplog
+    ):
+        # What renew_page does after a send_message that gave up confirming:
+        # open the next tab, then close the one whose write is still held.
+        monkeypatch.setenv(ENV, "1")
+        await hold_message_send(dom_context, logger)
+        page = await _open_linkedin_page(dom_context)
+        await dom_context.new_page()
+        caplog.set_level(logging.WARNING, logger=__name__)
+        await page.evaluate(
+            "url => { fetch(url, {method: 'POST'}).catch(() => {}) }", SEND
+        )
+        await _logged(caplog, "Debug hold (")
+        await page.close()
+        await _logged(caplog, "dropped")
+        await asyncio.sleep(0.2)
+        assert delivered == []
+        # Patchright raises a route handler's exception from the next call on
+        # the connection, so an unhandled one fails here.
+        await dom_context.close()

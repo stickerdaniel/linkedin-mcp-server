@@ -45,7 +45,8 @@ def message_send_hold() -> float | Literal["abort"] | None:
     """How to hold the browser's messaging writes: seconds, ``"abort"``, or none.
 
     Raises on a value it cannot read: a hold silently ignored would send the
-    message for real.
+    message for real. A number of seconds delivers the write late only while
+    its page is open; see :func:`hold_message_send`.
     """
     raw = os.getenv(_HOLD_MESSAGE_SEND_ENV, "").strip().lower()
     if not raw:
@@ -68,10 +69,18 @@ async def hold_message_send(context: Any, logger: logging.Logger) -> None:
     """Delay or abort every messaging write the browser makes, when the switch is set.
 
     A way to reach the unconfirmed-send path live: a send held past the
-    confirmation wait is submitted but never confirmed. A number of seconds
-    only delays the write, so the message is still delivered once the hold
-    ends; only ``abort`` keeps it from LinkedIn. Reads are let through so the
-    conversation still loads.
+    confirmation wait is submitted but never confirmed. Reads are let through
+    so the conversation still loads.
+
+    A number of seconds delays the write and then lets it through, but only
+    while the page that made it is still open. A delay shorter than
+    ``send_message``'s confirmation wait (the page's default timeout, 5 s
+    unless ``TIMEOUT`` says otherwise) is delivered within the call, which can
+    still confirm it. A longer one outlasts the call, and wherever the page is
+    replaced after each call (``renew_page``: every platform but the windowless
+    macOS browser), the old page closes with the write still held. Chromium then
+    drops it without an error, so it behaves like ``abort``, and the handler
+    says so at warning level. ``abort`` keeps every write from LinkedIn.
 
     Installed on the browser context, so it covers every page, including one
     that replaces the page it started with. Routing turns off the HTTP cache,
@@ -91,6 +100,23 @@ async def hold_message_send(context: Any, logger: logging.Logger) -> None:
             await route.abort()
             return
         await asyncio.sleep(hold)
+        if _page_closed(request):
+            # Measured: fallback() on a closed page returns without error and
+            # delivers nothing, so without this the drop would go unreported.
+            logger.warning(
+                "Debug hold dropped %s %s: its page closed during the hold",
+                request.method,
+                request.url,
+            )
+            return
         await route.fallback()
 
     await context.route(_MESSAGING_API_GLOB, handle)
+
+
+def _page_closed(request: Any) -> bool:
+    """Whether the page that made *request* has closed. A worker's request has none."""
+    try:
+        return request.frame.page.is_closed()
+    except Exception:
+        return False
