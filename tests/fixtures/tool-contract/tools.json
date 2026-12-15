@@ -945,7 +945,10 @@
           "job",
           "search"
         ]
-      }
+      },
+      "linkedin.dev/writes-when": [
+        "dismiss_ids"
+      ]
     },
     "annotations": {
       "destructiveHint": true,

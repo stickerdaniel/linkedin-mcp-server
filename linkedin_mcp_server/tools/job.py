@@ -18,6 +18,7 @@ from linkedin_mcp_server.linkedin.job_policy import (
     JobsTrackerStage,
     normalize_dismiss_ids,
 )
+from linkedin_mcp_server.tools import WRITES_WHEN_META_KEY
 from linkedin_mcp_server.tools.person import StrList
 
 logger = logging.getLogger(__name__)
@@ -243,12 +244,14 @@ def register_job_tools(
         timeout=tool_timeout,
         title="Search Jobs",
         # Not read-only: `dismiss_ids` dismisses jobs from the account's
-        # searches, which LinkedIn offers no way to undo.
+        # searches, which LinkedIn offers no way to undo. A call without it
+        # only reads, which the meta entry tells a replay after a sign-in.
         annotations={
             "readOnlyHint": False,
             "destructiveHint": True,
             "openWorldHint": True,
         },
+        meta={WRITES_WHEN_META_KEY: ["dismiss_ids"]},
         tags={"job", "search"},
     )
     @tool_errors

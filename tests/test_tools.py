@@ -1753,6 +1753,39 @@ class TestJobTools:
         assert tool.annotations.read_only_hint is False
         assert tool.annotations.destructive_hint is True
 
+    @pytest.mark.parametrize(
+        ("tool_name", "arguments", "could_change"),
+        [
+            ("search_jobs", {"keywords": "python"}, False),
+            ("search_jobs", {"keywords": "python", "dismiss_ids": None}, False),
+            ("search_jobs", {"keywords": "python", "dismiss_ids": []}, False),
+            ("search_jobs", {"keywords": "python", "dismiss_ids": ["111"]}, True),
+            ("search_jobs", {"keywords": "python", "dismiss_ids": "111"}, True),
+            # A writing tool that declares no such argument stays unsafe.
+            ("dismiss_job", {"job_id": "111"}, True),
+        ],
+    )
+    async def test_only_a_search_that_dismisses_is_kept_from_a_replay(
+        self, tool_name: str, arguments: dict[str, Any], could_change: bool
+    ):
+        """After a sign-in, a plain search runs again and one dismissing does not."""
+        import mcp.types as mt
+        from fastmcp.server.middleware import MiddlewareContext
+
+        from linkedin_mcp_server.daemon.auth_repair import (
+            a_repeat_could_change_something,
+        )
+        from linkedin_mcp_server.tools.job import register_job_tools
+
+        mcp = FastMCP("test")
+        register_job_tools(mcp)
+        context = MiddlewareContext(
+            message=mt.CallToolRequestParams(name=tool_name, arguments=arguments),
+            fastmcp_context=MagicMock(fastmcp=mcp),
+        )
+
+        assert await a_repeat_could_change_something(context) is could_change
+
     async def test_search_jobs_is_bounded_by_the_registered_timeout(
         self, mock_context, serve_extractor
     ):
