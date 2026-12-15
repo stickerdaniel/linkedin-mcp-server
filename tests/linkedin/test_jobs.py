@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+from itertools import count
 from unittest.mock import AsyncMock, patch
 from urllib.parse import parse_qs, urlparse
 
 import asyncio
+import time
 
 import pytest
 from patchright.async_api import Error as PatchrightError
@@ -3219,6 +3221,342 @@ class TestSearchJobs:
         # guard this reads "Two again" while the count still says four.
         assert jobs[0]["text"] == "Two"
         assert jobs[2] == {"kind": "job", "url": "/jobs/view/333/"}
+
+
+class TestSearchJobsDismiss:
+    """search_jobs dismissing the `dismiss_ids` cards it meets, in place."""
+
+    @pytest.fixture(autouse=True)
+    def _set_search_url(self, mock_page):
+        mock_page.url = "https://www.linkedin.com/jobs/search/?keywords=python"
+
+    @staticmethod
+    async def _search(mock_page, pages, outcomes, *, events=None, sleep=None, **kwargs):
+        """Run a search over ``pages`` of ids, answering dismissals from
+        ``outcomes`` (a job id to an outcome or an exception to raise).
+
+        ``pages`` is a list of each page's ids, or a function answering a
+        page's ids from its URL and the events so far, which then asks for
+        ``max_pages`` too. ``events`` receives each page navigation and each
+        dismissal in order.
+        """
+        reader = _reader(mock_page)
+        events = [] if events is None else events
+        if callable(pages):
+            listing = pages
+            ids = iter(lambda: listing(mock_page.url, events), None)
+        else:
+            ids = iter(pages)
+            kwargs.setdefault("max_pages", len(pages))
+        page_count = count(1)
+
+        async def page_read(url, *args, **kw):
+            navigate(mock_page, url)
+            events.append(("page", url))
+            return captured(mock_page, extracted(f"Page {next(page_count)}"))
+
+        async def dismiss(job_id, deadline=None):
+            events.append(("dismiss", job_id))
+            outcome = outcomes.get(job_id, "dismissed")
+            if isinstance(outcome, BaseException):
+                raise outcome
+            return outcome
+
+        with (
+            patch.object(reader._pages, "_extract_search_page", side_effect=page_read),
+            patch.object(
+                reader._pages,
+                "_extract_job_ids",
+                new_callable=AsyncMock,
+                side_effect=lambda **kw: next(ids),
+            ),
+            patch.object(
+                reader._pages,
+                "_extract_promoted_job_ids",
+                new_callable=AsyncMock,
+                return_value=[],
+            ),
+            patch.object(
+                reader._pages,
+                "_get_total_search_pages",
+                new_callable=AsyncMock,
+                return_value=None,
+            ),
+            patch.object(
+                reader._pages, "dismiss_listed_card", side_effect=dismiss
+            ) as dismiss_mock,
+            patch(
+                "linkedin_mcp_server.linkedin.jobs.asyncio.sleep",
+                new=sleep or AsyncMock(),
+            ),
+        ):
+            result = await reader.search_jobs("python", **kwargs)
+        return result, dismiss_mock
+
+    async def test_known_jobs_are_dismissed_on_the_page_they_are_read_from(
+        self, mock_page
+    ):
+        events: list = []
+        result, _ = await self._search(
+            mock_page,
+            [["111", "222"], ["333", "444"]],
+            {"444": "already_dismissed"},
+            events=events,
+            dismiss_ids=["/jobs/view/222/", "444", "999"],
+        )
+
+        assert [e[0] if e[0] == "page" else e for e in events] == [
+            "page",
+            ("dismiss", "222"),
+            "page",
+            ("dismiss", "444"),
+        ]
+        assert result["dismissed"] == {"222": "dismissed", "444": "already_dismissed"}
+        # The dismissed cards stay in place, so the ids read from the pages
+        # stand; the next load leaves both out, so the offset is two lower.
+        assert result["job_ids"] == ["111", "222", "333", "444"]
+        assert result["pagination"]["next_offset"] == 2
+
+    @pytest.mark.parametrize("outcome", ["dismissed", "not_dismissed"])
+    async def test_no_job_is_lost_behind_a_dismissed_one(self, mock_page, outcome):
+        """LinkedIn leaves a dismissed job out of every later load.
+
+        A fake search of nine jobs, three a page, that leaves out every job
+        clicked before a load, including one whose undo state never showed.
+        The next page and the offset a later call resumes from both step back
+        over what left the list, so the two calls between them read every job.
+        """
+        listing = [str(100 + n) for n in range(9)]
+        events: list = []
+
+        def page_ids(url, events):
+            gone = {e[1] for e in events if e[0] == "dismiss"}
+            start = int(parse_qs(urlparse(url).query).get("start", ["0"])[0])
+            return [jid for jid in listing if jid not in gone][start : start + 3]
+
+        first, _ = await self._search(
+            mock_page,
+            page_ids,
+            {"100": outcome, "101": outcome},
+            events=events,
+            max_pages=2,
+            dismiss_ids=["100", "101", "104"],
+        )
+        rest, _ = await self._search(
+            mock_page,
+            page_ids,
+            {},
+            events=events,
+            max_pages=5,
+            start=first["pagination"]["next_offset"],
+        )
+
+        assert first["job_ids"] == ["100", "101", "102", "103", "104", "105"]
+        assert first["dismissed"] == {
+            "100": outcome,
+            "101": outcome,
+            "104": "dismissed",
+        }
+        assert first["pagination"]["next_offset"] == 3
+        assert rest["job_ids"] == ["106", "107", "108"]
+
+    async def test_a_page_of_failed_dismissals_does_not_end_the_search(self, mock_page):
+        """Every click on a full page failed, and the jobs stayed listed.
+
+        The offset steps back over all of them, so the next load repeats the
+        page. That repeat is passed, not read as the list's end, and the
+        search reaches the jobs behind it; a page repeating with no
+        step-back still stops.
+        """
+        listing = [str(100 + n) for n in range(9)]
+
+        def page_ids(url, events):
+            start = int(parse_qs(urlparse(url).query).get("start", ["0"])[0])
+            return listing[start : start + 3]
+
+        first = listing[:3]
+        result, dismiss = await self._search(
+            mock_page,
+            page_ids,
+            dict.fromkeys(first, "not_dismissed"),
+            max_pages=4,
+            dismiss_ids=first,
+        )
+
+        assert dismiss.await_count == 3
+        assert result["job_ids"] == listing
+        assert result["pagination"] == {
+            "pages_fetched": 4,
+            "next_offset": 9,
+            "reason": "max_pages",
+        }
+
+        # Only one repeat is passed: past it, a list that has ended still ends.
+        result, _ = await self._search(
+            mock_page,
+            page_ids,
+            dict.fromkeys(listing[6:], "not_dismissed"),
+            max_pages=7,
+            dismiss_ids=listing[6:],
+        )
+        assert result["job_ids"] == listing
+        assert result["pagination"]["reason"] == "no_new_ids"
+        assert result["pagination"]["pages_fetched"] == 5
+
+        result, _ = await self._search(
+            mock_page,
+            lambda url, events: listing[:3],
+            {},
+            max_pages=3,
+        )
+        assert result["pagination"]["reason"] == "no_new_ids"
+        assert result["pagination"]["pages_fetched"] == 2
+
+    async def test_without_dismiss_ids_nothing_is_dismissed_or_reported(
+        self, mock_page
+    ):
+        result, dismiss = await self._search(mock_page, [["111"]], {})
+
+        dismiss.assert_not_awaited()
+        assert "dismissed" not in result
+
+    async def test_no_known_job_met_is_an_empty_report(self, mock_page):
+        result, dismiss = await self._search(
+            mock_page, [["111"]], {}, dismiss_ids=["999"]
+        )
+
+        dismiss.assert_not_awaited()
+        assert result["dismissed"] == {}
+
+    async def test_a_job_met_twice_is_dismissed_once(self, mock_page):
+        result, dismiss = await self._search(
+            mock_page, [["111", "222"], ["222", "333"]], {}, dismiss_ids=["222"]
+        )
+
+        assert dismiss.await_count == 1
+        assert result["dismissed"] == {"222": "dismissed"}
+
+    async def test_clicks_past_the_cap_are_skipped(self, mock_page):
+        """Only clicks count: a card already dismissed costs none."""
+        ids = [str(100 + n) for n in range(13)]
+        result, dismiss = await self._search(
+            mock_page,
+            [ids],
+            {"100": "already_dismissed", "101": "no_button", "102": "not_dismissed"},
+            dismiss_ids=ids,
+        )
+
+        assert dismiss.await_count == 12
+        assert [result["dismissed"][jid] for jid in ids[:3]] == [
+            "already_dismissed",
+            "no_button",
+            "not_dismissed",
+        ]
+        assert set(result["dismissed"][jid] for jid in ids[3:11]) == {"dismissed"}
+        assert result["dismissed"]["111"] == "dismissed"
+        assert result["dismissed"]["112"] == "skipped_cap"
+
+    async def test_clicks_are_spaced_by_the_navigation_delay(self, mock_page):
+        sleep = AsyncMock()
+        await self._search(
+            mock_page,
+            [["111", "222", "333"]],
+            {"111": "already_dismissed"},
+            sleep=sleep,
+            dismiss_ids=["111", "222", "333"],
+        )
+
+        # 111 clicked nothing, so only the click after 222's waits.
+        assert sleep.await_args_list == [((jobs_module.NAV_DELAY,),)]
+
+    async def test_a_spent_budget_skips_the_dismissals(self, mock_page):
+        result, dismiss = await self._search(
+            mock_page, [["111"]], {}, dismiss_ids=["111"], tool_timeout=0.0
+        )
+
+        dismiss.assert_not_awaited()
+        assert result["job_ids"] == ["111"]
+        assert result["dismissed"] == {"111": "skipped_time_budget"}
+
+    async def test_every_dismissal_ends_at_the_search_budget(self, mock_page):
+        """The tool timeout must not land inside a dismissal and take the
+        pages already gathered, so each one is handed the budget's end."""
+        before = time.monotonic()
+        result, dismiss = await self._search(
+            mock_page, [["111"]], {}, dismiss_ids=["111"], tool_timeout=10.0
+        )
+        after = time.monotonic()
+
+        (job_id, deadline), _ = dismiss.await_args
+        assert job_id == "111"
+        budget = 10.0 * jobs_module.SEARCH_TIMEOUT_FRACTION
+        assert before + budget <= deadline <= after + budget
+        assert result["dismissed"] == {"111": "dismissed"}
+
+    async def test_a_dismissal_with_no_room_for_its_spacing_is_skipped(self, mock_page):
+        """The first click fits the budget; the second also needs the
+        navigation delay before it, which the budget no longer holds."""
+        timeout = (
+            jobs_module.DISMISS_CLICK_RESERVE + jobs_module.NAV_DELAY / 2
+        ) / jobs_module.SEARCH_TIMEOUT_FRACTION
+        sleep = AsyncMock()
+        result, dismiss = await self._search(
+            mock_page,
+            [["111", "222"]],
+            {},
+            sleep=sleep,
+            dismiss_ids=["111", "222"],
+            tool_timeout=timeout,
+        )
+
+        assert dismiss.await_count == 1
+        sleep.assert_not_awaited()
+        assert result["dismissed"] == {"111": "dismissed", "222": "skipped_time_budget"}
+
+    async def test_a_card_the_deadline_left_no_time_for_is_skipped(self, mock_page):
+        result, _ = await self._search(
+            mock_page, [["111"]], {"111": "out_of_time"}, dismiss_ids=["111"]
+        )
+
+        assert result["dismissed"] == {"111": "skipped_time_budget"}
+        # Nothing was clicked, so the next page keeps its offset.
+        assert result["pagination"]["next_offset"] == 1
+
+    async def test_a_card_not_found_reports_no_button(self, mock_page):
+        result, _ = await self._search(
+            mock_page, [["111"]], {"111": "absent"}, dismiss_ids=["111"]
+        )
+
+        assert result["dismissed"] == {"111": "no_button"}
+
+    async def test_a_failed_dismissal_keeps_the_search(self, mock_page):
+        result, _ = await self._search(
+            mock_page,
+            [["111", "222"], ["333"]],
+            {"111": PlaywrightTimeoutError("click timed out")},
+            dismiss_ids=["111", "222"],
+        )
+
+        assert result["dismissed"] == {"111": "not_dismissed", "222": "dismissed"}
+        assert result["job_ids"] == ["111", "222", "333"]
+        assert "section_errors" not in result
+
+    async def test_an_auth_barrier_while_dismissing_raises(self, mock_page):
+        with pytest.raises(AuthenticationError):
+            await self._search(
+                mock_page,
+                [["111"]],
+                {"111": AuthenticationError("signed out")},
+                dismiss_ids=["111"],
+            )
+
+    async def test_an_invalid_id_is_refused_before_any_page(self, mock_page):
+        events: list = []
+        with pytest.raises(LinkedInOperationError):
+            await self._search(
+                mock_page, [["111"]], {}, events=events, dismiss_ids=["nope"]
+            )
+        assert events == []
 
 
 class TestGetSavedJobs:

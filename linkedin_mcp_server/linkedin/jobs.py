@@ -27,6 +27,7 @@ from linkedin_mcp_server.linkedin.contracts import (
 )
 from linkedin_mcp_server.linkedin.identifiers import job_view_url, normalize_job_id
 from linkedin_mcp_server.linkedin.job_pages import (
+    DISMISS_CLICK_RESERVE,
     EasyApplyDraftLeftError,
     JobPageReader,
     TrackerCardOutcome,
@@ -34,6 +35,7 @@ from linkedin_mcp_server.linkedin.job_pages import (
 from linkedin_mcp_server.linkedin.job_policy import (
     EasyApplyAnswer,
     JOB_SEARCH_PATHS,
+    MAX_INLINE_DISMISSALS,
     RESULTS_PER_LINKEDIN_PAGE,
     SAVED_JOBS_PAGE_SIZE,
     SAVED_JOBS_PATHS,
@@ -51,6 +53,7 @@ from linkedin_mcp_server.linkedin.job_policy import (
     lost_keywords_section_error,
     missing_description_section_error,
     no_matching_jobs_section_error,
+    normalize_dismiss_ids,
     posting_state,
     reconcile_search_references,
     tracker_page_unreachable_section_error,
@@ -74,6 +77,10 @@ from linkedin_mcp_server.linkedin.text import (
 )
 
 logger = logging.getLogger(__name__)
+
+# The `search_jobs` dismissal outcomes after which the job may be gone from the
+# next load of the search, which the next page's offset makes up for.
+_LEAVES_LATER_LOADS = frozenset({"dismissed", "already_dismissed", "not_dismissed"})
 
 # Why a posting could not be saved, for each state that shows no lone Save
 # control. Applied and closed postings show none at all.
@@ -353,6 +360,7 @@ class JobReader:
         sort_by: str | None = None,
         tool_timeout: float = DEFAULT_TOOL_TIMEOUT_SECONDS,
         start: int = 0,
+        dismiss_ids: list[str] | None = None,
     ) -> dict[str, Any]:
         """Search for jobs with pagination and job ID extraction.
 
@@ -373,13 +381,23 @@ class JobReader:
             tool_timeout: Seconds the caller allows the whole search
             start: Result offset of the first page, usually a previous
                 call's ``pagination.next_offset``
+            dismiss_ids: Jobs to dismiss where this search meets them. Each
+                card is dismissed on the results page it was read from, after
+                the page is read, so ``job_ids`` still lists it. LinkedIn
+                leaves it out of later loads, so each later offset, the
+                returned ``next_offset`` included, is one lower for it.
 
         Returns:
             {url, sections: {search_results: text}, job_ids: [str],
             pagination: {pages_fetched, next_offset, reason}}. ``pagination``
             is absent when a failure stopped the search, which
-            ``section_errors`` then explains.
+            ``section_errors`` then explains. With ``dismiss_ids``, also
+            ``dismissed: {job_id: outcome}`` for every one of them the search
+            met.
         """
+        to_dismiss = set(normalize_dismiss_ids(dismiss_ids))
+        dismissed: dict[str, str] = {}
+        clicks = 0
         base_url = build_job_search_url(
             keywords,
             location=location,
@@ -427,6 +445,10 @@ class JobReader:
         # The offset follows what the pages actually rendered. LinkedIn's own
         # stride would skip every result it renders beyond it.
         offset = start
+        # How far the last page's dismissals stepped the offset back. A page
+        # that then brings nothing new repeats only what that step-back
+        # reached over, so it is passed rather than read as the list's end.
+        stepped_back = 0
 
         # The next navigation is costed from the slowest one so far rather than
         # a constant: the real figure is 6.5s and the `goto` timeout alone is
@@ -688,6 +710,18 @@ class JobReader:
 
                 page_refs = reconcile_search_references(extracted.references, page_ids)
 
+                if not new_ids and stepped_back:
+                    # Dismissals that did not take left the jobs in place, so
+                    # this load repeated them. The offset already moved past
+                    # it; the next page gets no step-back, so a page that
+                    # repeats again stops below.
+                    logger.debug(
+                        "Page %d repeated %d jobs stepped back over, continuing",
+                        page_num + 1,
+                        stepped_back,
+                    )
+                    stepped_back = 0
+                    continue
                 if not new_ids:
                     page_texts.append(extracted.text)
                     if page_refs:
@@ -719,6 +753,45 @@ class JobReader:
                 page_texts.append(extracted.text)
                 if page_refs:
                     page_references.extend(page_refs)
+
+                # Last on the page, once everything it contributes is kept,
+                # and before the next navigation reloads the cards away.
+                stepped_back = 0
+                for jid in new_ids:
+                    if jid not in to_dismiss:
+                        continue
+                    if clicks >= MAX_INLINE_DISMISSALS:
+                        dismissed[jid] = "skipped_cap"
+                        continue
+                    # Room for the spacing and the click, and every wait
+                    # after it ends at the budget's end: a dismissal that ran
+                    # past it could have the tool timeout take every page
+                    # gathered so far.
+                    spacing = NAV_DELAY if clicks else 0.0
+                    if (
+                        started + budget - time.monotonic()
+                        < spacing + DISMISS_CLICK_RESERVE
+                    ):
+                        dismissed[jid] = "skipped_time_budget"
+                        continue
+                    if spacing:
+                        await asyncio.sleep(spacing)
+                    dismissed[jid] = await self._dismiss_listed(
+                        jid, deadline=started + budget
+                    )
+                    if dismissed[jid] in ("dismissed", "not_dismissed"):
+                        clicks += 1
+                    # LinkedIn leaves a dismissed job out of every later load,
+                    # so the next page, at `start=offset`, would begin one
+                    # place late for each and the job behind it would never
+                    # be read. Counted wherever the job may have gone: a
+                    # click the undo state never confirmed may still have
+                    # landed, and a card already in its undo state on a page
+                    # just loaded was dismissed since. An overlap only repeats
+                    # ids `seen_ids` drops; a gap loses one for good.
+                    if dismissed[jid] in _LEAVES_LATER_LOADS:
+                        offset -= 1
+                        stepped_back += 1
 
             except LinkedInOperationError:
                 raise
@@ -772,7 +845,32 @@ class JobReader:
                 "next_offset": offset,
                 "reason": stop_reason,
             }
+        if dismiss_ids is not None:
+            result["dismissed"] = dismissed
         return result
+
+    async def _dismiss_listed(self, job_id: str, *, deadline: float) -> str:
+        """Dismiss a card on the open results page, answering with its outcome.
+
+        A card the rail listed but no `data-occludable-job-id` card holds is
+        reported as ``no_button``, since from the caller's side the same thing
+        is missing, and one the ``deadline`` left no time to click as
+        ``skipped_time_budget``. An operation error, such as a rate limit or an
+        auth barrier, raises as it would anywhere on the page; any other
+        failure is ``not_dismissed`` and never costs the search its results.
+        """
+        try:
+            outcome = await self._pages.dismiss_listed_card(job_id, deadline)
+        except LinkedInOperationError:
+            raise
+        except Exception as e:
+            logger.warning("Could not dismiss job %s: %s", job_id, e)
+            return "not_dismissed"
+        if outcome == "absent":
+            return "no_button"
+        if outcome == "out_of_time":
+            return "skipped_time_budget"
+        return outcome
 
     async def _matches_none_before_notice(self, text: str) -> bool:
         """Whether the redesigned search put no result above its notice.
