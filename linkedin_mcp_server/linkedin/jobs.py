@@ -445,6 +445,10 @@ class JobReader:
         # The offset follows what the pages actually rendered. LinkedIn's own
         # stride would skip every result it renders beyond it.
         offset = start
+        # How far the last page's dismissals stepped the offset back. A page
+        # that then brings nothing new repeats only what that step-back
+        # reached over, so it is passed rather than read as the list's end.
+        stepped_back = 0
 
         # The next navigation is costed from the slowest one so far rather than
         # a constant: the real figure is 6.5s and the `goto` timeout alone is
@@ -706,6 +710,18 @@ class JobReader:
 
                 page_refs = reconcile_search_references(extracted.references, page_ids)
 
+                if not new_ids and stepped_back:
+                    # Dismissals that did not take left the jobs in place, so
+                    # this load repeated them. The offset already moved past
+                    # it; the next page gets no step-back, so a page that
+                    # repeats again stops below.
+                    logger.debug(
+                        "Page %d repeated %d jobs stepped back over, continuing",
+                        page_num + 1,
+                        stepped_back,
+                    )
+                    stepped_back = 0
+                    continue
                 if not new_ids:
                     page_texts.append(extracted.text)
                     if page_refs:
@@ -740,6 +756,7 @@ class JobReader:
 
                 # Last on the page, once everything it contributes is kept,
                 # and before the next navigation reloads the cards away.
+                stepped_back = 0
                 for jid in new_ids:
                     if jid not in to_dismiss:
                         continue
@@ -774,6 +791,7 @@ class JobReader:
                     # ids `seen_ids` drops; a gap loses one for good.
                     if dismissed[jid] in _LEAVES_LATER_LOADS:
                         offset -= 1
+                        stepped_back += 1
 
             except LinkedInOperationError:
                 raise

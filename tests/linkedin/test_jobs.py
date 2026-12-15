@@ -3360,6 +3360,58 @@ class TestSearchJobsDismiss:
         assert first["pagination"]["next_offset"] == 3
         assert rest["job_ids"] == ["106", "107", "108"]
 
+    async def test_a_page_of_failed_dismissals_does_not_end_the_search(self, mock_page):
+        """Every click on a full page failed, and the jobs stayed listed.
+
+        The offset steps back over all of them, so the next load repeats the
+        page. That repeat is passed, not read as the list's end, and the
+        search reaches the jobs behind it; a page repeating with no
+        step-back still stops.
+        """
+        listing = [str(100 + n) for n in range(9)]
+
+        def page_ids(url, events):
+            start = int(parse_qs(urlparse(url).query).get("start", ["0"])[0])
+            return listing[start : start + 3]
+
+        first = listing[:3]
+        result, dismiss = await self._search(
+            mock_page,
+            page_ids,
+            dict.fromkeys(first, "not_dismissed"),
+            max_pages=4,
+            dismiss_ids=first,
+        )
+
+        assert dismiss.await_count == 3
+        assert result["job_ids"] == listing
+        assert result["pagination"] == {
+            "pages_fetched": 4,
+            "next_offset": 9,
+            "reason": "max_pages",
+        }
+
+        # Only one repeat is passed: past it, a list that has ended still ends.
+        result, _ = await self._search(
+            mock_page,
+            page_ids,
+            dict.fromkeys(listing[6:], "not_dismissed"),
+            max_pages=7,
+            dismiss_ids=listing[6:],
+        )
+        assert result["job_ids"] == listing
+        assert result["pagination"]["reason"] == "no_new_ids"
+        assert result["pagination"]["pages_fetched"] == 5
+
+        result, _ = await self._search(
+            mock_page,
+            lambda url, events: listing[:3],
+            {},
+            max_pages=3,
+        )
+        assert result["pagination"]["reason"] == "no_new_ids"
+        assert result["pagination"]["pages_fetched"] == 2
+
     async def test_without_dismiss_ids_nothing_is_dismissed_or_reported(
         self, mock_page
     ):
