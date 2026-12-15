@@ -77,6 +77,10 @@ from linkedin_mcp_server.linkedin.text import (
 
 logger = logging.getLogger(__name__)
 
+# The `search_jobs` dismissal outcomes after which the job may be gone from the
+# next load of the search, which the next page's offset makes up for.
+_LEAVES_LATER_LOADS = frozenset({"dismissed", "already_dismissed", "not_dismissed"})
+
 # Why a posting could not be saved, for each state that shows no lone Save
 # control. Applied and closed postings show none at all.
 _SAVE_REFUSALS: dict[str, str] = {
@@ -378,7 +382,9 @@ class JobReader:
                 call's ``pagination.next_offset``
             dismiss_ids: Jobs to dismiss where this search meets them. Each
                 card is dismissed on the results page it was read from, after
-                the page is read, so ``job_ids`` and paging are unchanged.
+                the page is read, so ``job_ids`` still lists it. LinkedIn
+                leaves it out of later loads, so each later offset, the
+                returned ``next_offset`` included, is one lower for it.
 
         Returns:
             {url, sections: {search_results: text}, job_ids: [str],
@@ -747,6 +753,16 @@ class JobReader:
                     dismissed[jid] = await self._dismiss_listed(jid)
                     if dismissed[jid] in ("dismissed", "not_dismissed"):
                         clicks += 1
+                    # LinkedIn leaves a dismissed job out of every later load,
+                    # so the next page, at `start=offset`, would begin one
+                    # place late for each and the job behind it would never
+                    # be read. Counted wherever the job may have gone: a
+                    # click the undo state never confirmed may still have
+                    # landed, and a card already in its undo state on a page
+                    # just loaded was dismissed since. An overlap only repeats
+                    # ids `seen_ids` drops; a gap loses one for good.
+                    if dismissed[jid] in _LEAVES_LATER_LOADS:
+                        offset -= 1
 
             except LinkedInOperationError:
                 raise

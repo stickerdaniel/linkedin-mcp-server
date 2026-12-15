@@ -302,8 +302,10 @@ def register_job_tools(
                 IRREVERSIBLE: a dismissed job never shows in any later search.
                 Only for jobs the caller is done with (applied, rejected,
                 already tracked). Each card is dismissed on the page it was
-                read from, and job_ids still lists it. At most 10 are
-                dismissed per call; a job never met needs no dismissing.
+                read from, and job_ids still lists it. LinkedIn drops it from
+                later loads, so pagination.next_offset is one lower for each.
+                At most 10 are dismissed per call; a job never met needs no
+                dismissing.
 
         Returns:
             Dict with url, sections (name -> raw text), job_ids (list of

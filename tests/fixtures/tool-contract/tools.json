@@ -984,7 +984,7 @@
             }
           ],
           "default": null,
-          "description": "Job ids to dismiss from LinkedIn job search wherever\nthis search meets them, so they stop taking result slots.\nIRREVERSIBLE: a dismissed job never shows in any later search.\nOnly for jobs the caller is done with (applied, rejected,\nalready tracked). Each card is dismissed on the page it was\nread from, and job_ids still lists it. At most 10 are\ndismissed per call; a job never met needs no dismissing."
+          "description": "Job ids to dismiss from LinkedIn job search wherever\nthis search meets them, so they stop taking result slots.\nIRREVERSIBLE: a dismissed job never shows in any later search.\nOnly for jobs the caller is done with (applied, rejected,\nalready tracked). Each card is dismissed on the page it was\nread from, and job_ids still lists it. LinkedIn drops it from\nlater loads, so pagination.next_offset is one lower for each.\nAt most 10 are dismissed per call; a job never met needs no\ndismissing."
         },
         "easy_apply": {
           "default": false,

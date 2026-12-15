@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+from itertools import count
 from unittest.mock import AsyncMock, patch
 from urllib.parse import parse_qs, urlparse
 
@@ -3233,17 +3234,25 @@ class TestSearchJobsDismiss:
         """Run a search over ``pages`` of ids, answering dismissals from
         ``outcomes`` (a job id to an outcome or an exception to raise).
 
-        ``events`` receives each page navigation and each dismissal in order.
+        ``pages`` is a list of each page's ids, or a function answering a
+        page's ids from its URL and the events so far, which then asks for
+        ``max_pages`` too. ``events`` receives each page navigation and each
+        dismissal in order.
         """
         reader = _reader(mock_page)
         events = [] if events is None else events
-        texts = iter(f"Page {n + 1}" for n in range(len(pages)))
-        ids = iter(pages)
+        if callable(pages):
+            listing = pages
+            ids = iter(lambda: listing(mock_page.url, events), None)
+        else:
+            ids = iter(pages)
+            kwargs.setdefault("max_pages", len(pages))
+        page_count = count(1)
 
         async def page_read(url, *args, **kw):
             navigate(mock_page, url)
             events.append(("page", url))
-            return captured(mock_page, extracted(next(texts)))
+            return captured(mock_page, extracted(f"Page {next(page_count)}"))
 
         async def dismiss(job_id):
             events.append(("dismiss", job_id))
@@ -3280,7 +3289,7 @@ class TestSearchJobsDismiss:
                 new=sleep or AsyncMock(),
             ),
         ):
-            result = await reader.search_jobs("python", max_pages=len(pages), **kwargs)
+            result = await reader.search_jobs("python", **kwargs)
         return result, dismiss_mock
 
     async def test_known_jobs_are_dismissed_on_the_page_they_are_read_from(
@@ -3302,10 +3311,53 @@ class TestSearchJobsDismiss:
             ("dismiss", "444"),
         ]
         assert result["dismissed"] == {"222": "dismissed", "444": "already_dismissed"}
-        # The dismissed cards stay in place, so nothing read from the pages
-        # moves: the ids, and the offset the next call resumes from.
+        # The dismissed cards stay in place, so the ids read from the pages
+        # stand; the next load leaves both out, so the offset is two lower.
         assert result["job_ids"] == ["111", "222", "333", "444"]
-        assert result["pagination"]["next_offset"] == 4
+        assert result["pagination"]["next_offset"] == 2
+
+    @pytest.mark.parametrize("outcome", ["dismissed", "not_dismissed"])
+    async def test_no_job_is_lost_behind_a_dismissed_one(self, mock_page, outcome):
+        """LinkedIn leaves a dismissed job out of every later load.
+
+        A fake search of nine jobs, three a page, that leaves out every job
+        clicked before a load, including one whose undo state never showed.
+        The next page and the offset a later call resumes from both step back
+        over what left the list, so the two calls between them read every job.
+        """
+        listing = [str(100 + n) for n in range(9)]
+        events: list = []
+
+        def page_ids(url, events):
+            gone = {e[1] for e in events if e[0] == "dismiss"}
+            start = int(parse_qs(urlparse(url).query).get("start", ["0"])[0])
+            return [jid for jid in listing if jid not in gone][start : start + 3]
+
+        first, _ = await self._search(
+            mock_page,
+            page_ids,
+            {"100": outcome, "101": outcome},
+            events=events,
+            max_pages=2,
+            dismiss_ids=["100", "101", "104"],
+        )
+        rest, _ = await self._search(
+            mock_page,
+            page_ids,
+            {},
+            events=events,
+            max_pages=5,
+            start=first["pagination"]["next_offset"],
+        )
+
+        assert first["job_ids"] == ["100", "101", "102", "103", "104", "105"]
+        assert first["dismissed"] == {
+            "100": outcome,
+            "101": outcome,
+            "104": "dismissed",
+        }
+        assert first["pagination"]["next_offset"] == 3
+        assert rest["job_ids"] == ["106", "107", "108"]
 
     async def test_without_dismiss_ids_nothing_is_dismissed_or_reported(
         self, mock_page

@@ -3533,8 +3533,9 @@ class JobPageReader:
 
         For a job whose id this page's rail was just read with, so the card
         is not searched for by scrolling. A dismissed card stays in place in
-        its undo state until the next load, so the ids and offset already read
-        from the page still hold.
+        its undo state until the next load, so the ids already read from the
+        page still hold; the next load leaves it out, which the caller's next
+        offset has to make up for.
         """
         found = await self._find_search_card(job_id)
         return await self._dismiss_found_card(
