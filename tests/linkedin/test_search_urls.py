@@ -9,6 +9,7 @@ checks agrees with any table.
 
 from __future__ import annotations
 
+from functools import partial
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -469,6 +470,204 @@ class TestBuildJobSearchUrl:
         # than quietly discarded on the way out.
         assert build_job_search_url("python", location="  ") == (
             f"{JOBS}keywords=python&location=++"
+        )
+
+
+build_redesigned_url = partial(build_job_search_url, redesigned=True)
+
+
+class TestBuildRedesignedJobSearchUrl:
+    def test_every_parameter_keeps_its_recorded_position(self):
+        # Whole-URL equality locks the concatenation order. Substring
+        # assertions pass under any permutation.
+        assert build_redesigned_url(
+            "python",
+            location="Berlin",
+            date_posted="past_week",
+            job_type="full_time",
+            experience_level="entry,mid_senior",
+            work_type="remote",
+            easy_apply=True,
+            sort_by="date",
+        ) == (
+            f"{JOBS}keywords=python&location=Berlin&f_TPR=r604800&f_JT=F"
+            "&f_E=4&f_SAL=f_SA_id_225001%3A272001%24f_SA_id_227001%3A276001"
+            "&f_AL=true&sortBy=DD"
+        )
+
+    @pytest.mark.parametrize(
+        "level,code",
+        [
+            ("internship", "1"),
+            ("associate", "3"),
+            ("mid_senior", "4"),
+        ],
+    )
+    def test_experience_levels_without_a_redesigned_token_stay_on_f_e(
+        self, level: str, code: str
+    ):
+        # #1459: the redesigned bar is entry, senior, manager, director,
+        # executive. Internship, associate and mid-senior are not those
+        # options, so they stay on the classic code rather than a guessed one.
+        assert build_redesigned_url("python", experience_level=level) == (
+            f"{JOBS}keywords=python&f_E={code}"
+        )
+
+    @pytest.mark.parametrize(
+        "level,token",
+        [
+            ("entry", "227001%3A276001"),
+            ("senior", "227001%3A277001"),
+            ("manager", "227001%3A278001"),
+            ("director", "227001%3A272003"),
+            ("executive", "227001%3A279001"),
+        ],
+    )
+    def test_experience_levels_the_redesigned_search_reads(
+        self, level: str, token: str
+    ):
+        assert build_redesigned_url("python", experience_level=level) == (
+            f"{JOBS}keywords=python&f_SAL=f_SA_id_{token}"
+        )
+
+    @pytest.mark.parametrize(
+        "job_type,code",
+        [
+            ("full_time", "F"),
+            ("temporary", "T"),
+            ("volunteer", "V"),
+            ("internship", "I"),
+            ("other", "O"),
+        ],
+    )
+    def test_job_types_without_a_redesigned_token_stay_on_f_jt(
+        self, job_type: str, code: str
+    ):
+        # Full-time was not in the bar for the searches #1459 read, so its
+        # f_SAL value is unknown and the classic code is what is sent.
+        assert build_redesigned_url("python", job_type=job_type) == (
+            f"{JOBS}keywords=python&f_JT={code}"
+        )
+
+    @pytest.mark.parametrize(
+        "job_type,token",
+        [
+            ("part_time", "226001%3A273001"),
+            ("contract", "226001%3A274001"),
+        ],
+    )
+    def test_job_types_the_redesigned_search_reads(self, job_type: str, token: str):
+        assert build_redesigned_url("python", job_type=job_type) == (
+            f"{JOBS}keywords=python&f_SAL=f_SA_id_{token}"
+        )
+
+    @pytest.mark.parametrize(
+        "work_type,token",
+        [
+            ("on_site", "225001%3A296001"),
+            ("remote", "225001%3A272001"),
+            ("hybrid", "225001%3A1621001"),
+        ],
+    )
+    def test_work_types_the_redesigned_search_reads(self, work_type: str, token: str):
+        assert build_redesigned_url("python", work_type=work_type) == (
+            f"{JOBS}keywords=python&f_SAL=f_SA_id_{token}"
+        )
+
+    def test_easy_apply_and_hybrid_match_the_address_typed_into_job_search(self):
+        # #1459 evidence 3, on the route this builder writes. The measured
+        # address was keywords=product%20manager%20dubai&f_AL=true&f_SAL=
+        # f_SA_id_225001%3A1621001. Spaces are `+` here, the same encoding the
+        # other keyword tests pin; LinkedIn reads either.
+        assert build_redesigned_url(
+            "product manager dubai", work_type="hybrid", easy_apply=True
+        ) == (
+            f"{JOBS}keywords=product+manager+dubai"
+            "&f_SAL=f_SA_id_225001%3A1621001&f_AL=true"
+        )
+
+    def test_hybrid_and_senior_join_f_sal_the_way_the_bar_did(self):
+        # Applying Hybrid and then Senior produced one parameter joined by
+        # `$` (URL-encoded `%24`), workplace facet before experience.
+        assert build_redesigned_url(
+            "product manager dubai",
+            experience_level="senior",
+            work_type="hybrid",
+            easy_apply=True,
+        ) == (
+            f"{JOBS}keywords=product+manager+dubai"
+            "&f_SAL=f_SA_id_225001%3A1621001%24f_SA_id_227001%3A277001"
+            "&f_AL=true"
+        )
+
+    @pytest.mark.parametrize(
+        "code,token",
+        [("1", "296001"), ("2", "272001"), ("3", "1621001")],
+    )
+    def test_raw_work_type_codes_join_f_sal_beside_other_filters(
+        self, code: str, token: str
+    ):
+        # A raw `f_WT` code would be rewritten by the redesigned search into one
+        # `f_SAL` token and replace the experience token sent beside it.
+        url = build_redesigned_url("python", work_type=code, experience_level="senior")
+
+        assert url == (
+            f"{JOBS}keywords=python&f_SAL="
+            f"f_SA_id_225001%3A{token}%24f_SA_id_227001%3A277001"
+        )
+        assert "f_WT" not in url
+
+    def test_raw_and_named_work_types_translate_the_same_way(self):
+        assert build_redesigned_url("python", work_type="2") == (
+            build_redesigned_url("python", work_type="remote")
+        )
+        assert build_redesigned_url("python", work_type="1,remote") == (
+            f"{JOBS}keywords=python&f_SAL="
+            "f_SA_id_225001%3A296001%24f_SA_id_225001%3A272001"
+        )
+
+    def test_a_place_name_stays_location(self):
+        # geoId values in #1459 were read for one account's places. Nothing
+        # offline turns a name into one, so a place stays `location`.
+        url = build_redesigned_url("python", location="Dubai")
+        assert url == f"{JOBS}keywords=python&location=Dubai"
+        assert "geoId" not in url
+
+    def test_csv_values_are_normalized_element_by_element(self):
+        # Workplace, then employment, then experience: facet ids 225, 226, 227,
+        # and the order inside a facet is the caller's.
+        assert build_redesigned_url(
+            "python",
+            job_type="full_time,contract",
+            experience_level="entry,director",
+            work_type="on_site,hybrid",
+        ) == (
+            f"{JOBS}keywords=python&f_JT=F&f_SAL="
+            "f_SA_id_225001%3A296001%24f_SA_id_225001%3A1621001%24"
+            "f_SA_id_226001%3A274001%24"
+            "f_SA_id_227001%3A276001%24f_SA_id_227001%3A272003"
+        )
+
+    def test_mixed_work_types_keep_token_order_and_literal_commas(self):
+        url = build_redesigned_url("python", work_type="remote,C++")
+
+        assert url == (
+            f"{JOBS}keywords=python&f_WT=C%2B%2B&f_SAL=f_SA_id_225001%3A272001"
+        )
+        assert parse_qs(urlparse(url).query)["f_WT"] == ["C++"]
+        assert parse_qs(urlparse(url).query)["f_SAL"] == ["f_SA_id_225001:272001"]
+
+    def test_csv_stability_keeps_unknown_case_order_and_empty_components(self):
+        assert build_redesigned_url(
+            "python", job_type=" full_time,,MiXeD,contract, "
+        ) == (f"{JOBS}keywords=python&f_JT=F,,MiXeD,&f_SAL=f_SA_id_226001%3A274001")
+
+    def test_csv_elements_are_trimmed_before_lookup(self):
+        assert build_redesigned_url(
+            "python", experience_level=" entry , director "
+        ) == (
+            f"{JOBS}keywords=python&f_SAL="
+            "f_SA_id_227001%3A276001%24f_SA_id_227001%3A272003"
         )
 
 
