@@ -27,6 +27,7 @@ from linkedin_mcp_server.linkedin.contracts import (
 )
 from linkedin_mcp_server.linkedin.identifiers import job_view_url, normalize_job_id
 from linkedin_mcp_server.linkedin.job_pages import (
+    DISMISS_CLICK_RESERVE,
     EasyApplyDraftLeftError,
     JobPageReader,
     TrackerCardOutcome,
@@ -745,12 +746,22 @@ class JobReader:
                     if clicks >= MAX_INLINE_DISMISSALS:
                         dismissed[jid] = "skipped_cap"
                         continue
-                    if time.monotonic() - started >= budget:
+                    # Room for the spacing and the click, and every wait
+                    # after it ends at the budget's end: a dismissal that ran
+                    # past it could have the tool timeout take every page
+                    # gathered so far.
+                    spacing = NAV_DELAY if clicks else 0.0
+                    if (
+                        started + budget - time.monotonic()
+                        < spacing + DISMISS_CLICK_RESERVE
+                    ):
                         dismissed[jid] = "skipped_time_budget"
                         continue
-                    if clicks:
-                        await asyncio.sleep(NAV_DELAY)
-                    dismissed[jid] = await self._dismiss_listed(jid)
+                    if spacing:
+                        await asyncio.sleep(spacing)
+                    dismissed[jid] = await self._dismiss_listed(
+                        jid, deadline=started + budget
+                    )
                     if dismissed[jid] in ("dismissed", "not_dismissed"):
                         clicks += 1
                     # LinkedIn leaves a dismissed job out of every later load,
@@ -820,23 +831,28 @@ class JobReader:
             result["dismissed"] = dismissed
         return result
 
-    async def _dismiss_listed(self, job_id: str) -> str:
+    async def _dismiss_listed(self, job_id: str, *, deadline: float) -> str:
         """Dismiss a card on the open results page, answering with its outcome.
 
         A card the rail listed but no `data-occludable-job-id` card holds is
         reported as ``no_button``, since from the caller's side the same thing
-        is missing. An operation error, such as a rate limit or an auth barrier,
-        raises as it would anywhere on the page; any other failure is
-        ``not_dismissed`` and never costs the search its results.
+        is missing, and one the ``deadline`` left no time to click as
+        ``skipped_time_budget``. An operation error, such as a rate limit or an
+        auth barrier, raises as it would anywhere on the page; any other
+        failure is ``not_dismissed`` and never costs the search its results.
         """
         try:
-            outcome = await self._pages.dismiss_listed_card(job_id)
+            outcome = await self._pages.dismiss_listed_card(job_id, deadline)
         except LinkedInOperationError:
             raise
         except Exception as e:
             logger.warning("Could not dismiss job %s: %s", job_id, e)
             return "not_dismissed"
-        return "no_button" if outcome == "absent" else outcome
+        if outcome == "absent":
+            return "no_button"
+        if outcome == "out_of_time":
+            return "skipped_time_budget"
+        return outcome
 
     async def _matches_none_before_notice(self, text: str) -> bool:
         """Whether the redesigned search put no result above its notice.

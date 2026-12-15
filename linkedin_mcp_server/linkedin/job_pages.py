@@ -18,6 +18,7 @@ from typing import Any, Literal
 import asyncio
 import json
 import logging
+import math
 import re
 import time
 from urllib.parse import parse_qs, urlparse
@@ -933,9 +934,19 @@ _DISMISS_MARK = "data-mcp-dismiss"
 _SEARCH_READY_TIMEOUT = 10.0
 _SEARCH_CARD_RENDER_TIMEOUT = 5.0
 _DISMISS_TIMEOUT = 5.0
+# The least time left before a deadline at which a dismiss button is clicked:
+# enough for the click and a first look for the undo state. Less, and a click
+# that lands is reported as one that did not.
+DISMISS_CLICK_RESERVE = 1.5
 # How long a posting gets to set its "<title> | <company> | LinkedIn" title.
 _POSTING_TITLE_TIMEOUT = 10.0
 _SEARCH_POLL = 0.25
+
+
+def _earlier(own: float, deadline: float | None) -> float:
+    """A wait's own end, or the caller's ``deadline`` if that comes first."""
+    return own if deadline is None else min(own, deadline)
+
 
 SearchCardOutcome = Literal[
     # The dismiss button was clicked and the card turned to its undo state.
@@ -948,6 +959,8 @@ SearchCardOutcome = Literal[
     "no_button",
     # The button was clicked and the card did not change.
     "not_dismissed",
+    # Nothing was clicked: the deadline the caller gave came first.
+    "out_of_time",
 ]
 
 
@@ -3188,13 +3201,15 @@ class JobPageReader:
         return found
 
     async def _await_card_render(
-        self, job_id: str, found: dict[str, int]
+        self, job_id: str, found: dict[str, int], deadline: float | None = None
     ) -> dict[str, int]:
-        """Poll a found card until its buttons render.
+        """Poll a found card until its buttons render, or ``deadline`` passes.
 
         An occluded card is empty until it nears the viewport.
         """
-        deadline = self._session.monotonic() + _SEARCH_CARD_RENDER_TIMEOUT
+        deadline = _earlier(
+            self._session.monotonic() + _SEARCH_CARD_RENDER_TIMEOUT, deadline
+        )
         while (
             found["matches"] == 1
             and not (found["dismiss"] or found["undo"])
@@ -3220,25 +3235,57 @@ class JobPageReader:
         return await self._await_card_render(job_id, found)
 
     async def _dismiss_found_card(
-        self, job_id: str, found: dict[str, int]
+        self, job_id: str, found: dict[str, int], deadline: float | None = None
     ) -> SearchCardOutcome:
-        """Click the dismiss button ``found`` marked and wait for the undo state."""
+        """Click the dismiss button ``found`` marked and wait for the undo state.
+
+        No wait runs past ``deadline``, a reading of the session clock, and no
+        click starts without `DISMISS_CLICK_RESERVE` before it: that is
+        ``out_of_time``, as is a card whose buttons the deadline left
+        unrendered. Every other outcome but success first offers the page to
+        the auth-barrier check, since a sign-in page holds no card and would
+        otherwise read as one with no button or one that never changed.
+        """
         if not found["matches"]:
+            await self._raise_if_signed_out()
             return "absent"
         if found["dismiss"] != 1:
             if found["matches"] == 1 and found["undo"] and not found["dismiss"]:
                 return "already_dismissed"
+            if (
+                found["matches"] == 1
+                and not found["dismiss"]
+                and self._time_left(deadline) <= 0
+            ):
+                return "out_of_time"
+            await self._raise_if_signed_out()
             return "no_button"
+        left = self._time_left(deadline)
+        if left < DISMISS_CLICK_RESERVE:
+            return "out_of_time"
 
         page = self._session.page
-        await page.locator(f"button[{_DISMISS_MARK}]").click(timeout=5000)
-        deadline = self._session.monotonic() + _DISMISS_TIMEOUT
-        while self._session.monotonic() < deadline:
+        await page.locator(f"button[{_DISMISS_MARK}]").click(
+            timeout=int(min(5.0, left) * 1000)
+        )
+        wait_until = _earlier(self._session.monotonic() + _DISMISS_TIMEOUT, deadline)
+        while self._session.monotonic() < wait_until:
             await self._session.delay(_SEARCH_POLL)
             found = await self._find_search_card(job_id)
             if found["undo"] and not found["dismiss"]:
                 return "dismissed"
+        await self._raise_if_signed_out()
         return "not_dismissed"
+
+    def _time_left(self, deadline: float | None) -> float:
+        """Seconds until ``deadline`` on the session clock; endless without one."""
+        if deadline is None:
+            return math.inf
+        return deadline - self._session.monotonic()
+
+    async def _raise_if_signed_out(self) -> None:
+        """Raise when the page the card was looked for on asks for a sign-in."""
+        await self._navigator._raise_if_auth_barrier(self._session.page.url)
 
     async def search_lists_job(self, url: str, job_id: str, min_cards: int = 1) -> bool:
         """Whether the job search at ``url`` shows a card for ``job_id``.
@@ -3528,8 +3575,13 @@ class JobPageReader:
                 return TrackerCardAction("removed", pages_read)
         return TrackerCardAction("not_removed", pages_read)
 
-    async def dismiss_listed_card(self, job_id: str) -> SearchCardOutcome:
+    async def dismiss_listed_card(
+        self, job_id: str, deadline: float | None = None
+    ) -> SearchCardOutcome:
         """Dismiss ``job_id``'s card on the search page already open.
+
+        No wait runs past ``deadline``, a reading of the session clock; a card
+        it leaves no time to click is ``out_of_time``.
 
         For a job whose id this page's rail was just read with, so the card
         is not searched for by scrolling. A dismissed card stays in place in
@@ -3539,5 +3591,5 @@ class JobPageReader:
         """
         found = await self._find_search_card(job_id)
         return await self._dismiss_found_card(
-            job_id, await self._await_card_render(job_id, found)
+            job_id, await self._await_card_render(job_id, found, deadline), deadline
         )

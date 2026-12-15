@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, patch
 from urllib.parse import parse_qs, urlparse
 
 import asyncio
+import time
 
 import pytest
 from patchright.async_api import Error as PatchrightError
@@ -3254,7 +3255,7 @@ class TestSearchJobsDismiss:
             events.append(("page", url))
             return captured(mock_page, extracted(f"Page {next(page_count)}"))
 
-        async def dismiss(job_id):
+        async def dismiss(job_id, deadline=None):
             events.append(("dismiss", job_id))
             outcome = outcomes.get(job_id, "dismissed")
             if isinstance(outcome, BaseException):
@@ -3424,6 +3425,50 @@ class TestSearchJobsDismiss:
         dismiss.assert_not_awaited()
         assert result["job_ids"] == ["111"]
         assert result["dismissed"] == {"111": "skipped_time_budget"}
+
+    async def test_every_dismissal_ends_at_the_search_budget(self, mock_page):
+        """The tool timeout must not land inside a dismissal and take the
+        pages already gathered, so each one is handed the budget's end."""
+        before = time.monotonic()
+        result, dismiss = await self._search(
+            mock_page, [["111"]], {}, dismiss_ids=["111"], tool_timeout=10.0
+        )
+        after = time.monotonic()
+
+        (job_id, deadline), _ = dismiss.await_args
+        assert job_id == "111"
+        budget = 10.0 * jobs_module.SEARCH_TIMEOUT_FRACTION
+        assert before + budget <= deadline <= after + budget
+        assert result["dismissed"] == {"111": "dismissed"}
+
+    async def test_a_dismissal_with_no_room_for_its_spacing_is_skipped(self, mock_page):
+        """The first click fits the budget; the second also needs the
+        navigation delay before it, which the budget no longer holds."""
+        timeout = (
+            jobs_module.DISMISS_CLICK_RESERVE + jobs_module.NAV_DELAY / 2
+        ) / jobs_module.SEARCH_TIMEOUT_FRACTION
+        sleep = AsyncMock()
+        result, dismiss = await self._search(
+            mock_page,
+            [["111", "222"]],
+            {},
+            sleep=sleep,
+            dismiss_ids=["111", "222"],
+            tool_timeout=timeout,
+        )
+
+        assert dismiss.await_count == 1
+        sleep.assert_not_awaited()
+        assert result["dismissed"] == {"111": "dismissed", "222": "skipped_time_budget"}
+
+    async def test_a_card_the_deadline_left_no_time_for_is_skipped(self, mock_page):
+        result, _ = await self._search(
+            mock_page, [["111"]], {"111": "out_of_time"}, dismiss_ids=["111"]
+        )
+
+        assert result["dismissed"] == {"111": "skipped_time_budget"}
+        # Nothing was clicked, so the next page keeps its offset.
+        assert result["pagination"]["next_offset"] == 1
 
     async def test_a_card_not_found_reports_no_button(self, mock_page):
         result, _ = await self._search(
