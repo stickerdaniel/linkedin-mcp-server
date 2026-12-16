@@ -242,23 +242,44 @@ class LinkedInExtractor:
     async def search_people(
         self,
         keywords: str,
-        location: str | None = None,
+        location: str | list[str] | None = None,
         network: list[str] | None = None,
-        current_company: str | None = None,
+        current_company: str | list[str] | None = None,
         connection_of: str | None = None,
+        past_company: str | list[str] | None = None,
+        page: int = 1,
+        max_pages: int = 1,
+        tool_timeout: float = DEFAULT_TOOL_TIMEOUT_SECONDS,
     ) -> dict[str, Any]:
-        """Search for people and extract the results page."""
+        """Search for people and collect consecutive results pages."""
         return await self._person.search_people(
             keywords,
             location=location,
             network=network,
             current_company=current_company,
             connection_of=connection_of,
+            past_company=past_company,
+            page=page,
+            max_pages=max_pages,
+            tool_timeout=tool_timeout,
         )
 
-    async def search_companies(self, keywords: str) -> dict[str, Any]:
-        """Search for companies and extract the results page."""
-        return await self._company.search_companies(keywords)
+    async def search_companies(
+        self,
+        keywords: str,
+        company_size: list[str] | None = None,
+        page: int = 1,
+        max_pages: int = 1,
+        tool_timeout: float = DEFAULT_TOOL_TIMEOUT_SECONDS,
+    ) -> dict[str, Any]:
+        """Search for companies and collect consecutive results pages."""
+        return await self._company.search_companies(
+            keywords,
+            company_size=company_size,
+            page=page,
+            max_pages=max_pages,
+            tool_timeout=tool_timeout,
+        )
 
     async def search_posts(
         self,

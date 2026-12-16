@@ -881,9 +881,38 @@
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
+        "company_size": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Employee size ranges such as \"11-50\" or LinkedIn\ncompany size codes A through I."
+        },
         "keywords": {
           "description": "Search keywords (e.g., \"fintech\", \"anthropic\", \"electric vehicles\")",
           "type": "string"
+        },
+        "max_pages": {
+          "default": 1,
+          "description": "Maximum consecutive pages to read (1-10).",
+          "maximum": 10,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "page": {
+          "default": 1,
+          "description": "First search page to read (1-100).",
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
         }
       },
       "required": [
@@ -1113,6 +1142,12 @@
         "current_company": {
           "anyOf": [
             {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
               "type": "string"
             },
             {
@@ -1120,7 +1155,7 @@
             }
           ],
           "default": null,
-          "description": "Optional current-employer filter. LinkedIn's\ncurrentCompany facet only filters on the numeric company URN id\n(e.g. \"1115\" for SAP); plain company names are accepted by the\nURL but ignored by LinkedIn and return the unfiltered result\nset. Look up a company's URN via get_company_profile -- it is\nexposed under references[\"about\"]. For company-wide employee\ndemographics (location/education/function breakdown) plus a\nslug-based lookup, use get_company_employees instead."
+          "description": "Optional current-employer filter. LinkedIn's\ncurrentCompany facet only filters on the numeric company URN id\n(e.g. \"1115\" for SAP); plain company names are accepted by the\nURL but ignored by LinkedIn and return the unfiltered result\nset. Look up a company's URN via get_company_profile -- it is\nexposed under references[\"about\"]. For company-wide employee\ndemographics (location/education/function breakdown) plus a\nslug-based lookup, use get_company_employees instead. Pass one ID\nor a list of IDs."
         },
         "keywords": {
           "description": "Search keywords (e.g., \"software engineer\", \"recruiter at Google\")",
@@ -1129,6 +1164,12 @@
         "location": {
           "anyOf": [
             {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
               "type": "string"
             },
             {
@@ -1136,7 +1177,14 @@
             }
           ],
           "default": null,
-          "description": "Optional location filter, as LinkedIn's numeric geo URN\nid (e.g., \"103644278\" for the United States). Plain-text place\nnames are silently ignored by LinkedIn and return unfiltered\nresults, so they are refused here. The id is the geoUrn value\nin the URL of a LinkedIn people search filtered to that place;\nwithout one, put the place in keywords instead."
+          "description": "Optional location filter, as LinkedIn's numeric geo URN\nid (e.g., \"103644278\" for the United States). Plain-text place\nnames are silently ignored by LinkedIn and return unfiltered\nresults, so they are refused here. The id is the geoUrn value\nin the URL of a LinkedIn people search filtered to that place;\nwithout one, put the place in keywords instead. Pass one ID or a list of IDs."
+        },
+        "max_pages": {
+          "default": 1,
+          "description": "Maximum consecutive pages to read (1-10).",
+          "maximum": 10,
+          "minimum": 1,
+          "type": "integer"
         },
         "network": {
           "anyOf": [
@@ -1152,6 +1200,31 @@
           ],
           "default": null,
           "description": "Optional connection-degree filter. Each element is one of\n\"F\" (1st-degree), \"S\" (2nd-degree), \"O\" (3rd-degree and beyond).\nExample: [\"F\"] to only return 1st-degree connections. A single\ntoken (\"F\") or a comma-separated string (\"F,S\") is also\naccepted, for clients that cannot transmit an array."
+        },
+        "page": {
+          "default": 1,
+          "description": "First search page to read (1-100).",
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "past_company": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Numeric LinkedIn company URN ID or list of IDs for past employers."
         }
       },
       "required": [

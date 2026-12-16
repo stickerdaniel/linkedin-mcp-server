@@ -7,6 +7,7 @@ with configurable section selection.
 
 import json
 import logging
+import time
 from typing import Annotated, Any
 
 from fastmcp import Context, FastMCP
@@ -58,6 +59,7 @@ def _coerce_str_list(value: Any) -> Any:
 
 
 StrList = Annotated[list[str], BeforeValidator(_coerce_str_list)]
+StrOrStrList = Annotated[list[str] | str, BeforeValidator(_coerce_str_list)]
 
 
 def register_person_tools(
@@ -154,10 +156,13 @@ def register_person_tools(
     async def search_people(
         keywords: str,
         ctx: Context,
-        location: str | None = None,
+        location: StrOrStrList | None = None,
         network: StrList | None = None,
-        current_company: str | None = None,
+        current_company: StrOrStrList | None = None,
         connection_of: str | None = None,
+        past_company: StrOrStrList | None = None,
+        page: Annotated[int, Field(ge=1, le=100)] = 1,
+        max_pages: Annotated[int, Field(ge=1, le=10)] = 1,
     ) -> dict[str, Any]:
         """
         Search for people on LinkedIn.
@@ -170,7 +175,7 @@ def register_person_tools(
                 names are silently ignored by LinkedIn and return unfiltered
                 results, so they are refused here. The id is the geoUrn value
                 in the URL of a LinkedIn people search filtered to that place;
-                without one, put the place in keywords instead.
+                without one, put the place in keywords instead. Pass one ID or a list of IDs.
             network: Optional connection-degree filter. Each element is one of
                 "F" (1st-degree), "S" (2nd-degree), "O" (3rd-degree and beyond).
                 Example: ["F"] to only return 1st-degree connections. A single
@@ -183,7 +188,8 @@ def register_person_tools(
                 set. Look up a company's URN via get_company_profile -- it is
                 exposed under references["about"]. For company-wide employee
                 demographics (location/education/function breakdown) plus a
-                slug-based lookup, use get_company_employees instead.
+                slug-based lookup, use get_company_employees instead. Pass one ID
+                or a list of IDs.
             connection_of: Optional profile id (e.g. "ACoAAB...") limiting
                 results to that member's connections. Combine with
                 network=["F"] to list the mutual connections you share with
@@ -193,11 +199,16 @@ def register_person_tools(
                 drops the filter, without saying so, when the member is
                 3rd-degree or beyond (you share no connections): the result
                 is then your unfiltered network, not an empty list.
+            past_company: Numeric LinkedIn company URN ID or list of IDs for past employers.
+            page: First search page to read (1-100).
+            max_pages: Maximum consecutive pages to read (1-10).
 
         Returns:
-            Dict with url, sections (name -> raw text), and optional references.
-            The LLM should parse the raw text to extract individual people and their profiles.
+            Raw search text in sections["search_results"] and optional references.
+            Use pagination.next_page to continue or section_errors["search_results"].resume_page
+            to resume after an interrupted read. Section errors also report dropped filters.
         """
+        started = time.monotonic()
         try:
             # The builder refuses a filter LinkedIn would ignore. Doing it here
             # keeps that refusal off the browser: get_ready_extractor can install
@@ -208,6 +219,8 @@ def register_person_tools(
                 network=network,
                 current_company=current_company,
                 connection_of=connection_of,
+                past_company=past_company,
+                page=page,
             )
         except FilterValidationError as e:
             raise CodedToolError(str(e), ErrorCode.INVALID_ARGUMENT) from e
@@ -234,6 +247,10 @@ def register_person_tools(
                 network=network,
                 current_company=current_company,
                 connection_of=connection_of,
+                past_company=past_company,
+                page=page,
+                max_pages=max_pages,
+                tool_timeout=max(0.0, tool_timeout - (time.monotonic() - started)),
             )
         except FilterValidationError as e:
             # Validation messages carry actionable detail; surface
