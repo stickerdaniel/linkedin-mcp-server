@@ -1,16 +1,19 @@
 """Synthetic composer DOM contracts; every browser request is intercepted."""
 
 import os
-from html import escape
 from contextlib import asynccontextmanager
+from html import escape
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from patchright.async_api import async_playwright
 
+from linkedin_mcp_server.core.tab_retention import (
+    tool_tab_is_retained,
+    track_tab_retention,
+)
 from linkedin_mcp_server.linkedin.post_writer import PostWriter
 from linkedin_mcp_server.linkedin.session import PageSession
-
 
 pytestmark = [pytest.mark.browser_dom, pytest.mark.xdist_group("browser_runtime")]
 
@@ -283,7 +286,9 @@ async def test_operator_text_arriving_before_insertion_is_never_replaced(
     nav._navigate_to_page = page.goto
     writer = PostWriter(PageSession(page), nav)
     draft_id = writer.prepare(approved, author)["draft_id"]
-    result = await writer.publish(draft_id, approved, confirmed=True)
+    with track_tab_retention():
+        result = await writer.publish(draft_id, approved, confirmed=True)
+        assert tool_tab_is_retained()
     assert result["status"] == "not_submitted"
     assert result["published"] is False
     assert result["retry_allowed"] is False
@@ -451,7 +456,9 @@ async def test_preview_survives_tab_renewal_and_waits_for_the_post_button(dom_pa
     await page.route("**/*", route)
     publisher = PostWriter(PageSession(page), MagicMock(_navigate_to_page=page.goto))
 
-    result = await publisher.publish(preview["draft_id"], text, confirmed=True)
+    with track_tab_retention():
+        result = await publisher.publish(preview["draft_id"], text, confirmed=True)
+        assert not tool_tab_is_retained()
 
     assert result["status"] == "published"
     assert submits == ["https://www.linkedin.com/feed/update/urn:li:activity:123/"]

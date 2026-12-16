@@ -15,11 +15,7 @@ import anyio
 import pytest
 
 import linkedin_mcp_server.drivers.browser as driver
-from linkedin_mcp_server.error_handler import (
-    CodedToolError,
-    ErrorCode,
-    raise_tool_error,
-)
+from linkedin_mcp_server.core.tab_retention import retain_tool_tab
 from linkedin_mcp_server.sequential_tool_middleware import (
     SequentialToolExecutionMiddleware,
 )
@@ -87,26 +83,27 @@ async def test_a_failed_call_still_leaves_a_fresh_tab(held):
     assert events == ["tab renewed", "call ended", "lease released"]
 
 
-@pytest.mark.parametrize("evidence", [None, "LinkedIn answered HTTP 429"])
-async def test_a_call_that_detects_operator_work_leaves_the_tab_open(
-    held, monkeypatch, evidence
-):
+@pytest.mark.parametrize("refused", [False, True])
+async def test_operator_work_keeps_the_tab_for_this_call_only(held, refused):
     events, _ = held
 
-    monkeypatch.setattr(
-        "linkedin_mcp_server.error_handler.throttle_evidence", lambda: evidence
-    )
+    async def retain_from_child():
+        retain_tool_tab()
 
     async def occupied(_context):
-        raise_tool_error(
-            CodedToolError(
-                "An editor is open.", ErrorCode.BROWSER_BUSY, preserve_tab=True
-            )
-        )
+        await asyncio.create_task(retain_from_child())
+        if refused:
+            raise ValueError("An editor is open.")
+        return "read finished while the editor was in use"
 
     middleware = SequentialToolExecutionMiddleware()
-    with pytest.raises(CodedToolError, match="An editor is open"):
-        await middleware.on_call_tool(_context(), cast(Any, occupied))
+    if refused:
+        with pytest.raises(ValueError, match="An editor is open"):
+            await middleware.on_call_tool(_context(), cast(Any, occupied))
+    else:
+        assert await middleware.on_call_tool(_context(), cast(Any, occupied)) == (
+            "read finished while the editor was in use"
+        )
 
     assert events == ["call ended", "lease released"]
 

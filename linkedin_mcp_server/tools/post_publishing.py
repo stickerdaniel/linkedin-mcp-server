@@ -40,9 +40,7 @@ def register_post_publishing_tools(
         try:
             return await extractor.prepare_post(text)
         except PostComposerOccupied as exc:
-            raise CodedToolError(
-                str(exc), ErrorCode.BROWSER_BUSY, preserve_tab=True
-            ) from exc
+            raise CodedToolError(str(exc), ErrorCode.BROWSER_BUSY) from exc
         except ValueError as exc:
             raise CodedToolError(str(exc), ErrorCode.INVALID_ARGUMENT) from exc
 
@@ -84,8 +82,6 @@ def register_post_publishing_tools(
                 draft_id, approved_text, confirmed=confirmed
             )
         except PostComposerOccupied as exc:
-            raise CodedToolError(
-                str(exc), ErrorCode.BROWSER_BUSY, preserve_tab=True
-            ) from exc
+            raise CodedToolError(str(exc), ErrorCode.BROWSER_BUSY) from exc
         except ValueError as exc:
             raise CodedToolError(str(exc), ErrorCode.INVALID_ARGUMENT) from exc

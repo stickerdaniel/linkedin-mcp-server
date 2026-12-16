@@ -15,13 +15,16 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 from weakref import WeakKeyDictionary
+
 from patchright.async_api import BrowserContext
 
 from linkedin_mcp_server.core.destination import linkedin_element
-
+from linkedin_mcp_server.core.tab_retention import (
+    allow_tool_tab_renewal,
+    retain_tool_tab,
+)
 from linkedin_mcp_server.linkedin.navigation import PageNavigator
 from linkedin_mcp_server.linkedin.session import PageSession
-
 
 # Composer action text is the only available signal on some LinkedIn variants.
 # Unsupported locales/variants fail closed; these tables do not imply live coverage.
@@ -253,6 +256,7 @@ class PostWriter:
             not isinstance(existing_work, dict)
             or existing_work.get("blocked") is not False
         ):
+            retain_tool_tab()
             raise PostComposerOccupied(
                 "Existing browser work cannot be safely replaced. Save or close "
                 "open dialogs, editors and uploads before preparing or publishing. "
@@ -307,6 +311,9 @@ class PostWriter:
             # deadline check, which also covers transport delay before evaluation.
             deadline = (time.time() + draft.expires - time.monotonic()) * 1000
             await self._refuse_existing_work()
+            # The destination can restore work at any stage, including focus.
+            # Keep that tab until the publisher verifies that it left the editor.
+            retain_tool_tab()
             await self._navigator._navigate_to_page(
                 "https://www.linkedin.com/feed/?shareActive=true"
             )
@@ -457,6 +464,7 @@ class PostWriter:
                         "published": None,
                         "retry_allowed": False,
                     }
+                allow_tool_tab_renewal()
                 return {
                     "status": "published",
                     "published": True,
