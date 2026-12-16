@@ -284,6 +284,8 @@ class PostManagement:
 
     async def get_scheduled_posts(self, max_scrolls: int = 3) -> dict[str, Any]:
         """Read the bounded queue without filling or confirming the schedule form."""
+        if await self._session.is_empty_blank_page():
+            await self._navigator._navigate_to_page("https://www.linkedin.com/feed/")
         preflight = await self._session.run_on_linkedin(PREFLIGHT_JS)
         if not preflight["ok"]:
             raise PostQueueReadRefused(preflight["reason"])

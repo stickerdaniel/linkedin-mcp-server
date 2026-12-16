@@ -14,10 +14,14 @@ from pydantic import BeforeValidator, Field
 
 from linkedin_mcp_server.callbacks import MCPContextProgressCallback
 from linkedin_mcp_server.config.schema import DEFAULT_TOOL_TIMEOUT_SECONDS
+from linkedin_mcp_server.core.exceptions import InvalidReferenceError
 from linkedin_mcp_server.dependencies import get_ready_extractor, tool_errors
 from linkedin_mcp_server.error_handler import CodedToolError, ErrorCode
 from linkedin_mcp_server.linkedin import parse_person_sections
-from linkedin_mcp_server.linkedin.contracts import FilterValidationError
+from linkedin_mcp_server.linkedin.contracts import (
+    FilterValidationError,
+    invalid_note_reason,
+)
 from linkedin_mcp_server.linkedin.identifiers import normalize_person_identifier
 from linkedin_mcp_server.linkedin.search_urls import build_people_search_url
 
@@ -102,11 +106,19 @@ def register_person_tools(
             section_errors.skills.error_type "list_incomplete" means the skills
             list did not show its end, because max_scrolls ran out or LinkedIn
             throttled a request. The text is kept but may be incomplete.
+            section_errors.main_profile.error_type "page_incomplete" means the
+            main page was still loading its cards when the read stopped. The
+            text is kept but may be incomplete; calling again may return more.
             contact_info is read only from an accepted contact-overlay root. If no such root
             is found, the section is omitted and section_errors explains the failure;
             underlying profile text and links are never substituted. Existing suspected
             rate-limit retry and stop behavior is retained.
             Includes unknown_sections when unrecognised names are passed.
+            When the posts section is included, references["posts"] may carry
+            kind "feed_post" permalinks read from the page's payload responses
+            (/feed/update/<urn>/ or /posts/<slug>, both valid permalinks). They
+            are not aligned to post order and may include posts quoted or
+            reshared on the page.
             The LLM should parse the raw text in each section.
         """
         linkedin_username = normalize_person_identifier(linkedin_username)
@@ -248,13 +260,12 @@ def register_person_tools(
         """
         Send a LinkedIn connection request or accept an incoming one.
 
-        Where the client supports elicitation, the user confirms the
-        invitation in the client before anything is sent.
-
         Args:
             linkedin_username: LinkedIn username (e.g., "stickerdaniel", "williamhgates"). A full profile URL is accepted too and is reduced to the username.
             ctx: FastMCP context for progress reporting
-            note: Optional note to include with the invitation
+            note: Optional note to include with the invitation. A note of only
+                whitespace, or with control characters other than line breaks,
+                is refused before the browser starts.
 
         Returns:
             Dict with url, status, message, and note_sent.
@@ -282,6 +293,8 @@ def register_person_tools(
             before calling again, because a repeat may invite twice.
         """
         linkedin_username = normalize_person_identifier(linkedin_username)
+        if note and (reason := invalid_note_reason(note)):
+            raise InvalidReferenceError(reason)
         extractor = await get_ready_extractor(ctx, tool_name="connect_with_person")
         logger.info(
             "Connecting with person: %s (note=%s)",
@@ -381,11 +394,19 @@ def register_person_tools(
             section_errors.skills.error_type "list_incomplete" means the skills
             list did not show its end, because max_scrolls ran out or LinkedIn
             throttled a request. The text is kept but may be incomplete.
+            section_errors.main_profile.error_type "page_incomplete" means the
+            main page was still loading its cards when the read stopped. The
+            text is kept but may be incomplete; calling again may return more.
             contact_info is read only from an accepted contact-overlay root. If no such root
             is found, the section is omitted and section_errors explains the failure;
             underlying profile text and links are never substituted. Existing suspected
             rate-limit retry and stop behavior is retained.
             Includes unknown_sections when unrecognised names are passed.
+            When the posts section is included, references["posts"] may carry
+            kind "feed_post" permalinks read from the page's payload responses
+            (/feed/update/<urn>/ or /posts/<slug>, both valid permalinks). They
+            are not aligned to post order and may include posts quoted or
+            reshared on the page.
         """
         extractor = await get_ready_extractor(ctx, tool_name="get_my_profile")
         requested, unknown = parse_person_sections(sections)

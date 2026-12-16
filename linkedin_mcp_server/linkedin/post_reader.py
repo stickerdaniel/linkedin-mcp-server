@@ -44,6 +44,12 @@ class PostReader:
             result["sections"]["post"] = extracted.text
             if extracted.references:
                 result["references"] = {"post": extracted.references}
-        elif extracted.error:
-            result["section_errors"] = {"post": extracted.error}
+        else:
+            result["section_errors"] = {
+                "post": extracted.error
+                or {
+                    "error_type": "empty_content",
+                    "error_message": "No content was rendered; availability and access could not be verified.",
+                }
+            }
         return result

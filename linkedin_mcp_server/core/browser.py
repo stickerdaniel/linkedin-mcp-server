@@ -24,6 +24,7 @@ from linkedin_mcp_server.common_utils import (
 )
 
 from linkedin_mcp_server.browser_downgrade import refuse_a_downgrade
+from linkedin_mcp_server.debug_utils import hold_message_send
 from linkedin_mcp_server.exceptions import (
     BrowserDowngradeError,
     BrowserShutdownUnconfirmedError,
@@ -43,7 +44,7 @@ from linkedin_mcp_server.process_tree import (
 )
 
 from .exceptions import NetworkError, ProxyConnectionError
-from .throttle import watch_responses
+from .throttle import unwatch_responses, watch_responses
 
 logger = logging.getLogger(__name__)
 
@@ -559,6 +560,10 @@ class BrowserManager:
                     "last window, which is measured only on macOS."
                 )
 
+            # On the context, before any page opens: a hold on one page leaves
+            # every other page, and any page that replaces it, sending for real.
+            await hold_message_send(self._context, logger)
+
             startup = (
                 self._context.pages[0]
                 if self._context.pages
@@ -589,8 +594,9 @@ class BrowserManager:
             # detached browser. This is idempotent with the two launch checkpoints
             # above and must run before cleanup can make ancestry disappear. A
             # cancel arriving meanwhile is held like one during the close below,
-            # and this handler raises anyway once the profile is settled.
-            await self._remember_detached_groups()
+            # and is raised as a cancel once the profile is settled, never as
+            # the launch failure it interrupted.
+            registration_cancelled = await self._remember_detached_groups()
             # BaseException so a cancelled launch is cleaned up too: Chromium may
             # already be running, and leaving it would hold the profile.
             #
@@ -602,7 +608,7 @@ class BrowserManager:
             # real (a tool timeout racing server shutdown), and a second one
             # landing on the shield would discard the very result that decides
             # whether the profile may be handed on.
-            closed, _ = await await_deferring_cancels(self.close())
+            closed, close_cancelled = await await_deferring_cancels(self.close())
             # The same field ``__aexit__`` writes, because this is the same
             # answer and there is no exit to write it: a failing ``start()``
             # means ``__aenter__`` raised, and Python then never calls
@@ -614,6 +620,8 @@ class BrowserManager:
             # skipped the guardian release and left the retired session in
             # quarantine for the life of the process.
             self._close_confirmed = closed
+            if registration_cancelled or close_cancelled:
+                raise asyncio.CancelledError from e
             if isinstance(e, BrowserDowngradeError):
                 # Through untouched, and ahead of the shutdown check rather than
                 # after it. Both wrappings below carry a recovery that would
@@ -822,6 +830,52 @@ class BrowserManager:
             return
         self._page_crashed = True
         logger.warning("The browser page crashed; the next tool call shuts it down")
+
+    async def renew_page(self) -> bool:
+        """Replace :attr:`page` with a fresh tab and close the old one.
+
+        A tab keeps its renderer process for as long as it lives, and a
+        renderer gives little of what a LinkedIn page took back to the system
+        when the tab navigates on. Measured in the server's own image against
+        a page that loads 300 list rows: one tab reading it six times held
+        490 to 725 MB of renderer memory between reads, while a tab replaced
+        after each read held 175 MB. In a long-running server that stays busy,
+        the idle close never comes, and the container's memory limit did. A
+        new tab gets a new renderer and the old one exits with its tab.
+
+        The new tab exists before the old one closes, because a context left
+        with no page may take Chromium down with it. Returns whether the old
+        tab was closed; when it would not close in time it is left to the
+        browser's own teardown, and the new tab is used regardless, since a
+        renderer too busy to close is the one no call should land on again.
+
+        A windowless browser keeps its tab. Its page is a hidden target that
+        takes a browser-level session to create, and nothing here could close
+        that session or a target that failed to attach.
+        """
+        if self._context is None or self._page is None or self._windowless:
+            return False
+        old = self._page
+        # The new tab is adopted before *old* is closed: a close that hangs is
+        # cut short by the caller's timeout, and by then no later call may
+        # still be pointed at the tab that would not close.
+        self._page = await self._context.new_page()
+        self._page_crashed = False
+        self._page.on("crash", self._note_page_crash)
+        watch_responses(self._page)
+        unwatch_responses(old)
+        try:
+            await asyncio.wait_for(old.close(), timeout=_CLEANUP_TIMEOUT_SECONDS)
+        except TimeoutError:
+            logger.warning(
+                "The previous tab did not close within %ss; using a new one",
+                _CLEANUP_TIMEOUT_SECONDS,
+            )
+        except Exception as exc:
+            logger.warning("Could not close the previous tab: %s", exc)
+        else:
+            return True
+        return False
 
     @property
     def context(self) -> BrowserContext:

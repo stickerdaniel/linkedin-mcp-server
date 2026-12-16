@@ -1,7 +1,8 @@
 """Browser-DOM tests for dismissing a job from a LinkedIn job search.
 
 The unit suite mocks ``page.evaluate``, so the program behind
-``JobPageReader.dismiss_search_card`` never executes there. These run the whole
+``JobPageReader.dismiss_search_card`` and ``dismiss_listed_card`` never
+executes there. These run the whole
 action against a synthetic results list in headless chromium, with the
 navigation stubbed, and read a synthetic posting's document title the way
 ``JobPageReader.read_posting_title`` does. The markup carries the structure
@@ -21,12 +22,16 @@ Skipped automatically when chromium is not installed; run locally after
 
 from __future__ import annotations
 
+import time
 from unittest.mock import AsyncMock, patch
 
 import pytest
 from patchright.async_api import async_playwright
 
-from linkedin_mcp_server.core.exceptions import LinkedInOperationError
+from linkedin_mcp_server.core.exceptions import (
+    AuthenticationError,
+    LinkedInOperationError,
+)
 from linkedin_mcp_server.linkedin import job_pages
 from linkedin_mcp_server.linkedin.content import PageContentReader
 from linkedin_mcp_server.linkedin.job_pages import JobPageReader
@@ -364,6 +369,143 @@ async def test_linkedin_may_add_the_current_job_and_move_to_its_redesign(dom_pag
         dom_page, search(card("222")), "111", landing=landing, asked=WORLDWIDE_URL
     )
     assert found is False
+
+
+async def act_in_place(
+    page,
+    html: str,
+    *job_ids: str,
+    landing: str = SEARCH_URL,
+    within: float | None = None,
+) -> list[job_pages.SearchCardOutcome]:
+    """Serve ``html`` at ``landing`` as an open search and dismiss the way
+    search_jobs does, each dismissal given ``within`` seconds if set."""
+    await page.goto(landing)
+    await page.set_content(html)
+    reader = _reader(page)
+    with (
+        patch.object(
+            reader._navigator, "_navigate_to_page", new_callable=AsyncMock
+        ) as navigate,
+        patch.object(
+            PageSession, "scroll_job_sidebar", new_callable=AsyncMock
+        ) as scroll,
+    ):
+        outcomes = [
+            await reader.dismiss_listed_card(
+                job_id, None if within is None else time.monotonic() + within
+            )
+            for job_id in job_ids
+        ]
+    navigate.assert_not_awaited()
+    scroll.assert_not_awaited()
+    return outcomes
+
+
+async def test_cards_on_the_open_page_are_dismissed_in_place(dom_page):
+    html = search(card("111"), card("222"), card("333"))
+
+    assert await act_in_place(dom_page, html, "111", "333") == [
+        "dismissed",
+        "dismissed",
+    ]
+    assert await chosen(dom_page) == ["111", "333"]
+    # Both stay in the list in their undo state, so the page keeps its order.
+    ids = await dom_page.evaluate(
+        "() => [...document.querySelectorAll('li')]"
+        ".map((li) => li.dataset.occludableJobId)"
+    )
+    assert ids == ["111", "222", "333"]
+    assert await dom_page.locator('[data-test-icon="undo-small"]').count() == 2
+
+
+async def test_an_occluded_card_on_the_open_page_is_waited_for(dom_page):
+    html = search(
+        '<li data-occludable-job-id="111"></li>',
+        script=(
+            "setTimeout(() => {"
+            "document.querySelector('li').outerHTML = "
+            + repr(card("111"))
+            + ";"
+            + DISMISS_SCRIPT
+            + "}, 300);"
+        ),
+    )
+
+    assert await act_in_place(dom_page, html, "111") == ["dismissed"]
+
+
+async def test_the_open_page_reports_an_undo_card_and_a_missing_one(dom_page):
+    html = search(card("111", UNDO), card("222", MORE))
+
+    assert await act_in_place(dom_page, html, "111", "222", "999") == [
+        "already_dismissed",
+        "no_button",
+        "absent",
+    ]
+    assert await chosen(dom_page) == []
+
+
+# A click that sends the page to a sign-in: the address moves to a checkpoint
+# and the list goes, the way a redirect would leave it.
+SIGN_IN_ON_CLICK = """
+for (const icon of document.querySelectorAll('[data-test-icon="close-small"]')) {
+    icon.closest('button').addEventListener('click', () => {
+        history.pushState({}, '', '/checkpoint/challenge/abc');
+        document.querySelector('main').outerHTML = '<h1>Verify it is you</h1>';
+    });
+}
+"""
+
+
+async def test_a_sign_in_page_raises_instead_of_reporting_no_card(dom_page):
+    login = "https://www.linkedin.com/login?session_redirect=%2Fjobs%2Fsearch%2F"
+
+    with pytest.raises(AuthenticationError):
+        await act_in_place(dom_page, "<h1>Sign in</h1>", "111", landing=login)
+
+
+async def test_a_click_that_lands_on_a_sign_in_raises(dom_page):
+    html = search(card("111"), script=SIGN_IN_ON_CLICK)
+
+    with pytest.raises(AuthenticationError):
+        await act_in_place(dom_page, html, "111")
+
+
+async def test_a_click_the_deadline_leaves_no_room_for_is_not_made(
+    dom_page, monkeypatch
+):
+    monkeypatch.setattr(job_pages, "DISMISS_CLICK_RESERVE", 1.0)
+    html = search(card("111"))
+
+    assert await act_in_place(dom_page, html, "111", within=0.5) == ["out_of_time"]
+    assert await chosen(dom_page) == []
+
+
+async def test_a_card_still_rendering_at_the_deadline_is_out_of_time(
+    dom_page, monkeypatch
+):
+    """Not ``no_button``: its buttons were never given the time to render."""
+    monkeypatch.setattr(job_pages, "_SEARCH_CARD_RENDER_TIMEOUT", 10.0)
+    html = search('<li data-occludable-job-id="111"></li>')
+
+    started = time.monotonic()
+    assert await act_in_place(dom_page, html, "111", within=0.5) == ["out_of_time"]
+    assert time.monotonic() - started < 3.0
+
+
+async def test_the_wait_for_the_undo_state_ends_at_the_deadline(dom_page, monkeypatch):
+    monkeypatch.setattr(job_pages, "DISMISS_CLICK_RESERVE", 0.5)
+    monkeypatch.setattr(job_pages, "_DISMISS_TIMEOUT", 10.0)
+    html = search(
+        card("111"),
+        script="document.body.setAttribute('data-ignore', '');" + DISMISS_SCRIPT,
+    )
+
+    started = time.monotonic()
+    assert await act_in_place(dom_page, html, "111", within=1.0) == ["not_dismissed"]
+    assert time.monotonic() - started < 4.0
+    assert await chosen(dom_page) == ["111"]
 
 
 async def read_title(page, landing: str, html: str) -> tuple[str, str]:

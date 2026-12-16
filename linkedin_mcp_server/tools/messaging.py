@@ -192,7 +192,8 @@ def register_messaging_tools(
         conversation was enumerated.
 
         Args:
-            keywords: Search keywords to filter conversations
+            keywords: Search keywords to filter conversations. Blank keywords
+                are refused.
             ctx: FastMCP context for progress reporting
             limit: Maximum number of search-result rows to enumerate as
                 conversation references (1-50, default 20). Each enumeration
@@ -207,6 +208,8 @@ def register_messaging_tools(
             ({id?, utc_offset}) names the zone they are in, with utc_offset
             taken at the time of the read.
         """
+        if not keywords.strip():
+            raise InvalidReferenceError("keywords must not be blank")
         extractor = await get_ready_extractor(ctx, tool_name="search_conversations")
         logger.info("Searching conversations: keywords='%s', limit=%d", keywords, limit)
 

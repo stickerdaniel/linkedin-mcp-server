@@ -61,7 +61,7 @@ LinkedIn changes its class names, `data-` attributes and component structure oft
 
 ### Detect state without reading labels
 
-LinkedIn is used in many languages, so never tell connection state, buttons or available actions apart by comparing visible labels such as "Connect", "Message" or "Pending". Rely on URL patterns, on whether an attribute like `aria-label` or `aria-expanded` exists at all, or on structural counts. If text really is the only signal, put it in an explicit per-locale table and say in a comment that other locales are not covered.
+LinkedIn is used in many languages, so never tell connection state, buttons or available actions apart by comparing visible labels such as "Connect", "Message" or "Pending". Rely on URL patterns, on whether an attribute like `aria-label` or `aria-expanded` exists at all, or on structural counts. If text really is the only signal, key an explicit per-locale table by the page's `document.documentElement.lang`.
 
 ### Return format
 
@@ -77,6 +77,7 @@ Every tool that reads LinkedIn returns `{"url": str, "sections": {name: raw_text
 - `apply`: returned by `get_job_apply_url` instead of `sections`. `{type, url?}`, where `type` is `easy_apply`, `external`, `applied`, `closed` or `unknown`.
 - `apply` beside `sections`: added by `get_job_details` when the posting shows it was applied to or has closed. `{type}`, where `type` is `applied` or `closed`.
 - `apply` and `form`: returned by `get_easy_apply_form` instead of `sections`. `form` is present for Easy Apply postings only: `{steps: [{heading?, progress?, fields}], complete}`.
+- `submitted`: returned by `submit_easy_apply` beside `apply` and the form as it was left, with `follow` and `confirmation` where they apply.
 
 ## Adding a section
 

@@ -148,7 +148,9 @@ def register_post_tools(
                 if exc.operator_work
                 else ErrorCode.PAGE_UNREADABLE
             )
-            raise CodedToolError(str(exc), code) from exc
+            raise CodedToolError(
+                str(exc), code, preserve_tab=exc.operator_work
+            ) from exc
         await ctx.report_progress(progress=100, total=100, message="Complete")
         return result
 

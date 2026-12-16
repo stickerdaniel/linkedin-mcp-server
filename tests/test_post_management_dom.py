@@ -235,6 +235,25 @@ async def test_same_dialog_queue_without_heading_preserves_post_time_and_cleans_
     assert await dom_page.evaluate("document.body.dataset.forbiddenAction") is None
 
 
+async def test_scheduled_posts_start_from_a_renewed_blank_tab(dom_page, workflow):
+    await dom_page.goto("about:blank")
+    navigate_to_composer = workflow.navigator._navigate_to_page.side_effect
+
+    async def navigate(url):
+        if url == BASE_URL:
+            await dom_page.goto(url)
+        else:
+            await navigate_to_composer(url)
+
+    workflow.navigator._navigate_to_page.side_effect = navigate
+
+    result = await workflow.reader.get_scheduled_posts()
+
+    assert POST_TEXT in result["sections"]["scheduled_posts"]
+    assert len(workflow.navigator._navigate_to_page.await_args_list) == 2
+    assert await dom_page.evaluate("document.body.dataset.forbiddenAction") is None
+
+
 async def test_initial_operator_dialog_is_preserved_without_navigation(
     dom_page, workflow
 ):

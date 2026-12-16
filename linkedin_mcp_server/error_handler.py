@@ -22,6 +22,7 @@ from linkedin_mcp_server.core.proxy_errors import (
 )
 from linkedin_mcp_server.core.exceptions import (
     AccountRestrictedError,
+    InvalidAnswerError,
     InvalidReferenceError,
     AuthenticationError,
     ElementNotFoundError,
@@ -80,7 +81,6 @@ class ErrorCode(StrEnum):
     BROWSER_BUSY = "browser_busy"
     BROWSER_UNAVAILABLE = "browser_unavailable"
     OUTCOME_UNKNOWN = "outcome_unknown"
-    USER_DECLINED = "user_declined"
     INTERNAL = "internal"
 
 
@@ -129,10 +129,12 @@ class CodedToolError(ToolError):
         code: ErrorCode = ErrorCode.INTERNAL,
         *,
         retry_after: int | None = None,
+        preserve_tab: bool = False,
     ) -> None:
         super().__init__(message)
         self.code = code
         self.retry_after = retry_after
+        self.preserve_tab = preserve_tab
 
 
 class ErrorCodeMiddleware(Middleware):
@@ -251,6 +253,7 @@ def raise_tool_error(exception: Exception, context: str = "") -> NoReturn:
             f"{shaped}\n\n{evidence}",
             coded.code if coded else ErrorCode.INTERNAL,
             retry_after=coded.retry_after if coded else None,
+            preserve_tab=coded.preserve_tab if coded else False,
         ) from (shaped.__cause__ or shaped)
     except Exception as unclassified:
         evidence = throttle_evidence()
@@ -320,7 +323,10 @@ def _shape_tool_error(exception: Exception, context: str = "") -> NoReturn:
         logger.warning("Redacted an already-shaped tool error%s", ctx)
         if isinstance(exception, CodedToolError):
             safe = CodedToolError(
-                str(safe), exception.code, retry_after=exception.retry_after
+                str(safe),
+                exception.code,
+                retry_after=exception.retry_after,
+                preserve_tab=exception.preserve_tab,
             )
         raise safe from None
 
@@ -496,11 +502,11 @@ def _shape_tool_error(exception: Exception, context: str = "") -> NoReturn:
             code=ErrorCode.PAGE_UNREADABLE,
         )
 
-    # Ahead of the catch-all, which it subclasses. No issue diagnostics: a
-    # reference the caller can correct is not a bug worth reporting, and an
+    # Ahead of the catch-all, which they subclass. No issue diagnostics: an
+    # argument the caller can correct is not a bug worth reporting, and an
     # issue template appended to it buries the correction it already names.
-    elif isinstance(exception, InvalidReferenceError):
-        logger.info("Invalid reference%s: %s", ctx, exception)
+    elif isinstance(exception, (InvalidReferenceError, InvalidAnswerError)):
+        logger.info("Invalid argument%s: %s", ctx, exception)
         raise CodedToolError(str(exception), ErrorCode.INVALID_ARGUMENT) from exception
 
     elif isinstance(exception, (LinkedInOperationError, LinkedInMCPError)):

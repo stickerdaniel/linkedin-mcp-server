@@ -342,7 +342,16 @@ class TestTheTokenFile:
             raise OSError(5, "Input/output error")
 
         if step == "fstat":
-            monkeypatch.setattr(os, "fstat", failing)
+            token = os.stat(path)
+            real_fstat = os.fstat
+
+            def fstat(descriptor: int) -> os.stat_result:
+                status = real_fstat(descriptor)
+                if os.path.samestat(status, token):
+                    failing()
+                return status
+
+            monkeypatch.setattr(os, "fstat", fstat)
         else:
             opened = os.fdopen
 

@@ -53,7 +53,7 @@ async def test_preserves_links_to_rendered_comment_authors_and_original_posts():
     assert result["references"] == {"post": references}
 
 
-async def test_an_empty_page_has_no_fabricated_engagement_or_optional_fields():
+async def test_an_empty_page_reports_a_section_error_without_fabricating_engagement():
     reader, _ = reader_with(ExtractedSection(text="", references=[]))
 
     result = await reader.get_post("urn:li:ugcPost:1234567890123")
@@ -61,6 +61,12 @@ async def test_an_empty_page_has_no_fabricated_engagement_or_optional_fields():
     assert result == {
         "url": "https://www.linkedin.com/feed/update/urn:li:ugcPost:1234567890123/",
         "sections": {},
+        "section_errors": {
+            "post": {
+                "error_type": "empty_content",
+                "error_message": "No content was rendered; availability and access could not be verified.",
+            },
+        },
     }
 
 

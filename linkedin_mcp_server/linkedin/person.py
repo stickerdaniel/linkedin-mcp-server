@@ -284,7 +284,7 @@ class PersonReader:
                         sections[section_name] = extracted.text
                         if extracted.references:
                             references[section_name] = extracted.references
-                        # Text with an error is a partial read (a list still
+                        # Text with an error is a partial read (a list or a page still
                         # loading): keep both, so the caller can tell.
                         if extracted.error:
                             section_errors[section_name] = extracted.error

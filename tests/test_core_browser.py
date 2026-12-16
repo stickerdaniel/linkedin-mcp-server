@@ -241,8 +241,8 @@ class TestTheWindowlessLaunchEndToEnd:
     alone. This one runs the launch through and reads what came out.
     """
 
+    @staticmethod
     def _fake_playwright(
-        self,
         recorder: dict,
         *,
         refuse_headed: bool = False,
@@ -586,7 +586,7 @@ class TestTheHeadlessFallbackWaitsForTheFirstLaunchToGo:
     from an ordinary headed refusal on a Mac with no window server.
     """
 
-    _fake_playwright = TestTheWindowlessLaunchEndToEnd._fake_playwright
+    _fake_playwright = staticmethod(TestTheWindowlessLaunchEndToEnd._fake_playwright)
 
     @staticmethod
     def _drain(recorder: dict, monkeypatch, *, proves: bool) -> None:
@@ -1852,6 +1852,69 @@ class TestRegistrationStaysOffTheLoop:
             release.set()
 
         assert events == ["released", "registered", "drained"]
+        assert manager.close_confirmed is True
+
+    @pytest.mark.asyncio
+    async def test_a_cancel_during_failed_start_cleanup_stays_a_cancel(
+        self, tmp_path, monkeypatch
+    ):
+        manager = BrowserManager(user_data_dir=tmp_path / "profile", headless=True)
+        entered, release, events = self._stalled(monkeypatch)
+        monkeypatch.setattr(
+            "linkedin_mcp_server.core.browser.drain_browser_process_marker",
+            lambda _marker, *, containment=None: True,
+        )
+
+        async def refuse_to_start():
+            raise RuntimeError("driver did not start")
+
+        monkeypatch.setattr(manager, "_start_contained_driver", refuse_to_start)
+
+        try:
+            starting = asyncio.ensure_future(manager.start())
+            await asyncio.to_thread(entered.wait, 2.0)
+            starting.cancel()
+            await asyncio.wait({starting}, timeout=0.2)
+            release.set()
+            with pytest.raises(asyncio.CancelledError):
+                await starting
+        finally:
+            release.set()
+
+        assert events == ["released"]
+        assert manager.close_confirmed is True
+
+    @pytest.mark.asyncio
+    async def test_a_cancel_during_failed_start_close_stays_a_cancel(
+        self, tmp_path, monkeypatch
+    ):
+        manager = BrowserManager(user_data_dir=tmp_path / "profile", headless=True)
+        monkeypatch.setattr(
+            "linkedin_mcp_server.core.browser.remember_detached_process_groups",
+            lambda _marker: None,
+        )
+        closing = asyncio.Event()
+        release = asyncio.Event()
+
+        async def refuse_to_start():
+            raise RuntimeError("driver did not start")
+
+        async def slow_close() -> bool:
+            closing.set()
+            await release.wait()
+            return True
+
+        monkeypatch.setattr(manager, "_start_contained_driver", refuse_to_start)
+        monkeypatch.setattr(manager, "close", slow_close)
+
+        starting = asyncio.ensure_future(manager.start())
+        await asyncio.wait_for(closing.wait(), 2.0)
+        starting.cancel()
+        await asyncio.sleep(0)
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await starting
+
         assert manager.close_confirmed is True
 
 

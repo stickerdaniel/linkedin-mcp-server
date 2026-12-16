@@ -159,7 +159,7 @@ async def test_tool_schema_trace_keeps_people_boundary_coercion_and_inventory():
         "tool_schemas"
     ]
 
-    assert len(schemas) == 29
+    assert len(schemas) == 33
     assert {
         "get_post",
         "get_my_posts",

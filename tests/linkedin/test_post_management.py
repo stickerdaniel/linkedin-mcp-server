@@ -23,6 +23,7 @@ ANALYTICS = "https://www.linkedin.com/analytics/post-summary/urn:li:activity:123
 
 def management():
     session = AsyncMock()
+    session.is_empty_blank_page.return_value = False
     navigator = AsyncMock()
     capture = AsyncMock()
     profile = AsyncMock()

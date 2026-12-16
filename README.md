@@ -17,19 +17,6 @@ Give your AI agents access to LinkedIn through your own browser session. Read pr
 <details open>
 <summary><strong>LinkedIn MCP Sponsor</strong></summary>
 <br/>
-<a href="https://golink.onl/linkupapi-banner" target="_blank">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/df9f3784-4db3-4a30-a908-ca9aae32f54c">
-    <img src="https://github.com/user-attachments/assets/e3a019f0-0dbe-4b91-8e41-684d5ea69893" alt="LinkupAPI, the outreach API for your AI agents" width="100%">
-  </picture>
-</a>
-
-> Running LinkedIn agents in production? [**LinkupAPI**](https://golink.onl/linkupapi-link) is the hosted outreach API built for scale, across LinkedIn Classic, Sales Navigator, and Recruiter, plus email, WhatsApp, and iMessage.
-
-[Try LinkupAPI free →](https://golink.onl/linkupapi-free)
-
-<br/>
-
 <a href="https://golink.onl/cadenza-banner" target="_blank">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/e7dc04a7-4b2c-4f8f-bffa-77895f02a9b4">
@@ -39,7 +26,7 @@ Give your AI agents access to LinkedIn through your own browser session. Read pr
 
 > [**Cadenza**](https://golink.onl/cadenza-link) is the single hosted MCP server for all your LinkedIn needs. It covers Classic, Sales Navigator, and Recruiter with 100+ actions, each within limits you set. Works on web, desktop, and mobile.
 
-Use code <strong>FOUNDING20</strong> for 20% off your first year. <a href="https://golink.onl/cadenza-cta">Try Cadenza →</a>
+<a href="https://golink.onl/cadenza-cta">Try Cadenza →</a>
 
 <br/>
 
@@ -97,13 +84,17 @@ Use code <strong>FOUNDING20</strong> for 20% off your first year. <a href="https
 | `get_company_posts` | Read recent posts from a company's feed, with links to the original posts. |
 | `search_companies` | Find companies by keyword and return links to their LinkedIn profiles. |
 | `get_company_employees` | Find company employees, optionally filtered by name, title, or skill. |
-| `search_jobs` | Find job postings by keyword and location, with job IDs for reading details. |
+| `search_jobs` | Find job postings by keyword and location, with job IDs; can dismiss known ones. |
 | `get_saved_jobs` | List your saved job postings, with job IDs for looking up their details. |
+| `save_job` | Save a job posting to your saved jobs. Leaves an already saved job alone. |
+| `unsave_job` | Remove a job from your saved jobs, closed postings included. |
+| `archive_job` | Move a job to the job tracker's archived tab. |
 | `dismiss_job` | Dismiss a job from job search so later searches no longer show it. Irreversible. |
 | `search_people` | Find people by keyword, location, degree, company, and mutual connections. |
 | `get_job_details` | Read a job posting's description, requirements, and company details. |
 | `get_job_apply_url` | Check whether a job uses Easy Apply or links to an employer's application. |
 | `get_easy_apply_form` | Read an Easy Apply form's fields, options and prefilled values. Never submits. |
+| `submit_easy_apply` | Answer an Easy Apply form by label and send it. Every run saves the answers. |
 | `get_feed` | Read recent posts from your home feed, with links to the original posts. |
 | `search_posts` | Search posts by keyword, optionally filtered by recency or content type. |
 | `get_my_posts` | Read your recent posts and the engagement text LinkedIn shows beside them. |
