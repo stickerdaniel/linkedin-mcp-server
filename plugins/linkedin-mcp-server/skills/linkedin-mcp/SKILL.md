@@ -35,6 +35,11 @@ work, health checks, or background maintenance.
   next application. Use it only when the user authorizes the posting and the
   answers. Only `confirm_submit` sends the application, and a sent one cannot be
   taken back.
+- For a new post, call `prepare_post` and present the exact text, personal
+  author, and Anyone audience for approval. Call `publish_post` only after
+  that approval, with the unchanged preview text and `confirmed=true`.
+  Expired or attempted previews cannot be reused. An unknown publication
+  outcome requires inspection, not a second attempt.
 - Do not retry a failed write action unless the result proves it was not sent.
 
 ## Browser and authentication
@@ -65,8 +70,8 @@ instances, clear profiles, or replace the user's browser session.
 - Writes: `send_message`, `reply_to_conversation` (answer an existing thread,
   InMail included), `connect_with_person`, `archive_conversation`,
   `save_job`, `dismiss_job`, `search_jobs` with `dismiss_ids`, `unsave_job`,
-  `archive_job` and `submit_easy_apply`, subject to the explicit authorization
-  rules above.
+  `archive_job`, `submit_easy_apply` and `publish_post` after preview approval,
+  subject to the explicit authorization rules above.
 - Session: `get_session_status` says whether a login is saved without opening
   a browser or a login window; it does not prove LinkedIn still accepts it.
 - Cleanup: use `close_session` only when the user asks to end the managed

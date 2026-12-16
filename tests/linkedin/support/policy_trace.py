@@ -348,6 +348,10 @@ class ScriptedSnapshot:
         self.disposed = True
 
 
+class ScriptedBrowserContext:
+    pass
+
+
 class ScriptedPage:
     """Strict Page subset with semantic JavaScript dispatch and exact listeners."""
 
@@ -359,6 +363,7 @@ class ScriptedPage:
         viewport_size: dict[str, int] | None = None,
     ):
         self.recorder = recorder
+        self.context = ScriptedBrowserContext()
         self.url = url
         self.main_frame = SimpleNamespace(url=url)
         self.viewport_size = viewport_size or {"width": 1280, "height": 720}
@@ -681,6 +686,7 @@ def semantic_program_id(program: str) -> str:
         ("MAX_HEADING_CONTAINERS", "root_content"),
         ("wheelLoadMain", "wheel_load_text_length"),
         ("settleMain", "settle_text_length"),
+        ("return {blocked: false}", "post_existing_work"),
         ("collectPostBoundaries", "feed_post_boundaries"),
         ("SIDEBAR_SECTIONS", "sidebar_profiles"),
         ("showAllUrls", "sidebar_profiles"),

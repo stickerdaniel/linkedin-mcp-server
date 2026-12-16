@@ -15,6 +15,7 @@ import anyio
 import pytest
 
 import linkedin_mcp_server.drivers.browser as driver
+from linkedin_mcp_server.core.tab_retention import retain_tool_tab
 from linkedin_mcp_server.sequential_tool_middleware import (
     SequentialToolExecutionMiddleware,
 )
@@ -80,6 +81,37 @@ async def test_a_failed_call_still_leaves_a_fresh_tab(held):
         )
 
     assert events == ["tab renewed", "call ended", "lease released"]
+
+
+@pytest.mark.parametrize("refused", [False, True])
+async def test_operator_work_keeps_the_tab_for_this_call_only(held, refused):
+    events, _ = held
+
+    async def retain_from_child():
+        retain_tool_tab()
+
+    async def occupied(_context):
+        await asyncio.create_task(retain_from_child())
+        if refused:
+            raise ValueError("An editor is open.")
+        return "read finished while the editor was in use"
+
+    middleware = SequentialToolExecutionMiddleware()
+    if refused:
+        with pytest.raises(ValueError, match="An editor is open"):
+            await middleware.on_call_tool(_context(), cast(Any, occupied))
+    else:
+        assert await middleware.on_call_tool(_context(), cast(Any, occupied)) == (
+            "read finished while the editor was in use"
+        )
+
+    assert events == ["call ended", "lease released"]
+
+    async def ordinary(_context):
+        return "ok"
+
+    assert await middleware.on_call_tool(_context(), cast(Any, ordinary)) == "ok"
+    assert events[-3:] == ["tab renewed", "call ended", "lease released"]
 
 
 async def test_a_cancel_during_renewal_waits_for_it_and_for_the_lease(held):
