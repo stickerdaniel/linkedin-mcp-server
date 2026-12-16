@@ -827,6 +827,7 @@ class TestGetCompanyPosts:
                 max_posts=40,
                 since_date="2024-12-01",
                 until_date="2024-12-31",
+                stop_on_since_date=True,
                 deadline=27.0,
             ),
         )

@@ -219,6 +219,7 @@ class CompanyReader:
                 max_posts=max_posts,
                 since_date=since,
                 until_date=until,
+                stop_on_since_date=True,
                 deadline=self._session.monotonic() + tool_timeout * 0.85,
             ),
         )

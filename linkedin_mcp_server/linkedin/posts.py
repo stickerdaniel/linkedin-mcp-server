@@ -136,6 +136,7 @@ class PostSearch:
                 max_posts=max_posts,
                 since_date=since,
                 until_date=until,
+                stop_on_since_date=bool(sort_by and sort_by.strip() == "date"),
                 deadline=self._session.monotonic() + tool_timeout * 0.85,
             ),
         )
@@ -208,6 +209,7 @@ class PostSearch:
                 max_posts=max_posts,
                 since_date=since,
                 until_date=until,
+                stop_on_since_date=segment == "shares",
                 deadline=self._session.monotonic() + tool_timeout * 0.85,
             ),
         )

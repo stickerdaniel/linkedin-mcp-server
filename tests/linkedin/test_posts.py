@@ -829,6 +829,49 @@ class TestGetPersonPosts:
         read.assert_not_awaited()
         mock_page.goto.assert_not_awaited()
 
+    @pytest.mark.parametrize(
+        ("activity_type", "expected_stop"),
+        [
+            ("posts", True),
+            ("all", False),
+            ("comments", False),
+            ("reactions", False),
+        ],
+    )
+    async def test_only_posts_tab_enables_since_date_early_stop(
+        self, mock_page, activity_type, expected_stop
+    ):
+        search = _search(mock_page)
+        with patch.object(
+            search._capture, "capture", return_value=extracted("activity")
+        ) as read:
+            await search.get_person_posts(
+                "alice", activity_type=activity_type, since_date="2024-01-01"
+            )
+
+        assert read.call_args.kwargs["plan"].stop_on_since_date is expected_stop
+
+    @pytest.mark.parametrize(
+        ("sort_by", "expected_stop"),
+        [
+            ("date", True),
+            ("relevance", False),
+            (None, False),
+        ],
+    )
+    async def test_only_date_sorted_search_enables_since_date_early_stop(
+        self, mock_page, sort_by, expected_stop
+    ):
+        search = _search(mock_page)
+        with patch.object(
+            search._capture, "capture", return_value=extracted("posts")
+        ) as read:
+            await search.search_posts(
+                "python", sort_by=sort_by, since_date="2024-01-01"
+            )
+
+        assert read.call_args.kwargs["plan"].stop_on_since_date is expected_stop
+
 
 def test_one_requested_page_is_five_scrolls():
     """The policy constant itself, which every scroll-depth test multiplies.

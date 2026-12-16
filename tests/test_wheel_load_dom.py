@@ -140,3 +140,65 @@ class TestWheelLoadInABrowser:
 
         with pytest.raises(OffLinkedInLandingError, match="https://portal.invalid"):
             await capture(dom_page)._wheel_load(None)
+
+
+def deep_scroll_expansion_page(*, include_list_button: bool) -> str:
+    list_button = (
+        '<button id="list-more" onclick="this.dataset.clicks = '
+        'String(Number(this.dataset.clicks || 0) + 1)">Show more</button>'
+        if include_list_button
+        else ""
+    )
+    return f"""<!DOCTYPE html>
+<html lang="en">
+  <head><meta charset="utf-8"><title>Activity | LinkedIn</title></head>
+  <body>
+    <main>
+      <article>
+        <p>First post</p>
+        <button id="in-article" onclick="this.dataset.clicks = String(Number(this.dataset.clicks || 0) + 1)">Show more</button>
+      </article>
+      <div role="listitem">
+        <p>Second post</p>
+        <button id="in-listitem" onclick="this.dataset.clicks = String(Number(this.dataset.clicks || 0) + 1)">Show all comments</button>
+      </div>
+      {list_button}
+    </main>
+  </body>
+</html>
+"""
+
+
+class TestDeepScrollMoreInABrowser:
+    async def test_clicks_only_list_expansion_button_and_skips_in_card_buttons(
+        self, dom_page
+    ):
+        await serve(dom_page, deep_scroll_expansion_page(include_list_button=True))
+        await dom_page.goto(SKILLS_URL)
+
+        clicked = await capture(dom_page)._click_deep_scroll_more()
+
+        assert clicked is True
+        clicks = await dom_page.evaluate(
+            """() => ({
+                article: Number(document.getElementById('in-article').dataset.clicks || 0),
+                listitem: Number(document.getElementById('in-listitem').dataset.clicks || 0),
+                list: Number(document.getElementById('list-more').dataset.clicks || 0),
+            })"""
+        )
+        assert clicks == {"article": 0, "listitem": 0, "list": 1}
+
+    async def test_skips_when_only_in_card_expansion_buttons_exist(self, dom_page):
+        await serve(dom_page, deep_scroll_expansion_page(include_list_button=False))
+        await dom_page.goto(SKILLS_URL)
+
+        clicked = await capture(dom_page)._click_deep_scroll_more()
+
+        assert clicked is False
+        clicks = await dom_page.evaluate(
+            """() => ({
+                article: Number(document.getElementById('in-article').dataset.clicks || 0),
+                listitem: Number(document.getElementById('in-listitem').dataset.clicks || 0),
+            })"""
+        )
+        assert clicks == {"article": 0, "listitem": 0}

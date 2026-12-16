@@ -2689,7 +2689,10 @@ class TestDeepScroll:
         capture = _wheel_batches(mock_page, [100] * 11, batches)
 
         metadata, error = await self._run(
-            capture, CapturePlan(CaptureMode.DEEP_SCROLL, since_date=cutoff)
+            capture,
+            CapturePlan(
+                CaptureMode.DEEP_SCROLL, since_date=cutoff, stop_on_since_date=True
+            ),
         )
 
         assert error is None
@@ -2701,6 +2704,60 @@ class TestDeepScroll:
             "reason": "since_date_reached",
             "throttled": False,
         }
+
+    async def test_since_date_does_not_stop_early_when_order_is_not_chronological(
+        self, mock_page
+    ):
+        cutoff = "2020-06-01"
+        batches = [
+            (_dated_post("2020-01-01"),),
+            (_dated_post("2020-02-01"),),
+            (_dated_post("2019-01-01"),),
+            (_dated_post("2019-02-01"),),
+            (_dated_post("2019-03-01"),),
+            (_dated_post("2021-05-01"),),
+        ]
+        capture = _wheel_batches(mock_page, [100] * 7, batches)
+
+        metadata, error = await self._run(
+            capture,
+            CapturePlan(CaptureMode.DEEP_SCROLL, since_date=cutoff, max_scrolls=6),
+        )
+
+        assert error is None
+        assert metadata["reason"] == "max_scrolls"
+        assert metadata["posts_found"] == 6
+        assert metadata["newest_date"] == "2021-05-01"
+
+    async def test_since_date_ignores_early_stop_when_search_dropped_date_sort(
+        self, mock_page
+    ):
+        cutoff = "2020-06-01"
+        mock_page.url = "https://www.linkedin.com/search/results/content/?keywords=ai"
+        batches = [
+            (_dated_post("2020-01-01"),),
+            (_dated_post("2020-02-01"),),
+            (_dated_post("2019-01-01"),),
+            (_dated_post("2019-02-01"),),
+            (_dated_post("2019-03-01"),),
+            (_dated_post("2021-05-01"),),
+        ]
+        capture = _wheel_batches(mock_page, [100] * 7, batches)
+
+        metadata, error = await self._run(
+            capture,
+            CapturePlan(
+                CaptureMode.SEARCH_RESULTS | CaptureMode.DEEP_SCROLL,
+                since_date=cutoff,
+                stop_on_since_date=True,
+                max_scrolls=6,
+            ),
+        )
+
+        assert error is None
+        assert metadata["reason"] == "max_scrolls"
+        assert metadata["posts_found"] == 6
+        assert metadata["newest_date"] == "2021-05-01"
 
     async def test_time_budget_keeps_eight_seconds(self, mock_page, monkeypatch):
         capture = _wheel_batches(mock_page, [100, 120])

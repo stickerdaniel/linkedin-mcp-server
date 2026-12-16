@@ -732,7 +732,7 @@
             }
           ],
           "default": null,
-          "description": "Stop scrolling once consecutive referenced posts older\nthan this YYYY-MM-DD date appear."
+          "description": "Stop scrolling once consecutive posts older than this\nYYYY-MM-DD date appear (when activity_type=\"posts\")."
         },
         "until_date": {
           "anyOf": [
@@ -1395,7 +1395,7 @@
             }
           ],
           "default": null,
-          "description": "Stop scrolling once consecutive older posts appear.\nUse YYYY-MM-DD."
+          "description": "Stop scrolling once consecutive older posts appear\n(when sort_by=\"date\"). Use YYYY-MM-DD."
         },
         "sort_by": {
           "anyOf": [

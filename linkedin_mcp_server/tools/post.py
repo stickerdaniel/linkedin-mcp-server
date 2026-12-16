@@ -71,8 +71,8 @@ def register_post_tools(
             max_pages: Scroll budget in groups of five scrolls (1-20, default 3).
             from_member: LinkedIn profile IDs starting with "ACoA", or full
                 "urn:li:fsd_profile:" URNs.
-            since_date: Stop scrolling once consecutive older posts appear.
-                Use YYYY-MM-DD.
+            since_date: Stop scrolling once consecutive older posts appear
+                (when sort_by="date"). Use YYYY-MM-DD.
             until_date: Omit dated post references newer than this YYYY-MM-DD
                 date. The raw text still covers the captured page.
             max_posts: Stop scrolling once this many eligible post permalinks
@@ -164,8 +164,8 @@ def register_post_tools(
             max_posts: Stop scrolling once this many eligible post permalinks
                 are found.
             max_scrolls: Maximum number of scrolls.
-            since_date: Stop scrolling once consecutive referenced posts older
-                than this YYYY-MM-DD date appear.
+            since_date: Stop scrolling once consecutive posts older than this
+                YYYY-MM-DD date appear (when activity_type="posts").
             until_date: Omit dated post references newer than this YYYY-MM-DD
                 date. The raw text still covers the captured page.
 

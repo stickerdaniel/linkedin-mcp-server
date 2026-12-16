@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Flag, auto
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse, urlsplit
 
 import logging
 
@@ -113,6 +113,7 @@ class CapturePlan:
     max_posts: int | None = None
     since_date: str | None = None
     until_date: str | None = None
+    stop_on_since_date: bool = False
     deadline: float | None = None
     reference_cap: int | None = None
 
@@ -818,9 +819,19 @@ class SectionCapture:
         reason = "max_scrolls"
         error = None
 
+        can_stop_on_since_date = plan.stop_on_since_date
+        if (
+            can_stop_on_since_date
+            and CaptureMode.SEARCH_RESULTS in plan.mode
+            and isinstance(page.url, str)
+            and page.url.startswith(("http://", "https://"))
+        ):
+            sort_values = parse_qs(urlsplit(page.url).query).get("sortBy", [])
+            can_stop_on_since_date = any("date_posted" in v for v in sort_values)
+
         def check_since_date() -> bool:
             nonlocal older_streak, dates_checked
-            if plan.since_date is None:
+            if plan.since_date is None or not can_stop_on_since_date:
                 return False
             for date in dates[dates_checked:]:
                 older_streak = older_streak + 1 if date < plan.since_date else 0
