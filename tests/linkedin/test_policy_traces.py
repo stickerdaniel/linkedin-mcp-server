@@ -196,6 +196,13 @@ async def test_post_read_traces_keep_raw_text_and_own_profile_resolution():
         "main_profile": "Own profile",
         "posts": "Published post content",
     }
+    assert posts["result"]["references"]["posts"] == [
+        {
+            "context": "posts",
+            "kind": "feed_post",
+            "url": "/feed/update/urn:li:activity:1234567890123/",
+        },
+    ]
     navigations = [event for event in posts["events"] if event["kind"] == "navigate"]
     assert [event["requested_url"] for event in navigations] == [
         "https://www.linkedin.com/in/me/",

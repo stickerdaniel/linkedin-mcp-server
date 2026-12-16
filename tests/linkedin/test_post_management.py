@@ -101,7 +101,7 @@ async def test_my_posts_uses_the_own_profile_resolver_and_requested_scroll_budge
     capture.capture.assert_awaited_once_with(
         "https://www.linkedin.com/in/synthetic/recent-activity/posts/",
         "posts",
-        CapturePlan(CaptureMode.ACTIVITY, max_scrolls=7),
+        CapturePlan(CaptureMode.ACTIVITY | CaptureMode.POST_PERMALINKS, max_scrolls=7),
     )
 
 

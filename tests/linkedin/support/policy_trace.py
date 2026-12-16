@@ -613,10 +613,12 @@ class ScriptedResponse:
         body: bytes | BaseException,
         *,
         release: asyncio.Event | None = None,
+        headers: dict[str, str] | None = None,
     ):
         self.recorder = recorder
         self.url = url
         self._body = body
+        self.headers = headers or {}
         self._release = release
 
     async def body(self) -> bytes:

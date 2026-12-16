@@ -191,6 +191,12 @@
     {
       "call": "get_my_posts",
       "callback_id": "callback-2",
+      "event": "response",
+      "kind": "listener.add"
+    },
+    {
+      "call": "get_my_posts",
+      "callback_id": "callback-3",
       "event": "framenavigated",
       "kind": "listener.add"
     },
@@ -210,6 +216,12 @@
       "requested_url": "https://www.linkedin.com/in/ada-lovelace/recent-activity/posts/",
       "timeout_ms": 30000,
       "wait_until": "domcontentloaded"
+    },
+    {
+      "call": "get_my_posts",
+      "count": 1,
+      "event": "response",
+      "kind": "listener.emit"
     },
     {
       "call": "get_my_posts",
@@ -233,7 +245,7 @@
     },
     {
       "call": "get_my_posts",
-      "callback_id": "callback-2",
+      "callback_id": "callback-3",
       "event": "framenavigated",
       "kind": "listener.remove"
     },
@@ -279,10 +291,35 @@
       "kind": "evaluate",
       "operation": "root_content",
       "program_digest": "e6b2be4ebddd"
+    },
+    {
+      "call": "get_my_posts",
+      "kind": "response.body.start",
+      "url": "https://www.linkedin.com/in/ada-lovelace/recent-activity/posts/"
+    },
+    {
+      "call": "get_my_posts",
+      "kind": "response.body.finish",
+      "url": "https://www.linkedin.com/in/ada-lovelace/recent-activity/posts/"
+    },
+    {
+      "call": "get_my_posts",
+      "callback_id": "callback-4",
+      "event": "response",
+      "kind": "listener.remove"
     }
   ],
   "result": {
     "profile_urn": "ACoAA-self",
+    "references": {
+      "posts": [
+        {
+          "context": "posts",
+          "kind": "feed_post",
+          "url": "/feed/update/urn:li:activity:1234567890123/"
+        }
+      ]
+    },
     "sections": {
       "main_profile": "Own profile",
       "posts": "Published post content"

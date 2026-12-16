@@ -1218,7 +1218,10 @@ async def _get_my_profile_scenario() -> dict[str, Any]:
 
 
 async def _my_posts_scenario() -> dict[str, Any]:
-    recorder = TraceRecorder("get_my_posts__baseline", _COMMON_ALLOWED)
+    recorder = TraceRecorder(
+        "get_my_posts__baseline",
+        _COMMON_ALLOWED | {"response.body.start", "response.body.finish"},
+    )
     clock = FakeClock(recorder)
     page = _page(recorder)
     page.goto_landings.append("https://www.linkedin.com/in/ada-lovelace/")
@@ -1227,6 +1230,13 @@ async def _my_posts_scenario() -> dict[str, Any]:
     )
     page.script("evaluate:settle_text_length", *([1500] * 7))
     _script_profile_target(page, profile_urn="ACoAA-self")
+    response = ScriptedResponse(
+        recorder,
+        "https://www.linkedin.com/in/ada-lovelace/recent-activity/posts/",
+        b'{"entityUrn":"urn:li:activity:1234567890123"}',
+        headers={"content-type": "application/json"},
+    )
+    page.script("goto", None, lambda: page.emit("response", response))
     extractor = _extractor(page)
     arguments = {"max_scrolls": 4}
     async with boundaries(recorder, clock):

@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import secrets
-import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
 from urllib.parse import urlsplit
@@ -12,6 +12,10 @@ from urllib.parse import urlsplit
 import anyio
 
 from linkedin_mcp_server.core.exceptions import InvalidReferenceError
+from linkedin_mcp_server.core.tab_retention import (
+    allow_tool_tab_renewal,
+    retain_tool_tab,
+)
 from linkedin_mcp_server.linkedin.capture import (
     CaptureMode,
     CapturePlan,
@@ -28,7 +32,6 @@ from linkedin_mcp_server.linkedin.identifiers import (
 )
 from linkedin_mcp_server.linkedin.navigation import PageNavigator
 from linkedin_mcp_server.linkedin.session import NAV_DELAY, PageSession
-
 
 COMPOSER_URL = "https://www.linkedin.com/feed/?shareActive=true"
 logger = logging.getLogger(__name__)
@@ -248,7 +251,10 @@ class PostManagement:
         posts = await self._capture_section(
             person_profile_url(identifier, "/recent-activity/posts/"),
             "posts",
-            CapturePlan(CaptureMode.ACTIVITY, max_scrolls=max_scrolls),
+            CapturePlan(
+                CaptureMode.ACTIVITY | CaptureMode.POST_PERMALINKS,
+                max_scrolls=max_scrolls,
+            ),
         )
         for key in ("sections", "references", "section_errors"):
             if key in posts:
@@ -288,12 +294,15 @@ class PostManagement:
             await self._navigator._navigate_to_page("https://www.linkedin.com/feed/")
         preflight = await self._session.run_on_linkedin(PREFLIGHT_JS)
         if not preflight["ok"]:
+            retain_tool_tab()
             raise PostQueueReadRefused(preflight["reason"])
         locale = (
             await self._session.page.locator("html").get_attribute("lang") or ""
         ).split("-")[0]
         if locale != "en":
             raise PostQueueReadRefused("unsupported_locale")
+        # Navigation can restore a draft before it finishes waiting for the page.
+        retain_tool_tab()
         await self._navigator._navigate_to_page(COMPOSER_URL)
         opened = False
         token = secrets.token_urlsafe(18)
@@ -365,10 +374,15 @@ class PostManagement:
                 # task, without swallowing that cancellation or discarding text.
                 with anyio.move_on_after(2, shield=True):
                     try:
-                        await self._session.run_on_linkedin(
-                            CLOSE_EMPTY_DIALOG_JS,
-                            {"token": token, "labels": SCHEDULE_TEXT_EN},
+                        closed = (
+                            await self._session.run_on_linkedin(
+                                CLOSE_EMPTY_DIALOG_JS,
+                                {"token": token, "labels": SCHEDULE_TEXT_EN},
+                            )
+                            is True
                         )
+                        if closed:
+                            allow_tool_tab_renewal()
                     except Exception:
                         logger.warning(
                             "Could not close the scheduled-post dialog", exc_info=True

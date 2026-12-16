@@ -16,10 +16,13 @@ import anyio
 import pytest
 from patchright.async_api import async_playwright
 
+from linkedin_mcp_server.core.tab_retention import (
+    tool_tab_is_retained,
+    track_tab_retention,
+)
 from linkedin_mcp_server.linkedin import post_management
 from linkedin_mcp_server.linkedin.post_management import PostManagement
 from linkedin_mcp_server.linkedin.session import PageSession
-
 
 pytestmark = [
     pytest.mark.browser_dom,
@@ -221,7 +224,9 @@ async def test_same_dialog_queue_without_heading_preserves_post_time_and_cleans_
     dom_page,
     workflow,
 ):
-    result = await workflow.reader.get_scheduled_posts()
+    with track_tab_retention():
+        result = await workflow.reader.get_scheduled_posts()
+        assert not tool_tab_is_retained()
 
     text = result["sections"]["scheduled_posts"]
     assert POST_TEXT in text
@@ -490,6 +495,46 @@ async def test_media_added_after_the_clock_is_never_discarded(
     assert await dom_page.evaluate("document.body.dataset.clockClicks") == "1"
     assert await dom_page.evaluate("document.body.dataset.listClicks") is None
     assert await dom_page.evaluate("document.body.dataset.dismissals") is None
+
+
+async def test_navigation_timeout_keeps_the_restored_editor_open(dom_page, workflow):
+    open_composer = workflow.navigator._navigate_to_page.side_effect
+
+    async def stalls_after_restoring_draft(url):
+        await open_composer(url)
+        await dom_page.locator('[contenteditable="true"]').fill("An unsaved draft")
+        raise TimeoutError("Synthetic navigation timeout")
+
+    workflow.navigator._navigate_to_page.side_effect = stalls_after_restoring_draft
+
+    with track_tab_retention():
+        with pytest.raises(TimeoutError, match="navigation timeout"):
+            await workflow.reader.get_scheduled_posts()
+        assert tool_tab_is_retained()
+
+    assert await dom_page.get_by_text("An unsaved draft").is_visible()
+
+
+async def test_a_draft_restored_after_the_read_keeps_the_tool_tab(
+    dom_page, workflow, monkeypatch
+):
+    run_on_linkedin = PageSession.run_on_linkedin
+
+    async def restore_during_cleanup(session, script, *args):
+        if script == post_management.CLOSE_EMPTY_DIALOG_JS:
+            await dom_page.evaluate("""() => {
+                const dialog = document.querySelector('[role="dialog"]');
+                dialog.innerHTML = '<div contenteditable="true">An unsaved draft</div>';
+            }""")
+        return await run_on_linkedin(session, script, *args)
+
+    monkeypatch.setattr(PageSession, "run_on_linkedin", restore_during_cleanup)
+    with track_tab_retention():
+        result = await workflow.reader.get_scheduled_posts()
+        assert tool_tab_is_retained()
+
+    assert POST_TEXT in result["sections"]["scheduled_posts"]
+    assert await dom_page.get_by_text("An unsaved draft").is_visible()
 
 
 async def test_deadline_during_cleanup_closes_the_dialog_and_times_out(

@@ -129,12 +129,10 @@ class CodedToolError(ToolError):
         code: ErrorCode = ErrorCode.INTERNAL,
         *,
         retry_after: int | None = None,
-        preserve_tab: bool = False,
     ) -> None:
         super().__init__(message)
         self.code = code
         self.retry_after = retry_after
-        self.preserve_tab = preserve_tab
 
 
 class ErrorCodeMiddleware(Middleware):
@@ -253,7 +251,6 @@ def raise_tool_error(exception: Exception, context: str = "") -> NoReturn:
             f"{shaped}\n\n{evidence}",
             coded.code if coded else ErrorCode.INTERNAL,
             retry_after=coded.retry_after if coded else None,
-            preserve_tab=coded.preserve_tab if coded else False,
         ) from (shaped.__cause__ or shaped)
     except Exception as unclassified:
         evidence = throttle_evidence()
@@ -323,10 +320,7 @@ def _shape_tool_error(exception: Exception, context: str = "") -> NoReturn:
         logger.warning("Redacted an already-shaped tool error%s", ctx)
         if isinstance(exception, CodedToolError):
             safe = CodedToolError(
-                str(safe),
-                exception.code,
-                retry_after=exception.retry_after,
-                preserve_tab=exception.preserve_tab,
+                str(safe), exception.code, retry_after=exception.retry_after
             )
         raise safe from None
 
