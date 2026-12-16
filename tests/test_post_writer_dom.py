@@ -6,14 +6,25 @@ from html import escape
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from fastmcp import FastMCP
+from fastmcp.exceptions import ValidationError
 from patchright.async_api import async_playwright
 
+from linkedin_mcp_server.core.browser import BrowserManager
 from linkedin_mcp_server.core.tab_retention import (
     tool_tab_is_retained,
     track_tab_retention,
 )
+from linkedin_mcp_server.drivers import browser as driver
+from linkedin_mcp_server.error_handler import CodedToolError
+from linkedin_mcp_server.linkedin import LinkedInExtractor
+from linkedin_mcp_server.linkedin.person import PersonReader
 from linkedin_mcp_server.linkedin.post_writer import PostWriter
 from linkedin_mcp_server.linkedin.session import PageSession
+from linkedin_mcp_server.sequential_tool_middleware import (
+    SequentialToolExecutionMiddleware,
+)
+from linkedin_mcp_server.tools import post_publishing
 
 pytestmark = [pytest.mark.browser_dom, pytest.mark.xdist_group("browser_runtime")]
 
@@ -226,6 +237,58 @@ async def test_existing_operator_work_survives_publication_request(dom_page, exi
             await page.locator("input").evaluate("el => el.files[0].name")
             == "synthetic.txt"
         )
+
+
+async def test_early_post_refusals_keep_the_operator_tab_until_it_is_safe_to_renew(
+    dom_page, monkeypatch, tmp_path
+):
+    await dom_page.context.set_offline(True)
+    await dom_page.set_content(
+        '<dialog open><div contenteditable="true">Unsaved draft</div></dialog>'
+    )
+    # Exercise actual tab replacement, including calls that return before
+    # FastMCP can invoke the writer or even validate the tool arguments.
+    manager = BrowserManager(user_data_dir=tmp_path / "profile", headless=False)
+    manager._context = dom_page.context
+    manager._page = dom_page
+    monkeypatch.setattr(driver, "_browser", manager)
+    monkeypatch.setattr(
+        post_publishing,
+        "get_ready_extractor",
+        AsyncMock(return_value=LinkedInExtractor(dom_page)),
+    )
+    monkeypatch.setattr(
+        PersonReader, "get_my_profile", AsyncMock(return_value={"url": dom_page.url})
+    )
+    server = FastMCP("post-tab-test")
+    server.add_middleware(SequentialToolExecutionMiddleware())
+    post_publishing.register_post_publishing_tools(server)
+
+    with pytest.raises(CodedToolError, match="Existing browser work"):
+        await server.call_tool("prepare_post", {"text": "New text"})
+    assert not dom_page.is_closed()
+
+    args = {"draft_id": "missing", "approved_text": "New text"}
+    result = await server.call_tool("publish_post", args)
+    assert result.structured_content == {
+        "status": "confirmation_required",
+        "published": False,
+    }
+    assert not dom_page.is_closed()
+    with pytest.raises(CodedToolError, match="Unknown or expired"):
+        await server.call_tool("publish_post", {**args, "confirmed": True})
+    with pytest.raises(ValidationError, match="approved_text"):
+        await server.call_tool("publish_post", {"draft_id": "missing"})
+    with pytest.raises(CodedToolError, match="1–3000"):
+        await server.call_tool("prepare_post", {"text": " "})
+    assert not dom_page.is_closed()
+    assert await dom_page.locator("dialog").inner_text() == "Unsaved draft"
+
+    await dom_page.locator("dialog").evaluate("dialog => dialog.remove()")
+    preview = await server.call_tool("prepare_post", {"text": "New text"})
+    assert preview.structured_content is not None
+    assert preview.structured_content["status"] == "preview"
+    assert dom_page.is_closed()
 
 
 @pytest.mark.parametrize("seam", ["after_preflight", "focus_restore", "focus_redirect"])

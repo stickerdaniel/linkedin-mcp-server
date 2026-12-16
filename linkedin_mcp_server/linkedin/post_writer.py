@@ -242,6 +242,7 @@ class PostWriter:
         if self._resolve_author is None:
             raise ValueError("Cannot resolve the authenticated personal author.")
         await self._refuse_existing_work()
+        allow_tool_tab_renewal()
         return self.prepare(text, await self._resolve_author())
 
     async def _refuse_existing_work(self) -> None:

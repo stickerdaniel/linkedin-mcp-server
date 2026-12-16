@@ -13,6 +13,7 @@ from fastmcp.tools import ToolResult
 
 from linkedin_mcp_server.config import get_config
 from linkedin_mcp_server.core.tab_retention import (
+    retain_tool_tab,
     tool_tab_is_retained,
     track_tab_retention,
 )
@@ -116,6 +117,10 @@ class SequentialToolExecutionMiddleware(Middleware):
                 message="Browser lock acquired, starting tool",
             )
             with track_tab_retention():
+                # The previous call may have left an editor open. Even schema
+                # validation can reject a post call before it checks that tab.
+                if tool_name in {"prepare_post", "publish_post"}:
+                    retain_tool_tab()
                 return await self._run_owning_the_profile(context, call_next, tool_name)
 
     def _busy_because(self) -> str | None:
