@@ -7,9 +7,14 @@ import pytest
 from linkedin_mcp_server.core.exceptions import (
     AccountRestrictedError,
     AuthenticationError,
+    OffLinkedInLandingError,
     RateLimitError,
 )
-from linkedin_mcp_server.core.utils import detect_rate_limit, scroll_job_sidebar
+from linkedin_mcp_server.core.utils import (
+    detect_rate_limit,
+    scroll_job_sidebar,
+    scroll_to_bottom,
+)
 
 
 @pytest.fixture
@@ -189,3 +194,54 @@ class TestScrollDeadline:
                 await scroll_job_sidebar(page)
 
         holder.dispose.assert_awaited_once()
+
+
+class TestScrollToBottomContainer:
+    async def test_container_scroll_rejects_off_linkedin_redirect_after_pause(self):
+        page = MagicMock()
+        page.url = "https://www.linkedin.com/search/results/content/?keywords=python"
+        page.viewport_size = {"width": 1280, "height": 800}
+        page.mouse = MagicMock()
+        page.mouse.move = AsyncMock()
+
+        async def wheel_side_effect(_dx, _dy):
+            page.url = "https://example.invalid/phish"
+
+        page.mouse.wheel = AsyncMock(side_effect=wheel_side_effect)
+
+        async def evaluate_side_effect(script):
+            if "getComputedStyle" in script:
+                return {"x": 400, "y": 300, "height": 1200}
+            return 800
+
+        page.evaluate = AsyncMock(side_effect=evaluate_side_effect)
+
+        with pytest.raises(OffLinkedInLandingError):
+            await scroll_to_bottom(page, pause_time=0.0, max_scrolls=1)
+
+    async def test_container_handoff_to_body_continues_scrolling(self):
+        page = MagicMock()
+        page.url = "https://www.linkedin.com/search/results/content/?keywords=python"
+        page.viewport_size = None
+        page.mouse = MagicMock()
+        page.mouse.move = AsyncMock()
+        page.mouse.wheel = AsyncMock()
+        targets = [{"x": 400, "y": 300, "height": 1200}, None, None]
+        body_heights = [720, 1200, 1200, 1800, 1800, 1800]
+        window_scrolls = 0
+
+        async def evaluate_side_effect(script):
+            nonlocal window_scrolls
+            if "getComputedStyle" in script:
+                return targets.pop(0) if targets else None
+            if "window.scrollTo" in script:
+                window_scrolls += 1
+                return None
+            return body_heights.pop(0)
+
+        page.evaluate = AsyncMock(side_effect=evaluate_side_effect)
+
+        await scroll_to_bottom(page, pause_time=0.0, max_scrolls=4)
+
+        page.mouse.wheel.assert_awaited_once_with(0, 1200)
+        assert window_scrolls == 2

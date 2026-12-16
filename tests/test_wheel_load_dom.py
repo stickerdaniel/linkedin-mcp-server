@@ -19,6 +19,7 @@ import pytest
 from patchright.async_api import async_playwright
 
 from linkedin_mcp_server.core.exceptions import OffLinkedInLandingError
+from linkedin_mcp_server.core.utils import scroll_to_bottom
 from linkedin_mcp_server.linkedin import capture as capture_module
 from linkedin_mcp_server.linkedin.capture import SectionCapture
 from linkedin_mcp_server.linkedin.content import PageContentReader
@@ -87,6 +88,34 @@ def wheel_loaded_list(batches: int | None) -> str:
 """
 
 
+def scrollable_results(*, ancestor: bool) -> str:
+    style = 'style="overflow-y: auto; height: 400px; width: 440px; margin-left: 40px"'
+    opening = f"<section {style}><main>" if ancestor else f"<main {style}>"
+    closing = "</main></section>" if ancestor else "</main>"
+    scroller = "main.parentElement" if ancestor else "main"
+    return f"""<!DOCTYPE html>
+<html lang="en">
+  <body style="overflow: hidden; height: 720px; margin: 0">
+    {opening}{closing}
+    <script>
+      const main = document.querySelector('main');
+      let loaded = 0;
+      const addBatch = () => {{
+        const item = document.createElement('article');
+        item.style.height = '500px';
+        item.textContent = 'Result batch ' + ++loaded;
+        main.append(item);
+      }};
+      addBatch();
+      {scroller}.addEventListener('wheel', () => {{
+        if (loaded < 6) setTimeout(addBatch, 50);
+      }});
+    </script>
+  </body>
+</html>
+"""
+
+
 async def serve(page, linkedin_html: str) -> None:
     async def handle(route) -> None:
         url = route.request.url
@@ -140,3 +169,16 @@ class TestWheelLoadInABrowser:
 
         with pytest.raises(OffLinkedInLandingError, match="https://portal.invalid"):
             await capture(dom_page)._wheel_load(None)
+
+
+@pytest.mark.parametrize("ancestor", [False, True])
+async def test_scroll_to_bottom_loads_batches_in_the_scroll_container(
+    dom_page, ancestor
+):
+    await serve(dom_page, scrollable_results(ancestor=ancestor))
+    await dom_page.goto(SKILLS_URL)
+
+    await scroll_to_bottom(dom_page, pause_time=0.3)
+
+    assert await dom_page.evaluate("document.body.scrollHeight") == 720
+    assert (await main_text(dom_page)).count("Result batch") == 6

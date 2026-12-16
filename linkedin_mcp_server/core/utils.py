@@ -13,7 +13,7 @@ from patchright.async_api import (
 )
 
 from .auth import raise_if_auth_route
-from .destination import linkedin_element
+from .destination import linkedin_element, raise_if_off_linkedin
 from .exceptions import OffLinkedInLandingError, RateLimitError
 
 logger = logging.getLogger(__name__)
@@ -324,22 +324,68 @@ async def detect_rate_limit(page: Page) -> None:
         pass
 
 
+# Page text and URLs cannot identify which element around <main> scrolls.
+_MAIN_SCROLL_TARGET = """() => {
+    if (document.body.scrollHeight > window.innerHeight) return null;
+    for (let node = document.querySelector('main'); node; node = node.parentElement) {
+        const overflow = getComputedStyle(node).overflowY;
+        if ((overflow === 'auto' || overflow === 'scroll') &&
+            node.scrollHeight > node.clientHeight) {
+            const rect = node.getBoundingClientRect();
+            const left = Math.max(rect.left, 0);
+            const top = Math.max(rect.top, 0);
+            const right = Math.min(rect.right, window.innerWidth);
+            const bottom = Math.min(rect.bottom, window.innerHeight);
+            if (right <= left || bottom <= top) return null;
+            return {x: (left + right) / 2, y: (top + bottom) / 2,
+                    height: node.scrollHeight};
+        }
+    }
+    return null;
+}"""
+
+
 async def scroll_to_bottom(
     page: Page, pause_time: float = 1.0, max_scrolls: int = 10
 ) -> None:
-    """Scroll to the bottom of the page to trigger lazy loading.
+    """Scroll the document or its main content container to load more content.
 
     Args:
         page: Patchright page object
         pause_time: Time to pause between scrolls (seconds)
         max_scrolls: Maximum number of scroll attempts
     """
+    viewport = page.viewport_size
     for i in range(max_scrolls):
         previous_height = await page.evaluate("document.body.scrollHeight")
-        await page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
-        await asyncio.sleep(pause_time)
+        container = None
+        if viewport is None or (
+            isinstance(previous_height, int) and previous_height <= viewport["height"]
+        ):
+            container = await page.evaluate(_MAIN_SCROLL_TARGET)
 
-        new_height = await page.evaluate("document.body.scrollHeight")
+        if container is not None:
+            previous_height = container["height"]
+            raise_if_off_linkedin(page.url)
+            await page.mouse.move(container["x"], container["y"])
+            await page.mouse.wheel(0, previous_height)
+            await asyncio.sleep(pause_time)
+            raise_if_off_linkedin(page.url)
+            current = await page.evaluate(_MAIN_SCROLL_TARGET)
+            if current is not None:
+                new_height = current["height"]
+            else:
+                body_height = await page.evaluate("document.body.scrollHeight")
+                if isinstance(body_height, int) and (
+                    viewport is None or body_height > viewport["height"]
+                ):
+                    # Container handed scrolling back to the document body; continue.
+                    continue
+                new_height = previous_height
+        else:
+            await page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+            await asyncio.sleep(pause_time)
+            new_height = await page.evaluate("document.body.scrollHeight")
         if new_height == previous_height:
             logger.debug("Reached bottom after %d scrolls", i + 1)
             break
