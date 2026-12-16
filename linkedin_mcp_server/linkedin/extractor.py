@@ -89,6 +89,12 @@ class LinkedInExtractor:
         """Read the LinkedIn home feed, scrolling until enough posts load."""
         return await self._feed.extract_feed(num_posts, max_scrolls)
 
+    async def extract_saved_posts(
+        self, num_posts: int = 10, stop_at_urns: list[str] | None = None
+    ) -> ExtractedSection:
+        """Read the saved posts page, stopping at already-processed posts."""
+        return await self._posts.extract_saved_posts(num_posts, stop_at_urns)
+
     async def extract_page(
         self,
         url: str,

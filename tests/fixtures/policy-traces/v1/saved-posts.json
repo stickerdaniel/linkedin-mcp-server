@@ -1,0 +1,152 @@
+{
+  "call": {
+    "arguments": {
+      "num_posts": 10,
+      "stop_at_urns": [
+        "urn:li:activity:7000000000000000001"
+      ]
+    },
+    "method": "extract_saved_posts"
+  },
+  "events": [
+    {
+      "call": "extract_saved_posts",
+      "callback_id": "callback-1",
+      "event": "response",
+      "kind": "listener.add",
+      "section": "saved_posts"
+    },
+    {
+      "call": "extract_saved_posts",
+      "callback_id": "callback-2",
+      "event": "framenavigated",
+      "kind": "listener.add",
+      "section": "saved_posts"
+    },
+    {
+      "call": "extract_saved_posts",
+      "extra": {
+        "target_url": "https://www.linkedin.com/my-items/saved-posts/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-before-goto",
+      "section": "saved_posts"
+    },
+    {
+      "call": "extract_saved_posts",
+      "kind": "navigate",
+      "landed_url": "https://www.linkedin.com/my-items/saved-posts/",
+      "requested_url": "https://www.linkedin.com/my-items/saved-posts/",
+      "section": "saved_posts",
+      "timeout_ms": 30000,
+      "wait_until": "domcontentloaded"
+    },
+    {
+      "call": "extract_saved_posts",
+      "description": "goto https://www.linkedin.com/my-items/saved-posts/",
+      "kind": "boundary.stabilize",
+      "result": null,
+      "section": "saved_posts"
+    },
+    {
+      "call": "extract_saved_posts",
+      "extra": {
+        "target_url": "https://www.linkedin.com/my-items/saved-posts/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-after-goto",
+      "section": "saved_posts"
+    },
+    {
+      "call": "extract_saved_posts",
+      "kind": "boundary.auth_quick",
+      "result": null,
+      "section": "saved_posts"
+    },
+    {
+      "call": "extract_saved_posts",
+      "callback_id": "callback-2",
+      "event": "framenavigated",
+      "kind": "listener.remove",
+      "section": "saved_posts"
+    },
+    {
+      "call": "extract_saved_posts",
+      "kind": "boundary.rate_limit",
+      "section": "saved_posts"
+    },
+    {
+      "call": "extract_saved_posts",
+      "kind": "wait_for_selector",
+      "operation": "main",
+      "section": "saved_posts",
+      "selector": "main",
+      "state": "visible",
+      "timeout_ms": null
+    },
+    {
+      "call": "extract_saved_posts",
+      "dismissed": false,
+      "kind": "boundary.modal",
+      "section": "saved_posts"
+    },
+    {
+      "arg": null,
+      "call": "extract_saved_posts",
+      "kind": "wait_for_function",
+      "operation": "main_text_200",
+      "program_digest": "24943facf9de",
+      "section": "saved_posts",
+      "timeout_ms": 10000
+    },
+    {
+      "call": "extract_saved_posts",
+      "kind": "evaluate",
+      "operation": "loaded_post_ids",
+      "program_digest": "75d8a5a0aa65",
+      "section": "saved_posts"
+    },
+    {
+      "actual_scrolls": 2,
+      "call": "extract_saved_posts",
+      "kind": "boundary.scroll_body",
+      "max_scrolls": 1,
+      "pause_time": 1.0,
+      "section": "saved_posts"
+    },
+    {
+      "call": "extract_saved_posts",
+      "kind": "evaluate",
+      "operation": "loaded_post_ids",
+      "program_digest": "75d8a5a0aa65",
+      "section": "saved_posts"
+    },
+    {
+      "arg": {
+        "selectors": [
+          "main"
+        ]
+      },
+      "call": "extract_saved_posts",
+      "kind": "evaluate",
+      "operation": "root_content",
+      "program_digest": "e6b2be4ebddd",
+      "section": "saved_posts"
+    },
+    {
+      "call": "extract_saved_posts",
+      "callback_id": "callback-3",
+      "event": "response",
+      "kind": "listener.remove",
+      "section": "saved_posts"
+    }
+  ],
+  "result": {
+    "references": [],
+    "text": "Saved posts content"
+  },
+  "scenario": "extract_saved_posts__urn_stop",
+  "schema_version": 1
+}

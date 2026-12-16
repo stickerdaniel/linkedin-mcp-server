@@ -16,9 +16,15 @@ from pydantic import Field
 
 from linkedin_mcp_server.config.schema import DEFAULT_TOOL_TIMEOUT_SECONDS
 from linkedin_mcp_server.dependencies import get_ready_extractor, tool_errors
+from linkedin_mcp_server.error_handler import CodedToolError, ErrorCode
 from linkedin_mcp_server.linkedin.contracts import RATE_LIMITED_SECTION_TEXT
-from linkedin_mcp_server.linkedin.contracts import rate_limited_section_error
+from linkedin_mcp_server.linkedin.contracts import (
+    FilterValidationError,
+    rate_limited_section_error,
+)
 from linkedin_mcp_server.linkedin.link_metadata import Reference
+from linkedin_mcp_server.linkedin.posts import SAVED_POSTS_URL, saved_post_stop_ids
+from linkedin_mcp_server.tools.person import StrList
 
 logger = logging.getLogger(__name__)
 
@@ -94,6 +100,72 @@ def register_feed_tools(
             section_errors["feed"] = rate_limited_section_error()
         elif extracted.error:
             section_errors["feed"] = extracted.error
+
+        await ctx.report_progress(progress=100, total=100, message="Complete")
+
+        result: dict[str, Any] = {"url": url, "sections": sections}
+        if references:
+            result["references"] = references
+        if section_errors:
+            result["section_errors"] = section_errors
+        return result
+
+    @mcp.tool(
+        timeout=tool_timeout,
+        title="Get Saved Posts",
+        annotations={"readOnlyHint": True, "openWorldHint": True},
+        tags={"feed"},
+    )
+    @tool_errors
+    async def get_saved_posts(
+        ctx: Context,
+        num_posts: Annotated[int, Field(ge=1, le=50)] = 10,
+        stop_at_urns: StrList | None = None,
+    ) -> dict[str, Any]:
+        """
+        Get posts saved (bookmarked) by the authenticated user, newest first.
+
+        Args:
+            ctx: FastMCP context for progress reporting
+            num_posts: Approximate number of saved posts to load (1-50,
+                default 10). It sets the scroll budget, not an exact count.
+            stop_at_urns: URNs of already-processed posts, such as
+                "urn:li:activity:<id>" (a /feed/update/ permalink or a bare
+                id also works). Scrolling stops as soon as one of them has
+                loaded. The text is not cut there: it still holds that post
+                and any loaded after it, so drop them on your side.
+
+        Returns:
+            Dict with url, sections (saved_posts -> raw text), and optional
+            references["saved_posts"] and section_errors.
+        """
+        try:
+            # Refused before the browser, as in search_posts.
+            saved_post_stop_ids(stop_at_urns or [])
+        except FilterValidationError as e:
+            raise CodedToolError(str(e), ErrorCode.INVALID_ARGUMENT) from e
+
+        extractor = await get_ready_extractor(ctx, tool_name="get_saved_posts")
+        logger.info("Reading saved posts (num_posts=%d)", num_posts)
+
+        await ctx.report_progress(progress=0, total=100, message="Reading saved posts")
+
+        extracted = await extractor.extract_saved_posts(
+            num_posts=num_posts, stop_at_urns=stop_at_urns
+        )
+
+        url = SAVED_POSTS_URL
+        sections: dict[str, str] = {}
+        references: dict[str, list[Reference]] = {}
+        section_errors: dict[str, dict[str, Any]] = {}
+        if extracted.text and extracted.text != RATE_LIMITED_SECTION_TEXT:
+            sections["saved_posts"] = extracted.text
+            if extracted.references:
+                references["saved_posts"] = extracted.references
+        elif extracted.text == RATE_LIMITED_SECTION_TEXT:
+            section_errors["saved_posts"] = rate_limited_section_error()
+        elif extracted.error:
+            section_errors["saved_posts"] = extracted.error
 
         await ctx.report_progress(progress=100, total=100, message="Complete")
 
