@@ -1004,6 +1004,25 @@ class TestClassifyLink:
             "https://www.linkedin.com/jobs/search/?currentJobId=4458959237"
         ) == ("job", "/jobs/view/4458959237/")
 
+    @pytest.mark.parametrize("collection", ["recommended", "similar-jobs"])
+    def test_a_collection_link_selecting_a_job_is_that_job(self, collection: str):
+        """A job card on the jobs home opens inside its collection."""
+        assert classify_link(
+            f"https://www.linkedin.com/jobs/collections/{collection}/"
+            "?currentJobId=4458959237&originToLandingJobPostings=4458959237"
+        ) == ("job", "/jobs/view/4458959237/")
+
+    @pytest.mark.parametrize(
+        "href",
+        [
+            "https://www.linkedin.com/jobs/collections/recommended/",
+            "https://www.linkedin.com/jobs/collections/?currentJobId=4458959237",
+            "https://www.linkedin.com/jobs/collections/a/b/?currentJobId=4458959237",
+        ],
+    )
+    def test_a_collection_link_without_one_job_is_not_a_job(self, href: str):
+        assert classify_link(href) is None
+
     def test_a_search_link_without_a_selected_job_is_not_a_job(self):
         """The module's "See more jobs like this" link is a search, not a job."""
         assert (
