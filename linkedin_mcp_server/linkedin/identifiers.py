@@ -141,7 +141,8 @@ _ORGANIZATION_ROUTES = {"company"}
 _JOB_ROUTE = ["jobs", "view"]
 # A job clicked in a search opens in the search's detail pane, and the address
 # bar keeps the search with the posting in `currentJobId`. link_metadata reads
-# the same parameter on the same two routes as a job reference.
+# the same parameter on these two routes, and on the collection route below,
+# as a job reference.
 _JOB_SEARCH_ROUTES = (["jobs", "search"], ["jobs", "search-results"])
 # A job opened from a collection on the jobs home (`recommended`,
 # `similar-jobs`) keeps the collection in the address the same way. One named
