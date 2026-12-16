@@ -35,8 +35,11 @@ from linkedin_mcp_server.linkedin.contracts import (
 )
 from linkedin_mcp_server.linkedin.feed_payload import (
     append_permalink_references,
+    decode_post_urn_timestamp,
+    extract_post_urn_id,
     is_permalink_payload_response,
     permalink_paths_from_payload,
+    post_reference_stats,
 )
 from linkedin_mcp_server.linkedin.link_metadata import build_references
 from linkedin_mcp_server.linkedin.navigation import PageNavigator
@@ -66,6 +69,10 @@ _WHEEL_LOAD_DELTA = 2000
 _WHEEL_LOAD_PAUSE = 1.5
 _WHEEL_LOAD_MAX_STALE = 3
 _WHEEL_LOAD_MAX_ROUNDS = 20
+_DEEP_SCROLL_DEFAULT_ROUNDS = 15
+_DEEP_SCROLL_EXTRACT_RESERVE = 8.0
+# The button label can also occur inside a post. Check its ancestors to identify list controls.
+_DEEP_SCROLL_IN_CARD = """el => Boolean(el.closest('[role="listitem"], article'))"""
 # Length of the text in <main>: the only progress signal the loop needs, and
 # one that reads the same in every locale. A function expression, as
 # PageSession.run_on_linkedin takes it.
@@ -92,6 +99,7 @@ class CaptureMode(Flag):
     JOB_POSTING = auto()
     WHEEL_LOAD = auto()
     SETTLE = auto()
+    DEEP_SCROLL = auto()
 
 
 @dataclass(frozen=True)
@@ -100,6 +108,13 @@ class CapturePlan:
 
     mode: CaptureMode = CaptureMode.STANDARD
     max_scrolls: int | None = None
+    permalink_cap: int | None = None
+    include_published_at: bool = False
+    max_posts: int | None = None
+    since_date: str | None = None
+    until_date: str | None = None
+    deadline: float | None = None
+    reference_cap: int | None = None
 
 
 def capture_plan_for_url(url: str, max_scrolls: int | None = None) -> CapturePlan:
@@ -222,13 +237,16 @@ class _PermalinkResponseListener:
 
     _READ_DRAIN_TIMEOUT = 2.0
     _CANCEL_DRAIN_TIMEOUT = 1.0
+    _MAX_CONCURRENT_READS = 16
 
-    def __init__(self, page: Any):
+    def __init__(self, page: Any, *, preserve_order: bool = False):
         self._page = page
         self._urls: list[str] = []
         self._seen: set[str] = set()
         self._pending: list[asyncio.Task[None]] = []
         self._armed = False
+        self._preserve_order = preserve_order
+        self._read_limit = asyncio.Semaphore(self._MAX_CONCURRENT_READS)
 
     def install(self) -> None:
         self._armed = True
@@ -250,6 +268,7 @@ class _PermalinkResponseListener:
     def _handle_response(self, response: Any) -> None:
         if not self._armed:
             return
+        self._prune_pending()
         try:
             content_type = response.headers.get("content-type", "")
         except Exception:
@@ -258,25 +277,52 @@ class _PermalinkResponseListener:
             return
 
         async def _read() -> None:
-            try:
-                body = await response.body()
-            except Exception:
-                return
+            async with self._read_limit:
+                try:
+                    body = await response.body()
+                except Exception:
+                    return
             if not body:
                 return
-            text = body.decode("utf-8", errors="replace")
-            for path in permalink_paths_from_payload(text):
+            paths = permalink_paths_from_payload(
+                body.decode("utf-8", errors="replace"),
+                preserve_order=self._preserve_order,
+            )
+            del body
+            for path in paths:
                 if path not in self._seen:
                     self._seen.add(path)
                     self._urls.append(path)
 
         self._pending.append(asyncio.create_task(_read()))
 
+    def _prune_pending(self) -> None:
+        for task in self._pending:
+            if task.done() and not task.cancelled():
+                task.exception()
+        self._pending = [task for task in self._pending if not task.done()]
+
+    async def drain_ready(self, timeout: float = 1.0) -> None:
+        """Give current reads time to finish and release completed tasks."""
+        self._prune_pending()
+        if self._pending:
+            try:
+                await asyncio.wait(self._pending, timeout=timeout)
+            finally:
+                self._prune_pending()
+
+    def captured_count(self) -> int:
+        """Return the number of distinct permalink paths captured."""
+        return len(self._urls)
+
+    def snapshot_paths(self) -> list[str]:
+        """Return the paths captured so far in first-seen order."""
+        return list(self._urls)
+
     async def collect(self) -> list[str]:
         """Await in-flight response reads, then snapshot the captured paths."""
-        if self._pending:
-            await asyncio.wait(self._pending, timeout=self._READ_DRAIN_TIMEOUT)
-        return list(self._urls)
+        await self.drain_ready(timeout=self._READ_DRAIN_TIMEOUT)
+        return self.snapshot_paths()
 
     async def discard_attempt(self) -> None:
         """Drop URLs and in-flight reads from an attempt that will not be kept."""
@@ -363,7 +409,10 @@ class SectionCapture:
         # and the retry would otherwise leak the first registration.
         listener: _PermalinkResponseListener | None = None
         if CaptureMode.POST_PERMALINKS in plan.mode:
-            listener = _PermalinkResponseListener(self._session.page)
+            listener = _PermalinkResponseListener(
+                self._session.page,
+                preserve_order=CaptureMode.DEEP_SCROLL in plan.mode,
+            )
             listener.install()
         tracker: _HydrationTracker | None = None
         if CaptureMode.SETTLE in plan.mode:
@@ -458,7 +507,10 @@ class SectionCapture:
         hydration: _HydrationTracker | None = None,
     ) -> ExtractedSection:
         """Single attempt to navigate and capture a section."""
-        await self._navigator._navigate_to_page(url)
+        if plan.deadline is None:
+            await self._navigator._navigate_to_page(url)
+        else:
+            await self._navigator._navigate_to_page(url, deadline=plan.deadline)
         if CaptureMode.OVERLAY in plan.mode:
             return await self._extract_overlay_content(url, section_name)
         return await self._extract_loaded_section(
@@ -626,7 +678,11 @@ class SectionCapture:
             except PlaywrightTimeoutError:
                 logger.debug("Job description did not appear on %s", url)
 
-        if CaptureMode.ACTIVITY in plan.mode:
+        deep_metadata: dict[str, Any] | None = None
+        deep_error: dict[str, str] | None = None
+        if CaptureMode.DEEP_SCROLL in plan.mode:
+            deep_metadata, deep_error = await self._deep_scroll(plan, permalink_capture)
+        elif CaptureMode.ACTIVITY in plan.mode:
             scrolls = plan.max_scrolls if plan.max_scrolls is not None else 10
             await self._session.scroll_body(pause_time=1.0, max_scrolls=scrolls)
         else:
@@ -636,32 +692,282 @@ class SectionCapture:
         raw_result = await self._content._extract_root_content(["main"])
         raw = raw_result["text"]
 
-        if not raw:
+        if not raw and deep_metadata is None:
             return ExtractedSection(text="", references=[])
         truncated = truncate_linkedin_noise(raw)
-        if not truncated and raw.strip():
+        if not truncated and raw.strip() and deep_error is None:
             logger.warning(
                 "Page %s returned only LinkedIn chrome (likely rate-limited)", url
             )
-            return ExtractedSection(text=RATE_LIMITED_SECTION_TEXT, references=[])
+            if deep_metadata is not None:
+                deep_metadata.update(post_reference_stats([]))
+            return ExtractedSection(
+                text=RATE_LIMITED_SECTION_TEXT, references=[], metadata=deep_metadata
+            )
         cleaned = filter_linkedin_noise_lines(truncated)
-        references = build_references(raw_result["references"], section_name)
+        references = build_references(
+            raw_result["references"],
+            section_name,
+            apply_cap=plan.until_date is None or permalink_capture is None,
+            cap=plan.reference_cap,
+        )
         if permalink_capture is not None:
             captured = await permalink_capture.collect()
             references = append_permalink_references(
-                references, captured, context=section_name
+                references,
+                captured,
+                context=section_name,
+                cap=plan.permalink_cap,
+                include_published_at=plan.include_published_at,
+                dedupe_by_urn=plan.include_published_at,
+                until_date=plan.until_date,
+                dom_cap=(
+                    plan.reference_cap
+                    if plan.reference_cap is not None
+                    else (
+                        (15 if section_name == "search_results" else 12)
+                        if plan.until_date is not None
+                        else None
+                    )
+                ),
             )
-        if wheel_error is not None:
-            return ExtractedSection(
-                text=cleaned, references=references, error=wheel_error
+        if deep_metadata is not None:
+            deep_metadata.update(post_reference_stats(references))
+        error = deep_error or wheel_error
+        if error is None and not settled:
+            error = unsettled_page_section_error(_SETTLE_CAP)
+        return ExtractedSection(
+            text=cleaned, references=references, error=error, metadata=deep_metadata
+        )
+
+    async def _move_mouse_to_visible_main(self) -> None:
+        """Position the pointer inside the visible portion of `<main>`."""
+        page = self._session.page
+        viewport = page.viewport_size
+        if viewport is None:
+            viewport = await self._session.run_on_linkedin(
+                "() => ({width: innerWidth, height: innerHeight})"
             )
-        if not settled:
-            return ExtractedSection(
-                text=cleaned,
-                references=references,
-                error=unsettled_page_section_error(_SETTLE_CAP),
+        vp_width = float(viewport["width"])
+        vp_height = float(viewport["height"])
+        try:
+            box = await page.locator("main").first.bounding_box(timeout=2000)
+        except OffLinkedInLandingError:
+            raise
+        except Exception:
+            box = None
+        if box is not None:
+            left = max(float(box["x"]), 0.0)
+            top = max(float(box["y"]), 0.0)
+            right = min(float(box["x"]) + float(box["width"]), vp_width)
+            bottom = min(float(box["y"]) + float(box["height"]), vp_height)
+            if right > left and bottom > top:
+                await page.mouse.move((left + right) / 2, (top + bottom) / 2)
+                return
+        await page.mouse.move(vp_width / 2, vp_height / 2)
+
+    async def _deep_scroll(
+        self, plan: CapturePlan, permalink_capture: _PermalinkResponseListener | None
+    ) -> tuple[dict[str, Any], dict[str, str] | None]:
+        """Wheel the main list until it stops growing or reaches a plan limit."""
+        page = self._session.page
+        refused_before = throttled_count()
+        last_length = await self._session.run_on_linkedin(_WHEEL_LOAD_TEXT_LENGTH)
+        await self._move_mouse_to_visible_main()
+
+        post_ids: set[int | str] = set()
+        eligible_post_ids: set[int | str] = set()
+        dates: list[str] = []
+        paths_checked = 0
+
+        def remember_posts() -> None:
+            nonlocal paths_checked
+            if permalink_capture is None:
+                return
+            paths = permalink_capture.snapshot_paths()
+            for path in paths[paths_checked:]:
+                post_id = extract_post_urn_id(path) or path
+                if post_id not in post_ids:
+                    post_ids.add(post_id)
+                    published = decode_post_urn_timestamp(path)
+                    date_str = published.strftime("%Y-%m-%d") if published else None
+                    if date_str is not None:
+                        dates.append(date_str)
+                    if (
+                        plan.until_date is None
+                        or date_str is None
+                        or date_str <= plan.until_date
+                    ):
+                        eligible_post_ids.add(post_id)
+            paths_checked = len(paths)
+
+        def remaining_scroll_budget() -> float | None:
+            if plan.deadline is None:
+                return None
+            return (
+                plan.deadline - self._session.monotonic() - _DEEP_SCROLL_EXTRACT_RESERVE
             )
-        return ExtractedSection(text=cleaned, references=references)
+
+        rounds = (
+            plan.max_scrolls
+            if plan.max_scrolls is not None
+            else _DEEP_SCROLL_DEFAULT_ROUNDS
+        )
+        dates_checked = 2  # The first two dated posts may be pinned or featured.
+        stale = older_streak = scrolls_done = 0
+        reason = "max_scrolls"
+        error = None
+
+        def check_since_date() -> bool:
+            nonlocal older_streak, dates_checked
+            if plan.since_date is None:
+                return False
+            for date in dates[dates_checked:]:
+                older_streak = older_streak + 1 if date < plan.since_date else 0
+                if older_streak == 3:
+                    return True
+            dates_checked = max(dates_checked, len(dates))
+            return False
+
+        # Inspect initial document payloads before wheeling or clicking.
+        if permalink_capture is not None:
+            rem = remaining_scroll_budget()
+            initial_drain = 1.0 if rem is None else max(0.0, min(1.0, rem))
+            if initial_drain > 0:
+                await permalink_capture.drain_ready(timeout=initial_drain)
+            remember_posts()
+        last_count = permalink_capture.captured_count() if permalink_capture else 0
+
+        if plan.max_posts is not None and len(eligible_post_ids) >= plan.max_posts:
+            reason = "max_posts"
+            rounds = 0
+        elif check_since_date():
+            reason = "since_date_reached"
+            rounds = 0
+
+        for _ in range(rounds):
+            rem = remaining_scroll_budget()
+            if rem is not None and rem <= 0:
+                reason = "time_budget"
+                break
+
+            raise_if_off_linkedin(page.url)
+            await page.mouse.wheel(0, _WHEEL_LOAD_DELTA)
+            scrolls_done += 1
+            rem = remaining_scroll_budget()
+            pause = (
+                _WHEEL_LOAD_PAUSE
+                if rem is None
+                else max(0.0, min(_WHEEL_LOAD_PAUSE, rem))
+            )
+            if pause > 0:
+                await self._session.delay(pause)
+            if permalink_capture is not None:
+                rem = remaining_scroll_budget()
+                drain_t = 1.0 if rem is None else max(0.0, min(1.0, rem))
+                if drain_t > 0:
+                    await permalink_capture.drain_ready(timeout=drain_t)
+
+            rem = remaining_scroll_budget()
+            can_click = rem is None or rem > 1.5
+            click_deadline = (
+                None
+                if plan.deadline is None
+                else plan.deadline - _DEEP_SCROLL_EXTRACT_RESERVE - 1.0
+            )
+            if (
+                can_click
+                and throttled_count() == refused_before
+                and await self._click_deep_scroll_more(deadline=click_deadline)
+            ):
+                rem = remaining_scroll_budget()
+                click_pause = 1.0 if rem is None else max(0.0, min(1.0, rem))
+                if click_pause > 0:
+                    await self._session.delay(click_pause)
+                if permalink_capture is not None:
+                    rem = remaining_scroll_budget()
+                    drain_t = 1.0 if rem is None else max(0.0, min(1.0, rem))
+                    if drain_t > 0:
+                        await permalink_capture.drain_ready(timeout=drain_t)
+
+            count = permalink_capture.captured_count() if permalink_capture else 0
+            length = await self._session.run_on_linkedin(_WHEEL_LOAD_TEXT_LENGTH)
+            if throttled_count() > refused_before:
+                reason = "rate_limited"
+                error = list_incomplete_section_error(
+                    "LinkedIn throttled a request while the list loaded. "
+                    + (throttle_evidence() or "")
+                )
+                break
+
+            if count > paths_checked:
+                remember_posts()
+            if plan.max_posts is not None and len(eligible_post_ids) >= plan.max_posts:
+                reason = "max_posts"
+                break
+            if check_since_date():
+                reason = "since_date_reached"
+                break
+
+            stale = stale + 1 if count <= last_count and length <= last_length else 0
+            if stale >= _WHEEL_LOAD_MAX_STALE:
+                reason = "complete"
+                break
+            last_count, last_length = count, length
+
+        remember_posts()
+        return (
+            {
+                "scrolls_done": scrolls_done,
+                "posts_found": len(post_ids),
+                "oldest_date": min(dates, default=None),
+                "newest_date": max(dates, default=None),
+                "reason": reason,
+                "throttled": reason == "rate_limited",
+            },
+            error,
+        )
+
+    async def _click_deep_scroll_more(self, *, deadline: float | None = None) -> bool:
+        """Click the first visible list expansion button outside a post card."""
+        page = self._session.page
+        raise_if_off_linkedin(page.url)
+        buttons = page.locator("main button").filter(
+            has_text=self._detail_text.expansion_button_pattern
+        )
+
+        def step_timeout_ms() -> int | None:
+            if deadline is None:
+                return 2000
+            left_ms = int((deadline - self._session.monotonic()) * 1000)
+            return None if left_ms < 150 else min(2000, left_ms)
+
+        try:
+            total = await buttons.count()
+            for index in range(total):
+                timeout_ms = step_timeout_ms()
+                if timeout_ms is None:
+                    return False
+                candidate = buttons.nth(index)
+                if not await candidate.is_visible():
+                    continue
+                async with linkedin_element(candidate, timeout=timeout_ms) as target:
+                    if await target.evaluate(_DEEP_SCROLL_IN_CARD) is True:
+                        continue
+                    timeout_ms = step_timeout_ms()
+                    if timeout_ms is None:
+                        return False
+                    await target.scroll_into_view_if_needed(timeout=timeout_ms)
+                    timeout_ms = step_timeout_ms()
+                    if timeout_ms is None:
+                        return False
+                    await target.click(timeout=timeout_ms)
+                return True
+        except OffLinkedInLandingError:
+            raise
+        except Exception:
+            logger.debug("Could not click the list expansion button", exc_info=True)
+        return False
 
     async def _wheel_load(self, max_scrolls: int | None) -> dict[str, str] | None:
         """Wheel over the page until the text in ``<main>`` stops growing.

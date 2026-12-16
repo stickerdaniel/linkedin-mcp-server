@@ -206,6 +206,11 @@ class ScriptedLocator:
     async def focus(self) -> None:
         await self._operation("focus")
 
+    async def bounding_box(
+        self, *, timeout: float | None = None
+    ) -> dict[str, float] | None:
+        return await self._operation("bounding_box", timeout_ms=timeout)
+
     async def element_handle(self, *, timeout: float | None = None) -> ScriptedHandle:
         """The one element this locator resolves to, as an element handle.
 
@@ -730,6 +735,7 @@ def semantic_program_id(program: str) -> str:
         ("lines.includes(heading)", "job_description_ready"),
         ("premium/", "premium_dialog_text"),
         ('main a[href*="/in/"]', "sidebar_expanded_profiles"),
+        ("el.closest('[role=\"listitem\"], article')", "deep_scroll_in_card"),
     )
     for marker, operation in checks:
         if marker in compact:

@@ -81,7 +81,7 @@ Give your AI agents access to LinkedIn through your own browser session. Read pr
 | `send_message` | Message a profile after confirmation. Threads use `reply_to_conversation`. |
 | `reply_to_conversation` | Reply inside an existing thread or InMail by thread ID. Sends after confirmation. |
 | `get_company_profile` | Read company information, with optional sections for posts and open jobs. |
-| `get_company_posts` | Read recent posts from a company's feed, with links to the original posts. |
+| `get_company_posts` | Read company posts with optional date bounds and post links. |
 | `search_companies` | Find companies by keyword and return links to their LinkedIn profiles. |
 | `get_company_employees` | Find company employees, optionally filtered by name, title, or skill. |
 | `search_jobs` | Find job postings by keyword and location, with job IDs; can dismiss known ones. |
@@ -96,7 +96,8 @@ Give your AI agents access to LinkedIn through your own browser session. Read pr
 | `get_easy_apply_form` | Read an Easy Apply form's fields, options and prefilled values. Never submits. |
 | `submit_easy_apply` | Answer an Easy Apply form by label and send it. Every run saves the answers. |
 | `get_feed` | Read recent posts from your home feed, with links to the original posts. |
-| `search_posts` | Search posts by keyword, optionally filtered by recency or content type. |
+| `get_person_posts` | Read a person's posts, comments, or reactions, with date bounds. |
+| `search_posts` | Search posts by keyword, recency, type, author, or date bounds. |
 | `get_session_status` | Check your saved login and browser state without opening a browser. |
 | `close_session` | Close the shared browser session without deleting your saved login. |
 | `open_login` | Docker: show the LinkedIn sign-in inside the chat, in clients that show MCP Apps. |

@@ -21,6 +21,7 @@ from linkedin_mcp_server.linkedin.capture import (
 from linkedin_mcp_server.linkedin.company import CompanyReader
 from linkedin_mcp_server.linkedin.content import PageContentReader
 from linkedin_mcp_server.linkedin.contracts import (
+    FilterValidationError,
     RATE_LIMITED_SECTION_TEXT,
     ExtractedSection,
 )
@@ -766,6 +767,117 @@ class TestSearchCompanies:
 
         assert result["sections"] == {}
         assert result["section_errors"] == {"search_results": error}
+
+
+class TestGetCompanyPosts:
+    async def test_date_bounds_control_capture_and_filter_dated_post_links(
+        self, mock_page
+    ):
+        reader = _reader(mock_page)
+        newer: Reference = {
+            "kind": "feed_post",
+            "url": "/posts/newer",
+            "published_at": "2025-01-01T00:00:00Z",
+        }
+        inclusive: Reference = {
+            "kind": "feed_post",
+            "url": "/posts/inclusive",
+            "published_at": "2024-12-31T23:59:59Z",
+        }
+        undated: Reference = {"kind": "feed_post", "url": "/posts/undated"}
+        company: Reference = {"kind": "company", "url": "/company/testco/"}
+        pagination = {
+            "scrolls_done": 12,
+            "posts_found": 3,
+            "oldest_date": "2024-12-31",
+            "newest_date": "2025-01-01",
+            "reason": "since_date_reached",
+        }
+        with (
+            patch.object(
+                reader._capture,
+                "capture",
+                return_value=ExtractedSection(
+                    "Loaded posts",
+                    [newer, inclusive, undated, company],
+                    metadata={**pagination, "throttled": False},
+                ),
+            ) as capture,
+            patch.object(PageSession, "monotonic", return_value=10.0),
+        ):
+            result = await reader.get_company_posts(
+                "https://de.linkedin.com/company/testco/about/",
+                max_posts=40,
+                since_date="2024-12-01",
+                until_date="2024-12-31",
+                tool_timeout=20.0,
+            )
+
+        url = "https://www.linkedin.com/company/testco/posts/"
+        capture.assert_awaited_once_with(
+            url,
+            "posts",
+            CapturePlan(
+                CaptureMode.ACTIVITY
+                | CaptureMode.POST_PERMALINKS
+                | CaptureMode.DEEP_SCROLL,
+                max_scrolls=30,
+                permalink_cap=200,
+                include_published_at=True,
+                max_posts=40,
+                since_date="2024-12-01",
+                until_date="2024-12-31",
+                deadline=27.0,
+            ),
+        )
+        assert result == {
+            "url": url,
+            "sections": {"posts": "Loaded posts"},
+            "references": {"posts": [inclusive, undated, company]},
+            "pagination": {
+                **pagination,
+                "posts_found": 2,
+                "oldest_date": "2024-12-31",
+                "newest_date": "2024-12-31",
+            },
+        }
+
+    async def test_deep_scroll_throttle_keeps_posts_and_omits_pagination(
+        self, mock_page
+    ):
+        reader = _reader(mock_page)
+        error = {"error_type": "list_incomplete", "error_message": "LinkedIn throttled"}
+        post: Reference = {"kind": "feed_post", "url": "/posts/loaded"}
+        with patch.object(
+            reader._capture,
+            "capture",
+            return_value=ExtractedSection(
+                "Loaded posts",
+                [post],
+                error=error,
+                metadata={"throttled": True},
+            ),
+        ) as capture:
+            result = await reader.get_company_posts("testco", max_scrolls=42)
+
+        assert capture.call_args.args[2].max_scrolls == 42
+        assert capture.call_args.args[2].permalink_cap == 200
+        assert result["sections"] == {"posts": "Loaded posts"}
+        assert result["references"] == {"posts": [post]}
+        assert result["section_errors"] == {"posts": error}
+        assert "pagination" not in result
+
+    async def test_invalid_date_range_skips_capture(self, mock_page):
+        reader = _reader(mock_page)
+        with patch.object(
+            reader._capture, "capture", new_callable=AsyncMock
+        ) as capture:
+            with pytest.raises(FilterValidationError, match="since_date"):
+                await reader.get_company_posts(
+                    "testco", since_date="2025-01-01", until_date="2024-12-31"
+                )
+
+        capture.assert_not_awaited()
 
 
 def test_the_real_section_table_is_the_one_the_walk_orders_by():

@@ -66,6 +66,7 @@ _COMMON_ALLOWED = {
     "listener.add",
     "listener.emit",
     "listener.remove",
+    "locator.bounding_box",
     "locator.click",
     "locator.count",
     "locator.create",
@@ -1063,6 +1064,26 @@ async def _single_capture_facade_scenario(method: str) -> dict[str, Any]:
     # facades accept any text.
     text = "About the job\nResult content" if method == "read_job" else "Result content"
     page = _page(recorder).script("evaluate:root_content", _root(text))
+    if method in {
+        "get_company_posts",
+        "get_person_posts",
+        "search_posts",
+    }:
+        page.declare_locator("main", "main_region")
+        page.declare_derived("main_region", "first", "main_region.first")
+        page.script(
+            "main_region.first.bounding_box",
+            {"x": 0.0, "y": 0.0, "width": 1000.0, "height": 700.0},
+        )
+        page.declare_locator("main button", "show_more")
+        page.declare_derived(
+            "show_more",
+            "filter:^Show (more|all)\\b/re.IGNORECASE|re.UNICODE",
+            "show_more.filtered",
+        )
+        # 3 stale wheel rounds end deep scroll cleanly without hitting max_scrolls.
+        page.script("evaluate:wheel_load_text_length", 100, 100, 100, 100)
+        page.script("show_more.filtered.count", 0, 0, 0)
     extractor = _extractor(page)
     arguments: dict[str, Any]
     async with boundaries(recorder, clock):
@@ -1070,6 +1091,12 @@ async def _single_capture_facade_scenario(method: str) -> dict[str, Any]:
             if method == "get_company_employees":
                 arguments = {"company_name": "analytical-engine", "keywords": "math"}
                 result = await extractor.get_company_employees(**arguments)
+            elif method == "get_company_posts":
+                arguments = {"company_name": "analytical-engine"}
+                result = await extractor.get_company_posts(**arguments)
+            elif method == "get_person_posts":
+                arguments = {"username": "ada-lovelace"}
+                result = await extractor.get_person_posts(**arguments)
             elif method == "read_job":
                 arguments = {"job_id": "123"}
                 result = await extractor.read_job(**arguments)
@@ -1437,13 +1464,14 @@ TOOL_FACADE_METHODS = {
     "dismiss_job",
     "extract_feed",
     "save_job",
-    "extract_page",
     "get_company_employees",
+    "get_company_posts",
     "get_conversation",
     "get_easy_apply_form",
     "get_inbox",
     "get_job_apply_url",
     "get_my_profile",
+    "get_person_posts",
     "get_saved_jobs",
     "get_sidebar_profiles",
     "archive_job",
@@ -1461,7 +1489,7 @@ TOOL_FACADE_METHODS = {
     "send_message",
     "reply_to_conversation",
 }
-COMPATIBILITY_METHODS = {"get_page_text", "click_button_by_text"}
+COMPATIBILITY_METHODS = {"click_button_by_text", "extract_page", "get_page_text"}
 
 
 async def build_policy_traces() -> dict[str, dict[str, Any]]:
@@ -1537,6 +1565,10 @@ async def build_policy_traces() -> dict[str, dict[str, Any]]:
         "company-employees.json": await _single_capture_facade_scenario(
             "get_company_employees"
         ),
+        "company-posts.json": await _single_capture_facade_scenario(
+            "get_company_posts"
+        ),
+        "person-posts.json": await _single_capture_facade_scenario("get_person_posts"),
         "read-job.json": await _single_capture_facade_scenario("read_job"),
         "read-job-error.json": await _single_capture_error_scenario(),
         "read-job-description-missing.json": await _description_missing_scenario(),

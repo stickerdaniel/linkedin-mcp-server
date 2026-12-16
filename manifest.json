@@ -70,7 +70,7 @@
     },
     {
       "name": "get_company_posts",
-      "description": "Get recent posts from a company's LinkedIn feed"
+      "description": "Read company posts with optional date bounds and post limits. Post links include publication times when available."
     },
     {
       "name": "search_companies",
@@ -153,8 +153,12 @@
       "description": "Get recent posts from the authenticated user's LinkedIn home feed"
     },
     {
+      "name": "get_person_posts",
+      "description": "Read a person's posts, comments, or reactions with optional date bounds and post limits."
+    },
+    {
       "name": "search_posts",
-      "description": "Search LinkedIn posts/content globally by keyword (the 'Posts' tab) with an optional recency filter (past-24h/past-week/past-month) and content-type filter (e.g. documents); returns unordered candidate permalinks in references"
+      "description": "Search LinkedIn posts by keyword, recency, content type, author, or date bounds; returns unordered candidate permalinks in references"
     },
     {
       "name": "get_session_status",

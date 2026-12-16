@@ -5,10 +5,13 @@ from __future__ import annotations
 from contextlib import contextmanager
 from dataclasses import FrozenInstanceError
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import ast
 import asyncio
+from collections.abc import Iterable, Sequence
+from datetime import UTC, datetime
 import logging
 import re
 
@@ -1564,6 +1567,49 @@ class TestPostPermalinkCapture:
         )
         assert "Failed to remove permalink response listener" not in caplog.text
 
+    async def test_response_arrival_and_drain_release_completed_tasks(self, mock_page):
+        listener = capture_module._PermalinkResponseListener(mock_page)
+        listener.install()
+        first = self._response(body=b'"urn:li:activity:7505583248597512192"')
+        second = self._response(body=b'"urn:li:activity:7600000000000000000"')
+
+        listener._handle_response(first)
+        await asyncio.wait(listener._pending)
+        listener._handle_response(second)
+
+        assert len(listener._pending) == 1
+        assert not listener._pending[0].done()
+        await listener.drain_ready()
+
+        assert listener._pending == []
+        assert listener.captured_count() == 2
+        assert listener.snapshot_paths() == [
+            "/feed/update/urn:li:activity:7505583248597512192/",
+            "/feed/update/urn:li:activity:7600000000000000000/",
+        ]
+
+    async def test_drain_ready_retrieves_exceptions(self, mock_page, monkeypatch):
+        listener = capture_module._PermalinkResponseListener(mock_page)
+        listener.install()
+        reports = []
+        loop = asyncio.get_running_loop()
+
+        def bad_payload(_text, *, preserve_order=False):
+            raise ValueError("bad payload")
+
+        monkeypatch.setattr(capture_module, "permalink_paths_from_payload", bad_payload)
+        old_handler = loop.get_exception_handler()
+        loop.set_exception_handler(lambda _loop, context: reports.append(context))
+        try:
+            listener._handle_response(self._response(body=b"payload"))
+            await listener.drain_ready()
+            await asyncio.sleep(0)
+        finally:
+            loop.set_exception_handler(old_handler)
+
+        assert listener._pending == []
+        assert reports == []
+
 
 class TestExtractOverlay:
     """Tests for the dialog read behind /overlay/contact-info/."""
@@ -2499,6 +2545,380 @@ class TestWheelLoad:
         wheel_load.assert_awaited_once_with(None)
         assert result.text == "Skills\nPython"
         assert result.error == wheel_error
+
+
+@pytest.mark.parametrize("deadline", [None, 100.0])
+async def test_navigation_receives_only_an_explicit_deadline(mock_page, deadline):
+    capture = _capture(mock_page)
+    url = mock_page.url
+    with (
+        patch.object(
+            capture._navigator, "_navigate_to_page", new_callable=AsyncMock
+        ) as navigate,
+        patch.object(capture, "_extract_loaded_section", new_callable=AsyncMock),
+    ):
+        await capture._capture_once(url, "posts", CapturePlan(deadline=deadline))
+
+    expected = call(url) if deadline is None else call(url, deadline=deadline)
+    assert navigate.await_args_list == [expected]
+
+
+def _dated_post(date: str, *, slug: bool = False) -> str:
+    timestamp = datetime.fromisoformat(date).replace(tzinfo=UTC).timestamp()
+    post_id = int(timestamp * 1000) << 22
+    if slug:
+        return f"https://www.linkedin.com/posts/example-activity-{post_id}-test"
+    return f"urn:li:activity:{post_id}"
+
+
+def _wheel_batches(page, lengths, batches: Iterable[Sequence[str]] = ()):
+    page.evaluate = AsyncMock(side_effect=lengths)
+    page.viewport_size = {"width": 1000, "height": 800}
+    page.locator.return_value.bounding_box = AsyncMock(
+        return_value={"x": 10, "y": 20, "width": 600, "height": 200}
+    )
+    payloads = iter(batches)
+
+    async def wheel(_delta_x, _delta_y):
+        paths = next(payloads, ())
+        if paths:
+            response = SimpleNamespace(
+                url=(
+                    "https://www.linkedin.com/flagship-web/rsc-action/actions/pagination"
+                ),
+                headers={"content-type": "application/octet-stream"},
+                body=AsyncMock(return_value=" ".join(paths).encode()),
+            )
+            for handler in page.listeners.get("response", []):
+                handler(response)
+
+    page.mouse = MagicMock(move=AsyncMock(), wheel=AsyncMock(side_effect=wheel))
+    return _capture(page)
+
+
+class TestDeepScroll:
+    @pytest.fixture(autouse=True)
+    def no_waits(self, monkeypatch):
+        monkeypatch.setattr(PageSession, "delay", AsyncMock())
+
+    @staticmethod
+    async def _run(capture, plan):
+        listener = capture_module._PermalinkResponseListener(capture._session.page)
+        listener.install()
+        try:
+            return await capture._deep_scroll(plan, listener)
+        finally:
+            listener.remove()
+            await listener.drain()
+
+    async def test_both_text_and_permalink_growth_reset_staleness(self, mock_page):
+        capture = _wheel_batches(
+            mock_page,
+            [100, 100, 120, 120, 120, 120, 120, 120],
+            [(), (), (), (_dated_post("2020-01-01"),)],
+        )
+
+        metadata, error = await self._run(capture, CapturePlan(CaptureMode.DEEP_SCROLL))
+
+        assert error is None
+        assert metadata == {
+            "scrolls_done": 7,
+            "posts_found": 1,
+            "oldest_date": "2020-01-01",
+            "newest_date": "2020-01-01",
+            "reason": "complete",
+            "throttled": False,
+        }
+        mock_page.mouse.move.assert_awaited_once_with(310, 120)
+        assert mock_page.mouse.wheel.await_args_list == [call(0, 2000)] * 7
+
+    @pytest.mark.parametrize(("max_scrolls", "expected_rounds"), [(None, 15), (2, 2)])
+    async def test_max_scrolls_caps_a_growing_list(
+        self, mock_page, max_scrolls, expected_rounds
+    ):
+        capture = _wheel_batches(mock_page, range(100, 130))
+        main = mock_page.locator.return_value
+        main.bounding_box.side_effect = RuntimeError("detached")
+
+        metadata, error = await capture._deep_scroll(
+            CapturePlan(CaptureMode.DEEP_SCROLL, max_scrolls=max_scrolls), None
+        )
+
+        assert error is None
+        assert metadata["reason"] == "max_scrolls"
+        assert metadata["scrolls_done"] == expected_rounds
+        assert mock_page.mouse.wheel.await_count == expected_rounds
+        assert metadata["oldest_date"] is metadata["newest_date"] is None
+        mock_page.mouse.move.assert_awaited_once_with(500, 400)
+
+    async def test_max_posts_counts_two_forms_of_a_post_once(self, mock_page):
+        date = "2020-01-01"
+        capture = _wheel_batches(
+            mock_page,
+            [100, 100, 100],
+            [
+                (_dated_post(date), _dated_post(date, slug=True)),
+                (_dated_post("2020-02-01"),),
+            ],
+        )
+
+        metadata, error = await self._run(
+            capture, CapturePlan(CaptureMode.DEEP_SCROLL, max_posts=2)
+        )
+
+        assert error is None
+        assert metadata["reason"] == "max_posts"
+        assert metadata["posts_found"] == 2
+        assert mock_page.mouse.wheel.await_count == 2
+
+    async def test_since_date_requires_three_older_posts_after_pins(self, mock_page):
+        cutoff = "2020-06-01"
+        old = "2020-04-01"
+        batches = [
+            (_dated_post("2020-01-01"),),
+            (_dated_post("2020-02-01"),),
+            (_dated_post("2020-03-01"),),
+            (_dated_post("2020-07-01"),),
+            (_dated_post(old), _dated_post(old, slug=True)),
+            (_dated_post("2020-05-01"),),
+            (_dated_post(cutoff),),
+            (_dated_post("2019-01-01"),),
+            (_dated_post("2019-02-01"),),
+            (_dated_post("2019-03-01"),),
+        ]
+        capture = _wheel_batches(mock_page, [100] * 11, batches)
+
+        metadata, error = await self._run(
+            capture, CapturePlan(CaptureMode.DEEP_SCROLL, since_date=cutoff)
+        )
+
+        assert error is None
+        assert metadata == {
+            "scrolls_done": 10,
+            "posts_found": 10,
+            "oldest_date": "2019-01-01",
+            "newest_date": "2020-07-01",
+            "reason": "since_date_reached",
+            "throttled": False,
+        }
+
+    async def test_time_budget_keeps_eight_seconds(self, mock_page, monkeypatch):
+        capture = _wheel_batches(mock_page, [100, 120])
+        now = iter([100.0, 100.5, 102.0, 103.5, 103.5, 103.5])
+        monkeypatch.setattr(
+            PageSession, "monotonic", MagicMock(side_effect=lambda: next(now, 103.5))
+        )
+
+        metadata, error = await capture._deep_scroll(
+            CapturePlan(CaptureMode.DEEP_SCROLL, deadline=111.0), None
+        )
+
+        assert error is None
+        assert metadata["reason"] == "time_budget"
+        assert metadata["scrolls_done"] == mock_page.mouse.wheel.await_count == 1
+
+    async def test_tall_main_box_clips_wheel_target_into_viewport(self, mock_page):
+        capture = _wheel_batches(mock_page, [100, 100, 100, 100])
+        mock_page.viewport_size = {"width": 1000, "height": 700}
+        mock_page.locator.return_value.bounding_box = AsyncMock(
+            return_value={"x": 0, "y": 0, "width": 800, "height": 2000}
+        )
+
+        await capture._deep_scroll(CapturePlan(CaptureMode.DEEP_SCROLL), None)
+
+        mock_page.mouse.move.assert_awaited_once_with(400.0, 350.0)
+
+    async def test_initial_payload_satisfying_max_posts_skips_wheeling(self, mock_page):
+        capture = _wheel_batches(mock_page, [100])
+        listener = capture_module._PermalinkResponseListener(
+            mock_page, preserve_order=True
+        )
+        listener.install()
+        response = SimpleNamespace(
+            url="https://www.linkedin.com/in/ada/recent-activity/all/",
+            headers={"content-type": "text/html"},
+            body=AsyncMock(return_value=_dated_post("2025-01-01").encode()),
+        )
+        for handler in mock_page.listeners.get("response", []):
+            handler(response)
+        try:
+            metadata, error = await capture._deep_scroll(
+                CapturePlan(CaptureMode.DEEP_SCROLL, max_posts=1), listener
+            )
+        finally:
+            listener.remove()
+            await listener.drain()
+
+        assert error is None
+        assert metadata["reason"] == "max_posts"
+        assert metadata["scrolls_done"] == 0
+        assert metadata["posts_found"] == 1
+        mock_page.mouse.wheel.assert_not_awaited()
+
+    @pytest.mark.parametrize(
+        ("until", "cap", "returned_dates"),
+        [
+            ("2020-02-01", 50, ["2020-02-01", "2020-01-01"]),
+            (None, 1, ["2020-03-01"]),
+            ("2020-02-01", 1, ["2020-02-01"]),
+        ],
+    )
+    async def test_pagination_describes_the_returned_post_references(
+        self, mock_page, until, cap, returned_dates
+    ):
+        batch = (
+            _dated_post("2020-03-01"),
+            _dated_post("2020-02-01", slug=True),
+            _dated_post("2020-02-01"),
+            _dated_post("2020-01-01"),
+        )
+        capture = _wheel_batches(mock_page, [100, 200], [batch])
+        with (
+            patch.object(PageSession, "check_rate_limit", new_callable=AsyncMock),
+            patch.object(PageSession, "dismiss_modal", new_callable=AsyncMock),
+            patch.object(
+                capture._navigator, "_navigate_to_page", new_callable=AsyncMock
+            ),
+            patch.object(
+                capture._content,
+                "_extract_root_content",
+                return_value={
+                    "text": "Loaded posts",
+                    "references": [
+                        _raw_anchor("https://www.linkedin.com/in/ada/", "Ada")
+                    ],
+                },
+            ),
+        ):
+            result = await capture.capture(
+                mock_page.url,
+                "posts",
+                CapturePlan(
+                    CaptureMode.DEEP_SCROLL | CaptureMode.POST_PERMALINKS,
+                    max_scrolls=1,
+                    permalink_cap=cap,
+                    until_date=until,
+                    include_published_at=True,
+                ),
+            )
+
+        assert [ref["kind"] for ref in result.references] == [
+            "person",
+            *(["feed_post"] * len(returned_dates)),
+        ]
+        assert [
+            ref["published_at"][:10]
+            for ref in result.references
+            if ref["kind"] == "feed_post"
+        ] == returned_dates
+        assert result.metadata == {
+            "scrolls_done": 1,
+            "posts_found": len(returned_dates),
+            "oldest_date": min(returned_dates),
+            "newest_date": max(returned_dates),
+            "reason": "max_scrolls",
+            "throttled": False,
+        }
+
+    async def test_max_posts_ignores_posts_newer_than_until_date(self, mock_page):
+        batches = [
+            (_dated_post("2020-05-01"), _dated_post("2020-04-01")),
+            (_dated_post("2020-03-01"), _dated_post("2020-02-01")),
+        ]
+        capture = _wheel_batches(mock_page, [100, 200, 300], batches)
+        with (
+            patch.object(PageSession, "check_rate_limit", new_callable=AsyncMock),
+            patch.object(PageSession, "dismiss_modal", new_callable=AsyncMock),
+            patch.object(
+                capture._navigator, "_navigate_to_page", new_callable=AsyncMock
+            ),
+            patch.object(
+                capture._content,
+                "_extract_root_content",
+                return_value={"text": "Loaded posts", "references": []},
+            ),
+        ):
+            result = await capture.capture(
+                mock_page.url,
+                "posts",
+                CapturePlan(
+                    CaptureMode.DEEP_SCROLL | CaptureMode.POST_PERMALINKS,
+                    max_scrolls=5,
+                    max_posts=2,
+                    until_date="2020-03-31",
+                    include_published_at=True,
+                ),
+            )
+
+        assert [ref["published_at"][:10] for ref in result.references] == [
+            "2020-03-01",
+            "2020-02-01",
+        ]
+        assert result.metadata == {
+            "scrolls_done": 2,
+            "posts_found": 2,
+            "oldest_date": "2020-02-01",
+            "newest_date": "2020-03-01",
+            "reason": "max_posts",
+            "throttled": False,
+        }
+
+    async def test_throttle_keeps_partial_results(self, mock_page, monkeypatch):
+        post = _dated_post("2020-01-01")
+        batches = [(post, _dated_post("2020-02-01"))]
+        capture = _wheel_batches(mock_page, [100, 200], batches)
+        monkeypatch.setattr(
+            capture_module, "throttled_count", lambda: mock_page.mouse.wheel.await_count
+        )
+        monkeypatch.setattr(capture_module, "throttle_evidence", lambda: "HTTP 429.")
+        monkeypatch.setattr(PageSession, "check_rate_limit", AsyncMock())
+        monkeypatch.setattr(PageSession, "dismiss_modal", AsyncMock())
+        scroll_body = AsyncMock()
+        monkeypatch.setattr(PageSession, "scroll_body", scroll_body)
+        monkeypatch.setattr(capture._navigator, "_navigate_to_page", AsyncMock())
+        monkeypatch.setattr(
+            capture._content,
+            "_extract_root_content",
+            AsyncMock(
+                return_value={
+                    "text": "A post that loaded before the refusal.",
+                    "references": [
+                        _raw_anchor("https://www.linkedin.com/in/ada/", "Ada"),
+                        _raw_anchor("https://www.linkedin.com/in/grace/", "Grace"),
+                    ],
+                }
+            ),
+        )
+
+        result = await capture.capture(
+            mock_page.url,
+            "posts",
+            CapturePlan(
+                CaptureMode.DEEP_SCROLL | CaptureMode.POST_PERMALINKS,
+                permalink_cap=1,
+                include_published_at=True,
+                reference_cap=1,
+            ),
+        )
+
+        scroll_body.assert_not_awaited()
+        assert result.text == "A post that loaded before the refusal."
+        assert result.error is not None
+        assert result.error["error_type"] == "list_incomplete"
+        assert "HTTP 429" in result.error["error_message"]
+        assert result.metadata == {
+            "scrolls_done": 1,
+            "posts_found": 1,
+            "oldest_date": "2020-01-01",
+            "newest_date": "2020-01-01",
+            "reason": "rate_limited",
+            "throttled": True,
+        }
+        assert [ref["url"] for ref in result.references] == [
+            "/in/ada/",
+            f"/feed/update/{post}/",
+        ]
+        assert result.references[1]["published_at"] == "2020-01-01T00:00:00Z"
 
 
 class TestSettleResult:

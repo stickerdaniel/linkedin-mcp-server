@@ -48,7 +48,7 @@ from .support.policy_trace import ScriptedPage, TraceRecorder
 TOOL_DELEGATES = {
     "connect_with_person": "connect_with_person",
     "get_company_employees": "get_company_employees",
-    "get_company_posts": "extract_page",
+    "get_company_posts": "get_company_posts",
     "get_company_profile": "read_company",
     "get_conversation": "get_conversation",
     "get_feed": "extract_feed",
@@ -57,6 +57,7 @@ TOOL_DELEGATES = {
     "get_easy_apply_form": "get_easy_apply_form",
     "get_job_details": "read_job",
     "get_my_profile": "get_my_profile",
+    "get_person_posts": "get_person_posts",
     "get_person_profile": "read_person",
     "get_saved_jobs": "get_saved_jobs",
     "save_job": "save_job",
@@ -144,9 +145,13 @@ async def test_company_posts_delegate_matches_registered_tool_consumer():
     tool = await create_mcp_server().get_tool("get_company_posts")
     assert isinstance(tool, FunctionTool)
     extractor = SimpleNamespace(
-        extract_page=AsyncMock(
-            return_value=SimpleNamespace(text="posts", references=[], error=None)
+        get_company_posts=AsyncMock(
+            return_value={
+                "url": "https://www.linkedin.com/company/example/posts/",
+                "sections": {"posts": "posts"},
+            }
         ),
+        extract_page=AsyncMock(),
         read_company=AsyncMock(),
     )
     context = SimpleNamespace(report_progress=AsyncMock())
@@ -159,11 +164,15 @@ async def test_company_posts_delegate_matches_registered_tool_consumer():
 
     delegate = getattr(extractor, TOOL_DELEGATES["get_company_posts"])
     delegate.assert_awaited_once()
-    extractor.extract_page.assert_awaited_once_with(
-        "https://www.linkedin.com/company/example/posts/",
-        section_name="posts",
+    extractor.get_company_posts.assert_awaited_once_with(
+        "example",
+        max_posts=None,
         max_scrolls=None,
+        since_date=None,
+        until_date=None,
+        tool_timeout=pytest.approx(180.0, abs=5.0),
     )
+    extractor.extract_page.assert_not_awaited()
     extractor.read_company.assert_not_awaited()
 
 

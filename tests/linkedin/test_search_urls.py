@@ -13,7 +13,11 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 
-from linkedin_mcp_server.linkedin.contracts import FilterValidationError
+from linkedin_mcp_server.linkedin.contracts import (
+    FilterValidationError,
+    validate_date_range,
+    validate_iso_date,
+)
 from linkedin_mcp_server.linkedin.search_urls import (
     CONTENT_DATE_POSTED_MAP,
     CONTENT_TYPE_MAP,
@@ -704,6 +708,38 @@ class TestBuildContentSearchUrl:
             f"{CONTENT}keywords=&origin=FACETED_SEARCH"
         )
 
+    @pytest.mark.parametrize("member", [PROFILE_ID, f"urn:li:fsd_profile:{PROFILE_ID}"])
+    def test_single_from_member_becomes_a_json_facet(self, member):
+        assert build_content_search_url("python", from_member=member) == (
+            f"{CONTENT}keywords=python&origin=FACETED_SEARCH"
+            f"&fromMember=%5B%22{PROFILE_ID}%22%5D"
+        )
+
+    def test_multiple_members_share_one_facet_after_sort(self):
+        assert build_content_search_url(
+            "python",
+            sort_by="date",
+            from_member=[PROFILE_ID, "urn:li:fsd_profile:ACoA-other_1"],
+        ) == (
+            f"{CONTENT}keywords=python&origin=FACETED_SEARCH"
+            "&sortBy=%5B%22date_posted%22%5D"
+            f"&fromMember=%5B%22{PROFILE_ID}%22%2C%22ACoA-other_1%22%5D"
+        )
+
+    @pytest.mark.parametrize(
+        "invalid", ["williamhgates", f" {PROFILE_ID}", "urn:li:fsd_profile:", ""]
+    )
+    def test_invalid_from_member_is_refused(self, invalid):
+        with pytest.raises(FilterValidationError, match="from_member") as error:
+            build_content_search_url("python", from_member=[PROFILE_ID, invalid])
+
+        assert repr(invalid) in str(error.value)
+
+    def test_empty_from_member_list_is_omitted(self):
+        assert build_content_search_url("python", from_member=[]) == (
+            f"{CONTENT}keywords=python&origin=FACETED_SEARCH"
+        )
+
     @pytest.mark.parametrize(
         "date_posted,token",
         [
@@ -762,3 +798,57 @@ class TestBuildContentSearchUrl:
 
         assert repr(date_posted) in str(error.value)
         assert "past-24h" in str(error.value)
+
+
+class TestDateFilters:
+    def test_valid_leap_day_is_trimmed(self):
+        assert validate_iso_date(" \t2024-02-29\n", "since_date") == "2024-02-29"
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "",
+            "2026-2-03",
+            "2026/02/03",
+            "２０２６-02-03",
+            "2026-02-03T12:00:00",
+            "2026-02-30",
+        ],
+    )
+    def test_invalid_date_names_the_field_and_expected_format(self, value):
+        with pytest.raises(FilterValidationError, match="since_date.*YYYY-MM-DD"):
+            validate_iso_date(value, "since_date")
+
+    @pytest.mark.parametrize(
+        "since,until,expected",
+        [
+            (None, None, (None, None)),
+            (None, " 2026-02-28 ", (None, "2026-02-28")),
+            (" 2026-02-03 ", None, ("2026-02-03", None)),
+            (" 2026-02-03 ", " 2026-02-28 ", ("2026-02-03", "2026-02-28")),
+            ("2026-02-03", "2026-02-03", ("2026-02-03", "2026-02-03")),
+        ],
+    )
+    def test_date_range_normalizes_optional_inclusive_bounds(
+        self, since, until, expected
+    ):
+        assert validate_date_range(since, until) == expected
+
+    @pytest.mark.parametrize(
+        "since,until,field",
+        [
+            ("", None, "since_date"),
+            (" \t\n", "2026-02-28", "since_date"),
+            (None, "", "until_date"),
+            ("2026-02-03", "   ", "until_date"),
+            ("2026-02-30", None, "since_date"),
+            (None, "2026-02-30", "until_date"),
+        ],
+    )
+    def test_date_range_validates_each_bound(self, since, until, field):
+        with pytest.raises(FilterValidationError, match=field):
+            validate_date_range(since, until)
+
+    def test_date_range_rejects_reversed_dates(self):
+        with pytest.raises(FilterValidationError, match="since_date.*until_date"):
+            validate_date_range(" 2026-03-01 ", " 2026-02-28 ")
