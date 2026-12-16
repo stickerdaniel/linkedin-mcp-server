@@ -222,14 +222,12 @@ class _PermalinkResponseListener:
 
     _READ_DRAIN_TIMEOUT = 2.0
     _CANCEL_DRAIN_TIMEOUT = 1.0
-    _MAX_CONCURRENT_READS = 16
 
     def __init__(self, page: Any):
         self._page = page
         self._urls: list[str] = []
         self._seen: set[str] = set()
         self._pending: list[asyncio.Task[None]] = []
-        self._read_limit = asyncio.Semaphore(self._MAX_CONCURRENT_READS)
         self._armed = False
 
     def install(self) -> None:
@@ -261,18 +259,17 @@ class _PermalinkResponseListener:
             return
 
         async def _read() -> None:
-            async with self._read_limit:
-                try:
-                    body = await response.body()
-                except Exception:
-                    return
-                if not body:
-                    return
-                text = body.decode("utf-8", errors="replace")
-                for path in permalink_paths_from_payload(text):
-                    if path not in self._seen:
-                        self._seen.add(path)
-                        self._urls.append(path)
+            try:
+                body = await response.body()
+            except Exception:
+                return
+            if not body:
+                return
+            text = body.decode("utf-8", errors="replace")
+            for path in permalink_paths_from_payload(text):
+                if path not in self._seen:
+                    self._seen.add(path)
+                    self._urls.append(path)
 
         self._pending.append(asyncio.create_task(_read()))
 

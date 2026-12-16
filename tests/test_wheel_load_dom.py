@@ -99,16 +99,24 @@ def scrollable_results(*, ancestor: bool) -> str:
     {opening}{closing}
     <script>
       const main = document.querySelector('main');
+      const scroller = {scroller};
       let loaded = 0;
+      let pending = false;
       const addBatch = () => {{
+        pending = false;
         const item = document.createElement('article');
         item.style.height = '500px';
         item.textContent = 'Result batch ' + ++loaded;
         main.append(item);
       }};
       addBatch();
-      {scroller}.addEventListener('wheel', () => {{
-        if (loaded < 6) setTimeout(addBatch, 50);
+      scroller.addEventListener('scroll', () => {{
+        const atBottom =
+          scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 20;
+        if (atBottom && loaded < 6 && !pending) {{
+          pending = true;
+          setTimeout(addBatch, 50);
+        }}
       }});
     </script>
   </body>

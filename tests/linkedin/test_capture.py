@@ -1485,40 +1485,34 @@ class TestPostPermalinkCapture:
         assert listener._pending == []
         listener.remove()
 
-    async def test_concurrency_is_bounded_without_dropping_responses(self, mock_page):
+    async def test_ready_response_is_collected_even_when_sixteen_bodies_block(
+        self, mock_page, monkeypatch
+    ):
         listener = capture_module._PermalinkResponseListener(mock_page)
+        monkeypatch.setattr(listener, "_READ_DRAIN_TIMEOUT", 0.05)
+        monkeypatch.setattr(listener, "_CANCEL_DRAIN_TIMEOUT", 0.05)
         listener.install()
-        in_flight = 0
-        peak_in_flight = 0
-        release_first = asyncio.Event()
+        never_finishes = asyncio.Event()
 
-        def make_response(post_id: int):
-            async def read_body():
-                nonlocal in_flight, peak_in_flight
-                in_flight += 1
-                peak_in_flight = max(peak_in_flight, in_flight)
-                try:
-                    await release_first.wait()
-                    return f'{{"urn":"urn:li:ugcPost:{post_id}"}}'.encode()
-                finally:
-                    in_flight -= 1
+        async def blocked_body() -> bytes:
+            await never_finishes.wait()
+            return b""
 
-            response = self._response(body=b"")
-            response.body = AsyncMock(side_effect=read_body)
-            return response
+        for _ in range(16):
+            slow = self._response(body=b"")
+            slow.body = AsyncMock(side_effect=blocked_body)
+            listener._handle_response(slow)
 
-        responses = [make_response(7500000000000000000 + i) for i in range(17)]
-        for response in responses:
-            listener._handle_response(response)
-        await asyncio.sleep(0)
-        assert peak_in_flight == 16
-        release_first.set()
+        ready = self._response(body=b'{"urn":"urn:li:ugcPost:7505583248597512192"}')
+        listener._handle_response(ready)
 
-        urls = await listener.collect()
-        assert len(urls) == 17
-        assert all(response.body.await_count == 1 for response in responses)
+        try:
+            urls = await listener.collect()
+            assert urls == ["/feed/update/urn:li:ugcPost:7505583248597512192/"]
+        finally:
+            listener.remove()
+            await listener.drain()
         assert listener._pending == []
-        listener.remove()
 
     async def test_in_flight_reads_are_done_when_capture_returns(self, mock_page):
         _ops, listeners = self._page_with_listeners(mock_page, [])
