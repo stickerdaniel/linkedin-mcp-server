@@ -39,8 +39,9 @@ from linkedin_mcp_server.core.utils import (
     scroll_job_sidebar,
     scroll_to_bottom,
 )
+from linkedin_mcp_server.core.throttle import throttled_count
 from linkedin_mcp_server.error_diagnostics import build_issue_diagnostics
-from linkedin_mcp_server.linkedin.capture import RATE_LIMIT_RETRY_DELAY
+from linkedin_mcp_server.linkedin.capture import rate_limit_retry_delay
 from linkedin_mcp_server.linkedin.content import PageContentReader
 from linkedin_mcp_server.linkedin.contracts import (
     RATE_LIMITED_SECTION_TEXT,
@@ -2641,6 +2642,7 @@ class JobPageReader:
         """
         charge = _ScrollCharge()
         try:
+            refused_before = throttled_count()
             result = await self._extract_search_page_once(
                 url,
                 section_name,
@@ -2651,9 +2653,14 @@ class JobPageReader:
             if result.text != RATE_LIMITED_SECTION_TEXT:
                 return self._captured(result, charge.seconds)
 
+            wait = rate_limit_retry_delay(refused_before)
+            if wait is None:
+                logger.info("Not retrying search page %s: Retry-After exceeds cap", url)
+                return self._captured(result, charge.seconds)
+
             if page_deadline is not None:
                 left = page_deadline - time.monotonic()
-                if left < RATE_LIMIT_RETRY_DELAY + _RETRY_PAGE_ALLOWANCE:
+                if left < wait + _RETRY_PAGE_ALLOWANCE:
                     logger.info(
                         "Not retrying search page %s: %.1fs of the budget left",
                         url,
@@ -2664,9 +2671,9 @@ class JobPageReader:
             logger.info(
                 "Retrying search page %s after %.0fs backoff",
                 url,
-                RATE_LIMIT_RETRY_DELAY,
+                wait,
             )
-            await asyncio.sleep(RATE_LIMIT_RETRY_DELAY)
+            await asyncio.sleep(wait)
             result = await self._extract_search_page_once(
                 url,
                 section_name,
@@ -2867,16 +2874,25 @@ class JobPageReader:
         """Extract innerText from a saved-jobs page with soft rate-limit retry."""
         with self._navigator._watching_navigations() as hops:
             try:
+                refused_before = throttled_count()
                 result = await self._extract_saved_jobs_page_once(url, section_name)
                 if result.text != RATE_LIMITED_SECTION_TEXT:
+                    return self._captured(result)
+
+                wait = rate_limit_retry_delay(refused_before)
+                if wait is None:
+                    logger.info(
+                        "Not retrying saved jobs page %s: Retry-After exceeds cap",
+                        url,
+                    )
                     return self._captured(result)
 
                 logger.info(
                     "Retrying saved jobs page %s after %.0fs backoff",
                     url,
-                    RATE_LIMIT_RETRY_DELAY,
+                    wait,
                 )
-                await asyncio.sleep(RATE_LIMIT_RETRY_DELAY)
+                await asyncio.sleep(wait)
                 result = await self._extract_saved_jobs_page_once(url, section_name)
                 if result.text == RATE_LIMITED_SECTION_TEXT:
                     logger.warning(

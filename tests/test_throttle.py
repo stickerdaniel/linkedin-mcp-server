@@ -17,6 +17,7 @@ from fastmcp.exceptions import ToolError
 
 from linkedin_mcp_server.core.throttle import (
     browser_call_record,
+    latest_retry_after,
     reset_throttle_record,
     throttle_evidence,
     throttled_count,
@@ -67,6 +68,30 @@ def in_a_browser_call():
     """Run the test as the browser-owning call the record describes."""
     with browser_call_record():
         yield
+
+
+class TestLatestRetryAfter:
+    def test_retry_after_is_only_visible_during_the_browser_call(self):
+        with browser_call_record():
+            assert latest_retry_after() is None
+            record(response(429, headers={"retry-after": "23"}))
+            assert latest_retry_after() == 23
+
+        assert latest_retry_after() is None
+        with browser_call_record():
+            assert latest_retry_after() is None
+
+    def test_only_the_latest_throttled_response_supplies_a_delay(self):
+        with browser_call_record():
+            record(
+                response(429, headers={"retry-after": "23"}),
+                response(999, headers={"retry-after": "0"}),
+                response(200, headers={"retry-after": "5"}),
+            )
+            assert latest_retry_after() == 0
+
+            record(response(429))
+            assert latest_retry_after() is None
 
 
 @pytest.mark.usefixtures("in_a_browser_call")

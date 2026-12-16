@@ -1248,6 +1248,76 @@ class TestExtractSearchPage:
             RATE_LIMITED_SECTION_TEXT if attempts == 1 else "Python Developer"
         )
 
+    @pytest.mark.parametrize(
+        ("retry_after", "page_deadline", "expected_wait"),
+        [
+            (12, 19.0, 12.0),
+            (12, 18.0, None),
+            (31, None, None),
+        ],
+    )
+    async def test_search_page_retry_honors_retry_after_and_budget(
+        self, mock_page, retry_after, page_deadline, expected_wait
+    ):
+        class Clock:
+            def monotonic(self) -> float:
+                return 0.0
+
+        limited = ExtractedSection(text=RATE_LIMITED_SECTION_TEXT, references=[])
+        once = AsyncMock(return_value=limited)
+        reader = _reader(mock_page)
+        with (
+            patch.object(job_pages_module, "time", Clock()),
+            patch.object(job_pages_module, "throttled_count", return_value=0),
+            patch.object(
+                job_pages_module,
+                "rate_limit_retry_delay",
+                return_value=None if retry_after > 30 else float(retry_after),
+            ),
+            patch.object(reader, "_extract_search_page_once", once),
+            patch.object(
+                job_pages_module.asyncio, "sleep", new_callable=AsyncMock
+            ) as backoff,
+        ):
+            await reader._extract_search_page(
+                "https://www.linkedin.com/jobs/search/?keywords=test",
+                section_name="search_results",
+                page_deadline=page_deadline,
+            )
+
+        if expected_wait is None:
+            assert once.await_count == 1
+            backoff.assert_not_awaited()
+        else:
+            assert once.await_count == 2
+            backoff.assert_awaited_once_with(expected_wait)
+
+    @pytest.mark.parametrize(("wait", "expected_attempts"), [(12.0, 2), (None, 1)])
+    async def test_saved_jobs_retry_honors_shared_retry_policy(
+        self, mock_page, wait, expected_attempts
+    ):
+        limited = ExtractedSection(text=RATE_LIMITED_SECTION_TEXT, references=[])
+        once = AsyncMock(return_value=limited)
+        reader = _reader(mock_page)
+        with (
+            patch.object(job_pages_module, "throttled_count", return_value=0),
+            patch.object(job_pages_module, "rate_limit_retry_delay", return_value=wait),
+            patch.object(reader, "_extract_saved_jobs_page_once", once),
+            patch.object(
+                job_pages_module.asyncio, "sleep", new_callable=AsyncMock
+            ) as backoff,
+        ):
+            await reader._extract_saved_jobs_page(
+                "https://www.linkedin.com/my-items/saved-jobs/",
+                section_name="saved_jobs",
+            )
+
+        assert once.await_count == expected_attempts
+        if wait is None:
+            backoff.assert_not_awaited()
+        else:
+            backoff.assert_awaited_once_with(wait)
+
     async def test_the_search_page_keeps_every_reference_it_found(self, mock_page):
         """No per-page cap here: the workflow reconciles against the rail.
 

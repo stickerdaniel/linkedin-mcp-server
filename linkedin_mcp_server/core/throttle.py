@@ -125,6 +125,12 @@ def throttled_count() -> int:
     return _count
 
 
+def latest_retry_after() -> int | None:
+    """Return the latest throttle's retry delay for the current browser call."""
+    last = _latest
+    return last.retry_after if last is not None and _owns_the_browser.get() else None
+
+
 def throttle_evidence() -> str | None:
     """One sentence naming this call's throttling, or None when there was none.
 

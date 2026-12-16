@@ -24,7 +24,11 @@ from linkedin_mcp_server.core.exceptions import (
     LinkedInOperationError,
     OffLinkedInLandingError,
 )
-from linkedin_mcp_server.core.throttle import throttle_evidence, throttled_count
+from linkedin_mcp_server.core.throttle import (
+    latest_retry_after,
+    throttle_evidence,
+    throttled_count,
+)
 from linkedin_mcp_server.error_diagnostics import build_issue_diagnostics
 from linkedin_mcp_server.linkedin.content import PageContentReader
 from linkedin_mcp_server.linkedin.contracts import (
@@ -57,6 +61,18 @@ logger = logging.getLogger(__name__)
 # constants would let one relocation give the two retry paths different policies
 # without anything failing.
 RATE_LIMIT_RETRY_DELAY = 5.0
+_MAX_RETRY_AFTER_SECONDS = 30.0
+
+
+def rate_limit_retry_delay(refused_before: int) -> float | None:
+    """Return the backoff before one soft-rate-limit retry, or None to skip it."""
+    retry_after = latest_retry_after() if throttled_count() > refused_before else None
+    if retry_after is not None and retry_after > _MAX_RETRY_AFTER_SECONDS:
+        return None
+    if retry_after is not None:
+        return max(RATE_LIMIT_RETRY_DELAY, float(retry_after))
+    return RATE_LIMIT_RETRY_DELAY
+
 
 # Wheel loading (CaptureMode.WHEEL_LOAD). The delta matches the feed's wheel
 # scroll. A list stops loading after this many rounds in a row without growth,
@@ -371,24 +387,22 @@ class SectionCapture:
             tracker.install()
         try:
             try:
+                refused_before = throttled_count()
                 result = await self._capture_once(
                     url, section_name, plan, listener, tracker
                 )
                 if result.text != RATE_LIMITED_SECTION_TEXT:
                     return result
 
-                if CaptureMode.OVERLAY in plan.mode:
+                wait = rate_limit_retry_delay(refused_before)
+                if wait is None:
                     logger.info(
-                        "Retrying overlay %s after %.0fs backoff",
+                        "Skipping retry for %s: Retry-After exceeds %.0fs cap",
                         url,
-                        RATE_LIMIT_RETRY_DELAY,
+                        _MAX_RETRY_AFTER_SECONDS,
                     )
-                else:
-                    logger.info(
-                        "Retrying %s after %.0fs backoff",
-                        url,
-                        RATE_LIMIT_RETRY_DELAY,
-                    )
+                    return result
+
                 if listener is not None:
                     # The noise-only first attempt never collected, but the
                     # listener already stored whatever payloads arrived. Drop
@@ -396,7 +410,14 @@ class SectionCapture:
                     # backoff, then arm again before the retry navigates.
                     listener.remove()
                     await listener.discard_attempt()
-                await self._session.delay(RATE_LIMIT_RETRY_DELAY)
+
+                logger.info(
+                    "Retrying %s%s after %.0fs backoff",
+                    "overlay " if CaptureMode.OVERLAY in plan.mode else "",
+                    url,
+                    wait,
+                )
+                await self._session.delay(wait)
                 if listener is not None:
                     listener.install()
                 if tracker is not None:

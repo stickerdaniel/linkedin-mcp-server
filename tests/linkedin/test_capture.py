@@ -274,6 +274,71 @@ class TestExtractPage:
         assert result.references == []
 
 
+class TestRetryAfter:
+    @pytest.mark.parametrize(
+        ("retry_after", "expected_wait"),
+        [
+            (30, 30.0),
+            (12, 12.0),
+            (31, None),
+            (None, 5.0),
+            (2, 5.0),
+            (0, 5.0),
+        ],
+    )
+    async def test_retry_after_bounds_one_retry(
+        self, mock_page, retry_after, expected_wait
+    ):
+        capture = _capture(mock_page)
+        limited = ExtractedSection(text=RATE_LIMITED_SECTION_TEXT, references=[])
+        url = mock_page.url
+        calls = {"n": 0}
+
+        async def _attempt(*args, **kwargs):
+            calls["n"] += 1
+            return limited
+
+        with (
+            patch.object(
+                capture_module,
+                "throttled_count",
+                side_effect=lambda: calls["n"],
+            ),
+            patch.object(
+                capture_module, "latest_retry_after", return_value=retry_after
+            ),
+            patch.object(PageSession, "delay", new_callable=AsyncMock) as delay,
+            patch.object(capture, "_capture_once", side_effect=_attempt) as attempt,
+        ):
+            result = await capture.capture(url, "posts", CapturePlan())
+
+        assert result is limited
+        if expected_wait is None:
+            assert attempt.await_count == 1
+            delay.assert_not_awaited()
+        else:
+            assert attempt.await_count == 2
+            delay.assert_awaited_once_with(expected_wait)
+
+    async def test_stale_retry_after_from_previous_page_does_not_block_retry(
+        self, mock_page
+    ):
+        capture = _capture(mock_page)
+        limited = ExtractedSection(text=RATE_LIMITED_SECTION_TEXT, references=[])
+        with (
+            patch.object(capture_module, "throttled_count", return_value=1),
+            patch.object(capture_module, "latest_retry_after", return_value=60),
+            patch.object(PageSession, "delay", new_callable=AsyncMock) as delay,
+            patch.object(
+                capture, "_capture_once", AsyncMock(return_value=limited)
+            ) as attempt,
+        ):
+            await capture.capture(mock_page.url, "posts", CapturePlan())
+
+        assert attempt.await_count == 2
+        delay.assert_awaited_once_with(RATE_LIMIT_RETRY_DELAY)
+
+
 class TestActivityFeedExtraction:
     """Tests for activity capture plans and wait behavior."""
 
