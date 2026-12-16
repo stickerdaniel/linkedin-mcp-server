@@ -18,6 +18,7 @@ from typing import Any, Literal
 import asyncio
 import json
 import logging
+import math
 import re
 import time
 from urllib.parse import parse_qs, urlparse
@@ -53,9 +54,11 @@ from linkedin_mcp_server.linkedin.job_policy import (
     EASY_APPLY_SUBMIT_UNKNOWN,
     EASY_APPLY_TYPEAHEAD_REFUSED,
     SAFETY_REDIRECT_PATH,
+    SAVED_JOBS_PAGE_SIZE,
     SCROLL_DEADLINE_MAX,
     ApplyType,
     EasyApplyAnswer,
+    JobsTrackerStage,
     easy_apply_answer_refused,
     easy_apply_duplicate_label_error,
     easy_apply_no_suggestion_error,
@@ -64,16 +67,21 @@ from linkedin_mcp_server.linkedin.job_policy import (
     easy_apply_upload_unconfirmed_error,
     easy_apply_unknown_answers_error,
     employer_apply_url,
+    on_tracker_stage,
     parse_posting_title,
     route,
     same_job_search,
+    tracker_stage_url,
+    tracker_tab_count,
 )
 from linkedin_mcp_server.linkedin.link_metadata import build_references
 from linkedin_mcp_server.linkedin.navigation import PageNavigator
 from linkedin_mcp_server.linkedin.session import PageSession
 from linkedin_mcp_server.linkedin.text import (
+    JOB_TRACKER_EN_US,
     JobApplyTextTable,
     JobSaveTextTable,
+    JobTrackerTextTable,
     filter_linkedin_noise_lines,
     truncate_linkedin_noise,
 )
@@ -926,9 +934,19 @@ _DISMISS_MARK = "data-mcp-dismiss"
 _SEARCH_READY_TIMEOUT = 10.0
 _SEARCH_CARD_RENDER_TIMEOUT = 5.0
 _DISMISS_TIMEOUT = 5.0
+# The least time left before a deadline at which a dismiss button is clicked:
+# enough for the click and a first look for the undo state. Less, and a click
+# that lands is reported as one that did not.
+DISMISS_CLICK_RESERVE = 1.5
 # How long a posting gets to set its "<title> | <company> | LinkedIn" title.
 _POSTING_TITLE_TIMEOUT = 10.0
 _SEARCH_POLL = 0.25
+
+
+def _earlier(own: float, deadline: float | None) -> float:
+    """A wait's own end, or the caller's ``deadline`` if that comes first."""
+    return own if deadline is None else min(own, deadline)
+
 
 SearchCardOutcome = Literal[
     # The dismiss button was clicked and the card turned to its undo state.
@@ -941,6 +959,8 @@ SearchCardOutcome = Literal[
     "no_button",
     # The button was clicked and the card did not change.
     "not_dismissed",
+    # Nothing was clicked: the deadline the caller gave came first.
+    "out_of_time",
 ]
 
 
@@ -1036,6 +1056,165 @@ SaveControlState = Literal[
     "ambiguous",
     # No Save control, and nothing on the posting says why.
     "absent",
+]
+
+
+# A tracker card is found by structure and never by text: the job's own
+# overflow menu is the one visible `button[aria-expanded][aria-label]` whose
+# nearest ancestor holding a job link holds that job's links and no other
+# job's. Attribute presence only, since the label's words are locale-bound.
+# Measured on 2026-09-21: every card carries two such buttons, one of them in
+# a collapsed layout with no size, and the tabs' own dropdowns are `div`s.
+# More than one match is refused rather than guessed at, so a re-render that
+# doubles a card cannot move the click onto a neighbour. A page whose `lang`
+# the text table does not list marks nothing, since its menu items would be
+# matched against labels in another language.
+TRACKER_CARD_JS = (
+    r"""(opts) => {
+    const {selector, jobId, mark, languages} = opts;
+"""
+    + _RAIL_PICK_JS
+    + r"""
+    const main = document.querySelector('main');
+    if (!main) return null;
+    const idsOf = (scope) => {
+        const ids = new Set();
+        for (const node of scope.querySelectorAll(selector)) {
+            const id = idOf(node);
+            if (id) ids.add(id);
+        }
+        return ids;
+    };
+    const visible = (el) => {
+        const box = el.getBoundingClientRect();
+        return box.width > 0 && box.height > 0;
+    };
+    for (const old of document.querySelectorAll('[' + mark + ']')) {
+        old.removeAttribute(mark);
+    }
+    const listed = idsOf(main);
+    const menus = [];
+    for (const button of main.querySelectorAll('button[aria-expanded][aria-label]')) {
+        if (!visible(button)) continue;
+        let card = button.parentElement;
+        while (card && card !== main && idsOf(card).size === 0) {
+            card = card.parentElement;
+        }
+        if (!card || card === main) continue;
+        const ids = idsOf(card);
+        if (ids.size === 1 && ids.has(jobId)) menus.push(button);
+    }
+    const lang = document.documentElement.lang || '';
+    if (menus.length === 1 && languages.includes(lang)) {
+        menus[0].setAttribute(mark, '');
+    }
+    return {cards: listed.size, listed: listed.has(jobId), menus: menus.length, lang};
+}"""
+)
+
+# The item of the open overflow menu whose whole text is ``label``. The items
+# are `[role="button"]`s inside a visible `[role="menu"]`, and the text comes
+# from the locale table. Marked for the click only when exactly one matches.
+TRACKER_MENU_ITEM_JS = r"""(opts) => {
+    const {label, mark} = opts;
+    const visible = (el) => {
+        const box = el.getBoundingClientRect();
+        return box.width > 0 && box.height > 0;
+    };
+    const menus = [...document.querySelectorAll('[role="menu"]')].filter(visible);
+    const items = [];
+    for (const menu of menus) {
+        for (const item of menu.querySelectorAll('[role="button"], [role="menuitem"]')) {
+            if ((item.innerText || '').trim() === label) items.push(item);
+        }
+    }
+    if (items.length === 1) items[0].setAttribute(mark, '');
+    return {menus: menus.length, items: items.length};
+}"""
+
+# The pager under a tracker tab. LinkedIn drops `start=` from the tracker's
+# address (#764), so every page after the first is reachable only by clicking
+# its number. Numbers are numerals in every locale the account can serve,
+# unlike the "Next" beside them, so they are the only text read here. A lone
+# numeral elsewhere in the tab cannot be mistaken for a pager: a group counts
+# as one only when it offers both 1 and 2, and a page is clicked only when
+# exactly one element carries its number.
+TRACKER_PAGER_JS = r"""(opts) => {
+    const {mark, page} = opts;
+    const main = document.querySelector('main');
+    if (!main) return null;
+    const visible = (el) => {
+        const box = el.getBoundingClientRect();
+        return box.width > 0 && box.height > 0;
+    };
+    for (const old of document.querySelectorAll('[' + mark + ']')) {
+        old.removeAttribute(mark);
+    }
+    const numbered = new Map();
+    for (const el of main.querySelectorAll('button, [role="button"], a')) {
+        if (!visible(el)) continue;
+        if (!/^[0-9]{1,3}$/.test((el.innerText || '').trim())) continue;
+        const number = parseInt((el.innerText || '').trim(), 10);
+        if (!number) continue;
+        numbered.set(number, [...(numbered.get(number) || []), el]);
+    }
+    if (!numbered.has(1) || !numbered.has(2)) return {pages: [], marked: false};
+    const wanted = numbered.get(page) || [];
+    if (wanted.length === 1) wanted[0].setAttribute(mark, '');
+    return {
+        pages: [...numbered.keys()].sort((a, b) => a - b),
+        marked: wanted.length === 1,
+    };
+}"""
+
+# The attributes that tie a click to the element the read chose, set in the
+# breath before it, so a re-render in between fails the click rather than
+# landing it on another card.
+_TRACKER_MENU_MARK = "data-mcp-tracker-menu"
+_TRACKER_ITEM_MARK = "data-mcp-tracker-item"
+_TRACKER_PAGER_MARK = "data-mcp-tracker-pager"
+
+# How long a tracker tab gets to render its cards, the menu to open, the
+# pager to serve another page, and the card to leave the list once its item is
+# clicked.
+_TRACKER_READY_TIMEOUT = 10.0
+_TRACKER_MENU_TIMEOUT = 5.0
+_TRACKER_REMOVAL_TIMEOUT = 10.0
+_TRACKER_POLL = 0.25
+# How many pages of a tab one call walks. The tracker holds an account's whole
+# history, and a job it does not list is only proven absent by the last page.
+_TRACKER_MAX_PAGES = 10
+
+TrackerCardOutcome = Literal[
+    # The item was clicked and the card left the list.
+    "removed",
+    # The tab lists fewer cards than a page holds and none is this job's.
+    "absent",
+    # The pages read did not hold this job and more were left: the page
+    # budget ran out, or the pager stopped answering.
+    "beyond_first_page",
+    # The tab rendered no card and its tab strip does not count zero jobs, so
+    # it may not have finished loading.
+    "unloaded",
+    # The job is listed but no single overflow menu could be told to be its.
+    "no_menu",
+    # The menu opened without the item, as an applied card's has no Unsave.
+    "no_item",
+    # The item was clicked and the card stayed.
+    "not_removed",
+]
+
+
+TrackerPageMove = Literal[
+    # The pager was clicked and the list it serves changed.
+    "advanced",
+    # The pager offers no such page: the tab ends where it is.
+    "exhausted",
+    # No pager at all, so nothing says whether the tab has more pages.
+    "unpaged",
+    # The page exists but could not be shown: its number is behind an
+    # ellipsis, or the list did not change after the click.
+    "stalled",
 ]
 
 
@@ -1466,6 +1645,38 @@ def refuse_unused_easy_apply_answers(
     unused = [label for label in answers if label not in used]
     if unused:
         raise InvalidAnswerError(easy_apply_unknown_answers_error(unused))
+
+
+@dataclass(frozen=True, slots=True)
+class TrackerListing:
+    """What one tracker tab showed of one job.
+
+    ``loaded`` is false when the tab rendered no card and nothing proves it
+    empty, so ``listed`` being false says nothing about the job. ``ended`` is
+    false when the walk stopped before the tab did.
+    """
+
+    listed: bool
+    cards: int
+    loaded: bool = True
+    # How many pages the walk read, and whether it saw the tab's last one.
+    # A walk the pager cut short has neither, and its ``listed`` covers only
+    # the pages it read.
+    pages_read: int = 1
+    ended: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class TrackerCardAction:
+    """What acting on one tracker card came to, and how far the walk went.
+
+    ``pages_read`` is what a caller rechecking the tab needs: a job found on
+    the first page is proven gone by the first page, and walking the rest to
+    say so would cost a click per page on every action.
+    """
+
+    outcome: TrackerCardOutcome
+    pages_read: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -2727,6 +2938,26 @@ class JobPageReader:
     ) -> ExtractedSection:
         """Single attempt: navigate, scroll list, and extract innerText."""
         await self._navigator._navigate_to_page(url)
+        return await self._read_tracker_document(url, section_name)
+
+    async def read_shown_tracker_page(self, section_name: str) -> JobPageCapture:
+        """Read the tracker page the browser is already on.
+
+        What the pager leaves behind: a page it clicked into has no address of
+        its own, so it is read where it stands, with the same guards as a page
+        that was navigated to and no rate-limit retry, which would need a
+        navigation that would lose the page.
+        """
+        return self._captured(
+            await self._read_tracker_document(self._session.page.url, section_name)
+        )
+
+    async def _read_tracker_document(
+        self,
+        url: str,
+        section_name: str,
+    ) -> ExtractedSection:
+        """Scroll the tracker list the browser is on and extract its innerText."""
         await detect_rate_limit(self._session.page)
         # Taken after this page's own navigation, so it belongs to the
         # document about to be read rather than to the one that was left.
@@ -2969,22 +3200,16 @@ class JobPageReader:
             raise LinkedInOperationError("The job search page could not be read")
         return found
 
-    async def _locate_search_card(self, job_id: str) -> dict[str, int]:
-        """Find ``job_id``'s card, scrolling the rail once when it is not there.
+    async def _await_card_render(
+        self, job_id: str, found: dict[str, int], deadline: float | None = None
+    ) -> dict[str, int]:
+        """Poll a found card until its buttons render, or ``deadline`` passes.
 
-        A found card is polled until its buttons render, since an occluded
-        card is empty until it nears the viewport. A scroll that
-        raised leaves the rest of the rail unread, so it is an error rather
-        than a job the search does not list.
+        An occluded card is empty until it nears the viewport.
         """
-        found = await self._find_search_card(job_id)
-        if not found["matches"]:
-            if await self._session.scroll_job_sidebar(deadline=SCROLL_DEADLINE_MAX):
-                raise LinkedInOperationError(
-                    "The job search results could not be scrolled to the end"
-                )
-            found = await self._find_search_card(job_id)
-        deadline = self._session.monotonic() + _SEARCH_CARD_RENDER_TIMEOUT
+        deadline = _earlier(
+            self._session.monotonic() + _SEARCH_CARD_RENDER_TIMEOUT, deadline
+        )
         while (
             found["matches"] == 1
             and not (found["dismiss"] or found["undo"])
@@ -2993,6 +3218,74 @@ class JobPageReader:
             await self._session.delay(_SEARCH_POLL)
             found = await self._find_search_card(job_id)
         return found
+
+    async def _locate_search_card(self, job_id: str) -> dict[str, int]:
+        """Find ``job_id``'s card, scrolling the rail once when it is not there.
+
+        A scroll that raised leaves the rest of the rail unread, so it is an
+        error rather than a job the search does not list.
+        """
+        found = await self._find_search_card(job_id)
+        if not found["matches"]:
+            if await self._session.scroll_job_sidebar(deadline=SCROLL_DEADLINE_MAX):
+                raise LinkedInOperationError(
+                    "The job search results could not be scrolled to the end"
+                )
+            found = await self._find_search_card(job_id)
+        return await self._await_card_render(job_id, found)
+
+    async def _dismiss_found_card(
+        self, job_id: str, found: dict[str, int], deadline: float | None = None
+    ) -> SearchCardOutcome:
+        """Click the dismiss button ``found`` marked and wait for the undo state.
+
+        No wait runs past ``deadline``, a reading of the session clock, and no
+        click starts without `DISMISS_CLICK_RESERVE` before it: that is
+        ``out_of_time``, as is a card whose buttons the deadline left
+        unrendered. Every other outcome but success first offers the page to
+        the auth-barrier check, since a sign-in page holds no card and would
+        otherwise read as one with no button or one that never changed.
+        """
+        if not found["matches"]:
+            await self._raise_if_signed_out()
+            return "absent"
+        if found["dismiss"] != 1:
+            if found["matches"] == 1 and found["undo"] and not found["dismiss"]:
+                return "already_dismissed"
+            if (
+                found["matches"] == 1
+                and not found["dismiss"]
+                and self._time_left(deadline) <= 0
+            ):
+                return "out_of_time"
+            await self._raise_if_signed_out()
+            return "no_button"
+        left = self._time_left(deadline)
+        if left < DISMISS_CLICK_RESERVE:
+            return "out_of_time"
+
+        page = self._session.page
+        await page.locator(f"button[{_DISMISS_MARK}]").click(
+            timeout=int(min(5.0, left) * 1000)
+        )
+        wait_until = _earlier(self._session.monotonic() + _DISMISS_TIMEOUT, deadline)
+        while self._session.monotonic() < wait_until:
+            await self._session.delay(_SEARCH_POLL)
+            found = await self._find_search_card(job_id)
+            if found["undo"] and not found["dismiss"]:
+                return "dismissed"
+        await self._raise_if_signed_out()
+        return "not_dismissed"
+
+    def _time_left(self, deadline: float | None) -> float:
+        """Seconds until ``deadline`` on the session clock; endless without one."""
+        if deadline is None:
+            return math.inf
+        return deadline - self._session.monotonic()
+
+    async def _raise_if_signed_out(self) -> None:
+        """Raise when the page the card was looked for on asks for a sign-in."""
+        await self._navigator._raise_if_auth_barrier(self._session.page.url)
 
     async def search_lists_job(self, url: str, job_id: str, min_cards: int = 1) -> bool:
         """Whether the job search at ``url`` shows a card for ``job_id``.
@@ -3032,20 +3325,271 @@ class JobPageReader:
         """
         await self._open_job_search(url)
         found = await self._locate_search_card(job_id)
-        cards = found["cards"]
-        if not found["matches"]:
-            return "absent", cards
-        if found["dismiss"] != 1:
-            if found["matches"] == 1 and found["undo"] and not found["dismiss"]:
-                return "already_dismissed", cards
-            return "no_button", cards
+        return await self._dismiss_found_card(job_id, found), found["cards"]
+
+    async def _open_tracker_stage(self, stage: JobsTrackerStage) -> None:
+        """Navigate to a tracker tab and wait for its cards to render.
+
+        Raises when the navigation ends anywhere but that tab, after offering
+        the page to the auth-barrier check, because a tab that is not the one
+        asked for holds cards that are not the ones meant. A tab with no cards
+        renders none, so the wait for a card ends in silence rather than an
+        error, and a caller that counts no card asks the tab strip whether the
+        tab is empty before believing it.
+        """
+        await self._navigator._navigate_to_page(tracker_stage_url(stage))
+        await self._session.check_rate_limit()
+        page = self._session.page
+        if not on_tracker_stage(page.url, stage):
+            await self._navigator._raise_if_auth_barrier(page.url)
+            raise LinkedInOperationError(
+                f"The job tracker's {stage} tab navigation ended on {page.url}"
+            )
+        await self._session.dismiss_modal()
+        try:
+            await page.wait_for_selector(
+                f"main :is({_JOB_CARD_SELECTOR})",
+                # Attached rather than visible: every card is rendered twice,
+                # once in a collapsed layout with no size, and that one can
+                # come first.
+                state="attached",
+                timeout=int(_TRACKER_READY_TIMEOUT * 1000),
+            )
+        except PlaywrightTimeoutError:
+            logger.debug("No job card rendered on the tracker's %s tab", stage)
+
+    async def _find_tracker_card(
+        self, job_id: str, text: JobTrackerTextTable
+    ) -> dict[str, int | bool]:
+        """Count the tab's cards and mark ``job_id``'s overflow menu.
+
+        Raises when the page declares a language ``text`` does not hold for,
+        before anything is clicked: the menu items are told apart by their
+        text alone, so a translated menu would offer nothing to match, or the
+        wrong item to a label that happens to coincide.
+        """
+        found = await self._session.page.evaluate(
+            TRACKER_CARD_JS,
+            {
+                "selector": _JOB_CARD_SELECTOR,
+                "jobId": job_id,
+                "mark": _TRACKER_MENU_MARK,
+                "languages": list(text.page_languages),
+            },
+        )
+        if not isinstance(found, dict):
+            await self._navigator._raise_if_auth_barrier(self._session.page.url)
+            raise LinkedInOperationError(
+                "The job tracker page has no main content to read"
+            )
+        if found.get("lang") not in text.page_languages:
+            raise LinkedInOperationError(
+                "The job tracker is not in English, the only language whose "
+                "menu labels are known, so nothing was clicked."
+            )
+        return found
+
+    async def advance_tracker_page(self, page_number: int) -> TrackerPageMove:
+        """Click the tracker's pager to show its ``page_number``-th page.
+
+        The pager is the tracker's only way forward, since the tab drops
+        `start=` from its address. Success is the list answering with other
+        jobs: the pager renders the page it is on as a number too, so a click
+        that changed nothing is indistinguishable from one that was ignored,
+        and both are reported as a stall rather than as a page.
+        """
+        pager = await self._session.page.evaluate(
+            TRACKER_PAGER_JS, {"mark": _TRACKER_PAGER_MARK, "page": page_number}
+        )
+        if not isinstance(pager, dict) or not pager["pages"]:
+            return "unpaged"
+        if not any(int(number) >= page_number for number in pager["pages"]):
+            return "exhausted"
+        if not pager["marked"]:
+            return "stalled"
+
+        before = set(await self._extract_job_ids())
+        await self._session.page.locator(f"main [{_TRACKER_PAGER_MARK}]").click(
+            timeout=5000
+        )
+        deadline = self._session.monotonic() + _TRACKER_READY_TIMEOUT
+        while self._session.monotonic() < deadline:
+            await self._session.delay(_TRACKER_POLL)
+            shown = set(await self._extract_job_ids())
+            if shown and shown != before:
+                return "advanced"
+        return "stalled"
+
+    async def _tracker_tab_total(
+        self, stage: JobsTrackerStage, text: JobTrackerTextTable
+    ) -> int | None:
+        """The job count the tab strip shows for ``stage``'s tab, if any.
+
+        The only proof of how much a tab holds when its pager says nothing: a
+        tab that rendered no card may still be loading, and a full page with
+        no pager may be the whole tab or the first of several. The archived
+        tab shows no count, so neither can ever be proven there.
+        """
+        label = text.tab_labels.get(stage)
+        if label is None:
+            return None
+        page_text = await self._session.page.evaluate(
+            "() => (document.querySelector('main') || document.body).innerText"
+        )
+        return tracker_tab_count(str(page_text or ""), label)
+
+    async def _tracker_tab_is_empty(
+        self, stage: JobsTrackerStage, text: JobTrackerTextTable
+    ) -> bool:
+        """Whether the tab strip counts zero jobs on ``stage``'s tab."""
+        return await self._tracker_tab_total(stage, text) == 0
+
+    async def _tracker_tab_ends_at(
+        self, stage: JobsTrackerStage, text: JobTrackerTextTable, shown: int, seen: int
+    ) -> bool:
+        """Whether a page with no pager under it is the tab's last.
+
+        A short page is. A full one is only when the tab strip counts exactly
+        the ``seen`` jobs the walk read, as when a removal leaves eleven jobs
+        at ten and the pager goes with the second page.
+        """
+        if shown < SAVED_JOBS_PAGE_SIZE:
+            return True
+        return await self._tracker_tab_total(stage, text) == seen
+
+    async def read_tracker_listing(
+        self,
+        stage: JobsTrackerStage,
+        job_id: str,
+        text: JobTrackerTextTable = JOB_TRACKER_EN_US,
+        max_pages: int = _TRACKER_MAX_PAGES,
+    ) -> TrackerListing:
+        """Whether a tracker tab lists ``job_id``, walking its pages.
+
+        ``cards`` counts every card seen on the way, ``pages_read`` how far the
+        walk got, and ``ended`` whether it saw the end of the tab. A pager
+        that stopped answering ends the walk early without ending the tab, so
+        ``listed`` being false then says nothing about the pages not read.
+        """
+        await self._open_tracker_stage(stage)
+        found = await self._find_tracker_card(job_id, text)
+        cards = shown = int(found["cards"])
+        if not found["listed"] and cards == 0:
+            empty = await self._tracker_tab_is_empty(stage, text)
+            return TrackerListing(False, 0, loaded=empty, pages_read=1, ended=empty)
+        pages_read = 1
+        ended = False
+        while not found["listed"] and pages_read < max_pages:
+            move = await self.advance_tracker_page(pages_read + 1)
+            if move != "advanced":
+                ended = move == "exhausted" or (
+                    move == "unpaged"
+                    and await self._tracker_tab_ends_at(stage, text, shown, cards)
+                )
+                break
+            pages_read += 1
+            found = await self._find_tracker_card(job_id, text)
+            shown = int(found["cards"])
+            cards += shown
+        return TrackerListing(
+            listed=bool(found["listed"]),
+            cards=cards,
+            pages_read=pages_read,
+            ended=ended,
+        )
+
+    async def act_on_tracker_card(
+        self,
+        stage: JobsTrackerStage,
+        job_id: str,
+        item: str,
+        text: JobTrackerTextTable = JOB_TRACKER_EN_US,
+        max_pages: int = _TRACKER_MAX_PAGES,
+    ) -> TrackerCardAction:
+        """Choose ``item`` from ``job_id``'s overflow menu on a tracker tab.
+
+        The tab's pages are walked until they hold the job or run out, since
+        the tracker drops `start=` (#764) and no address reaches a later page.
+        The card is found by structure, the item by its text from the locale
+        table, and each is clicked through a mark set the moment before.
+        Success is the card leaving the list; the caller confirms it against a
+        fresh load of the tab.
+
+        A job the walk never meets is ``absent`` only when the walk saw the
+        end of the tab. A budget that ran out, a pager that stopped answering,
+        and a full page with no pager to read past, unless the tab strip
+        counts exactly the jobs read, all stay ``beyond_first_page``: the tab
+        may hold the job further on. A tab that
+        rendered no card at all is ``unloaded`` unless its count says zero.
+        """
+        await self._open_tracker_stage(stage)
+        found = await self._find_tracker_card(job_id, text)
+        if not found["listed"] and int(found["cards"]) == 0:
+            if not await self._tracker_tab_is_empty(stage, text):
+                return TrackerCardAction("unloaded", 1)
+            return TrackerCardAction("absent", 1)
+        pages_read = 1
+        seen = int(found["cards"])
+        while not found["listed"]:
+            if pages_read >= max_pages:
+                return TrackerCardAction("beyond_first_page", pages_read)
+            move = await self.advance_tracker_page(pages_read + 1)
+            if move == "exhausted":
+                return TrackerCardAction("absent", pages_read)
+            if move == "unpaged":
+                if await self._tracker_tab_ends_at(
+                    stage, text, int(found["cards"]), seen
+                ):
+                    return TrackerCardAction("absent", pages_read)
+                return TrackerCardAction("beyond_first_page", pages_read)
+            if move != "advanced":
+                return TrackerCardAction("beyond_first_page", pages_read)
+            pages_read += 1
+            found = await self._find_tracker_card(job_id, text)
+            seen += int(found["cards"])
+        if found["menus"] != 1:
+            return TrackerCardAction("no_menu", pages_read)
 
         page = self._session.page
-        await page.locator(f"button[{_DISMISS_MARK}]").click(timeout=5000)
-        deadline = self._session.monotonic() + _DISMISS_TIMEOUT
+        await page.locator(f"main button[{_TRACKER_MENU_MARK}]").click(timeout=5000)
+        deadline = self._session.monotonic() + _TRACKER_MENU_TIMEOUT
+        menu: dict[str, int] = {"menus": 0, "items": 0}
         while self._session.monotonic() < deadline:
-            await self._session.delay(_SEARCH_POLL)
-            found = await self._find_search_card(job_id)
-            if found["undo"] and not found["dismiss"]:
-                return "dismissed", cards
-        return "not_dismissed", cards
+            menu = await page.evaluate(
+                TRACKER_MENU_ITEM_JS, {"label": item, "mark": _TRACKER_ITEM_MARK}
+            )
+            if menu["items"] == 1:
+                break
+            await self._session.delay(_TRACKER_POLL)
+        if menu["items"] != 1:
+            await page.keyboard.press("Escape")
+            return TrackerCardAction(
+                "no_item" if menu["menus"] else "no_menu", pages_read
+            )
+
+        await page.locator(f"[{_TRACKER_ITEM_MARK}]").click(timeout=5000)
+        deadline = self._session.monotonic() + _TRACKER_REMOVAL_TIMEOUT
+        while self._session.monotonic() < deadline:
+            await self._session.delay(_TRACKER_POLL)
+            if not (await self._find_tracker_card(job_id, text))["listed"]:
+                return TrackerCardAction("removed", pages_read)
+        return TrackerCardAction("not_removed", pages_read)
+
+    async def dismiss_listed_card(
+        self, job_id: str, deadline: float | None = None
+    ) -> SearchCardOutcome:
+        """Dismiss ``job_id``'s card on the search page already open.
+
+        No wait runs past ``deadline``, a reading of the session clock; a card
+        it leaves no time to click is ``out_of_time``.
+
+        For a job whose id this page's rail was just read with, so the card
+        is not searched for by scrolling. A dismissed card stays in place in
+        its undo state until the next load, so the ids already read from the
+        page still hold; the next load leaves it out, which the caller's next
+        offset has to make up for.
+        """
+        found = await self._find_search_card(job_id)
+        return await self._dismiss_found_card(
+            job_id, await self._await_card_render(job_id, found, deadline), deadline
+        )

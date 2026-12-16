@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from itertools import count
 from unittest.mock import AsyncMock, patch
 from urllib.parse import parse_qs, urlparse
 
 import asyncio
+import time
 
 import pytest
 from patchright.async_api import Error as PatchrightError
@@ -14,6 +17,7 @@ from patchright.async_api import TimeoutError as PlaywrightTimeoutError
 from linkedin_mcp_server.core.exceptions import (
     AuthenticationError,
     InvalidAnswerError,
+    InvalidReferenceError,
     LinkedInOperationError,
 )
 from linkedin_mcp_server.linkedin import jobs as jobs_module
@@ -34,13 +38,19 @@ from linkedin_mcp_server.linkedin.job_pages import (
     JobApplyRead,
     JobPageCapture,
     JobPageReader,
+    TrackerCardAction,
+    TrackerListing,
 )
 from linkedin_mcp_server.linkedin.job_policy import easy_apply_draft_section_error
 from linkedin_mcp_server.linkedin.jobs import JobReader
 from linkedin_mcp_server.linkedin.link_metadata import Reference
 from linkedin_mcp_server.linkedin.navigation import PageNavigator
 from linkedin_mcp_server.linkedin.session import PageSession
-from linkedin_mcp_server.linkedin.text import JOB_APPLY_EN_US, JOB_SAVE_EN_US
+from linkedin_mcp_server.linkedin.text import (
+    JOB_APPLY_EN_US,
+    JOB_SAVE_EN_US,
+    JOB_TRACKER_EN_US,
+)
 from linkedin.support.navigation import navigate
 
 
@@ -3213,6 +3223,342 @@ class TestSearchJobs:
         assert jobs[2] == {"kind": "job", "url": "/jobs/view/333/"}
 
 
+class TestSearchJobsDismiss:
+    """search_jobs dismissing the `dismiss_ids` cards it meets, in place."""
+
+    @pytest.fixture(autouse=True)
+    def _set_search_url(self, mock_page):
+        mock_page.url = "https://www.linkedin.com/jobs/search/?keywords=python"
+
+    @staticmethod
+    async def _search(mock_page, pages, outcomes, *, events=None, sleep=None, **kwargs):
+        """Run a search over ``pages`` of ids, answering dismissals from
+        ``outcomes`` (a job id to an outcome or an exception to raise).
+
+        ``pages`` is a list of each page's ids, or a function answering a
+        page's ids from its URL and the events so far, which then asks for
+        ``max_pages`` too. ``events`` receives each page navigation and each
+        dismissal in order.
+        """
+        reader = _reader(mock_page)
+        events = [] if events is None else events
+        if callable(pages):
+            listing = pages
+            ids = iter(lambda: listing(mock_page.url, events), None)
+        else:
+            ids = iter(pages)
+            kwargs.setdefault("max_pages", len(pages))
+        page_count = count(1)
+
+        async def page_read(url, *args, **kw):
+            navigate(mock_page, url)
+            events.append(("page", url))
+            return captured(mock_page, extracted(f"Page {next(page_count)}"))
+
+        async def dismiss(job_id, deadline=None):
+            events.append(("dismiss", job_id))
+            outcome = outcomes.get(job_id, "dismissed")
+            if isinstance(outcome, BaseException):
+                raise outcome
+            return outcome
+
+        with (
+            patch.object(reader._pages, "_extract_search_page", side_effect=page_read),
+            patch.object(
+                reader._pages,
+                "_extract_job_ids",
+                new_callable=AsyncMock,
+                side_effect=lambda **kw: next(ids),
+            ),
+            patch.object(
+                reader._pages,
+                "_extract_promoted_job_ids",
+                new_callable=AsyncMock,
+                return_value=[],
+            ),
+            patch.object(
+                reader._pages,
+                "_get_total_search_pages",
+                new_callable=AsyncMock,
+                return_value=None,
+            ),
+            patch.object(
+                reader._pages, "dismiss_listed_card", side_effect=dismiss
+            ) as dismiss_mock,
+            patch(
+                "linkedin_mcp_server.linkedin.jobs.asyncio.sleep",
+                new=sleep or AsyncMock(),
+            ),
+        ):
+            result = await reader.search_jobs("python", **kwargs)
+        return result, dismiss_mock
+
+    async def test_known_jobs_are_dismissed_on_the_page_they_are_read_from(
+        self, mock_page
+    ):
+        events: list = []
+        result, _ = await self._search(
+            mock_page,
+            [["111", "222"], ["333", "444"]],
+            {"444": "already_dismissed"},
+            events=events,
+            dismiss_ids=["/jobs/view/222/", "444", "999"],
+        )
+
+        assert [e[0] if e[0] == "page" else e for e in events] == [
+            "page",
+            ("dismiss", "222"),
+            "page",
+            ("dismiss", "444"),
+        ]
+        assert result["dismissed"] == {"222": "dismissed", "444": "already_dismissed"}
+        # The dismissed cards stay in place, so the ids read from the pages
+        # stand; the next load leaves both out, so the offset is two lower.
+        assert result["job_ids"] == ["111", "222", "333", "444"]
+        assert result["pagination"]["next_offset"] == 2
+
+    @pytest.mark.parametrize("outcome", ["dismissed", "not_dismissed"])
+    async def test_no_job_is_lost_behind_a_dismissed_one(self, mock_page, outcome):
+        """LinkedIn leaves a dismissed job out of every later load.
+
+        A fake search of nine jobs, three a page, that leaves out every job
+        clicked before a load, including one whose undo state never showed.
+        The next page and the offset a later call resumes from both step back
+        over what left the list, so the two calls between them read every job.
+        """
+        listing = [str(100 + n) for n in range(9)]
+        events: list = []
+
+        def page_ids(url, events):
+            gone = {e[1] for e in events if e[0] == "dismiss"}
+            start = int(parse_qs(urlparse(url).query).get("start", ["0"])[0])
+            return [jid for jid in listing if jid not in gone][start : start + 3]
+
+        first, _ = await self._search(
+            mock_page,
+            page_ids,
+            {"100": outcome, "101": outcome},
+            events=events,
+            max_pages=2,
+            dismiss_ids=["100", "101", "104"],
+        )
+        rest, _ = await self._search(
+            mock_page,
+            page_ids,
+            {},
+            events=events,
+            max_pages=5,
+            start=first["pagination"]["next_offset"],
+        )
+
+        assert first["job_ids"] == ["100", "101", "102", "103", "104", "105"]
+        assert first["dismissed"] == {
+            "100": outcome,
+            "101": outcome,
+            "104": "dismissed",
+        }
+        assert first["pagination"]["next_offset"] == 3
+        assert rest["job_ids"] == ["106", "107", "108"]
+
+    async def test_a_page_of_failed_dismissals_does_not_end_the_search(self, mock_page):
+        """Every click on a full page failed, and the jobs stayed listed.
+
+        The offset steps back over all of them, so the next load repeats the
+        page. That repeat is passed, not read as the list's end, and the
+        search reaches the jobs behind it; a page repeating with no
+        step-back still stops.
+        """
+        listing = [str(100 + n) for n in range(9)]
+
+        def page_ids(url, events):
+            start = int(parse_qs(urlparse(url).query).get("start", ["0"])[0])
+            return listing[start : start + 3]
+
+        first = listing[:3]
+        result, dismiss = await self._search(
+            mock_page,
+            page_ids,
+            dict.fromkeys(first, "not_dismissed"),
+            max_pages=4,
+            dismiss_ids=first,
+        )
+
+        assert dismiss.await_count == 3
+        assert result["job_ids"] == listing
+        assert result["pagination"] == {
+            "pages_fetched": 4,
+            "next_offset": 9,
+            "reason": "max_pages",
+        }
+
+        # Only one repeat is passed: past it, a list that has ended still ends.
+        result, _ = await self._search(
+            mock_page,
+            page_ids,
+            dict.fromkeys(listing[6:], "not_dismissed"),
+            max_pages=7,
+            dismiss_ids=listing[6:],
+        )
+        assert result["job_ids"] == listing
+        assert result["pagination"]["reason"] == "no_new_ids"
+        assert result["pagination"]["pages_fetched"] == 5
+
+        result, _ = await self._search(
+            mock_page,
+            lambda url, events: listing[:3],
+            {},
+            max_pages=3,
+        )
+        assert result["pagination"]["reason"] == "no_new_ids"
+        assert result["pagination"]["pages_fetched"] == 2
+
+    async def test_without_dismiss_ids_nothing_is_dismissed_or_reported(
+        self, mock_page
+    ):
+        result, dismiss = await self._search(mock_page, [["111"]], {})
+
+        dismiss.assert_not_awaited()
+        assert "dismissed" not in result
+
+    async def test_no_known_job_met_is_an_empty_report(self, mock_page):
+        result, dismiss = await self._search(
+            mock_page, [["111"]], {}, dismiss_ids=["999"]
+        )
+
+        dismiss.assert_not_awaited()
+        assert result["dismissed"] == {}
+
+    async def test_a_job_met_twice_is_dismissed_once(self, mock_page):
+        result, dismiss = await self._search(
+            mock_page, [["111", "222"], ["222", "333"]], {}, dismiss_ids=["222"]
+        )
+
+        assert dismiss.await_count == 1
+        assert result["dismissed"] == {"222": "dismissed"}
+
+    async def test_clicks_past_the_cap_are_skipped(self, mock_page):
+        """Only clicks count: a card already dismissed costs none."""
+        ids = [str(100 + n) for n in range(13)]
+        result, dismiss = await self._search(
+            mock_page,
+            [ids],
+            {"100": "already_dismissed", "101": "no_button", "102": "not_dismissed"},
+            dismiss_ids=ids,
+        )
+
+        assert dismiss.await_count == 12
+        assert [result["dismissed"][jid] for jid in ids[:3]] == [
+            "already_dismissed",
+            "no_button",
+            "not_dismissed",
+        ]
+        assert set(result["dismissed"][jid] for jid in ids[3:11]) == {"dismissed"}
+        assert result["dismissed"]["111"] == "dismissed"
+        assert result["dismissed"]["112"] == "skipped_cap"
+
+    async def test_clicks_are_spaced_by_the_navigation_delay(self, mock_page):
+        sleep = AsyncMock()
+        await self._search(
+            mock_page,
+            [["111", "222", "333"]],
+            {"111": "already_dismissed"},
+            sleep=sleep,
+            dismiss_ids=["111", "222", "333"],
+        )
+
+        # 111 clicked nothing, so only the click after 222's waits.
+        assert sleep.await_args_list == [((jobs_module.NAV_DELAY,),)]
+
+    async def test_a_spent_budget_skips_the_dismissals(self, mock_page):
+        result, dismiss = await self._search(
+            mock_page, [["111"]], {}, dismiss_ids=["111"], tool_timeout=0.0
+        )
+
+        dismiss.assert_not_awaited()
+        assert result["job_ids"] == ["111"]
+        assert result["dismissed"] == {"111": "skipped_time_budget"}
+
+    async def test_every_dismissal_ends_at_the_search_budget(self, mock_page):
+        """The tool timeout must not land inside a dismissal and take the
+        pages already gathered, so each one is handed the budget's end."""
+        before = time.monotonic()
+        result, dismiss = await self._search(
+            mock_page, [["111"]], {}, dismiss_ids=["111"], tool_timeout=10.0
+        )
+        after = time.monotonic()
+
+        (job_id, deadline), _ = dismiss.await_args
+        assert job_id == "111"
+        budget = 10.0 * jobs_module.SEARCH_TIMEOUT_FRACTION
+        assert before + budget <= deadline <= after + budget
+        assert result["dismissed"] == {"111": "dismissed"}
+
+    async def test_a_dismissal_with_no_room_for_its_spacing_is_skipped(self, mock_page):
+        """The first click fits the budget; the second also needs the
+        navigation delay before it, which the budget no longer holds."""
+        timeout = (
+            jobs_module.DISMISS_CLICK_RESERVE + jobs_module.NAV_DELAY / 2
+        ) / jobs_module.SEARCH_TIMEOUT_FRACTION
+        sleep = AsyncMock()
+        result, dismiss = await self._search(
+            mock_page,
+            [["111", "222"]],
+            {},
+            sleep=sleep,
+            dismiss_ids=["111", "222"],
+            tool_timeout=timeout,
+        )
+
+        assert dismiss.await_count == 1
+        sleep.assert_not_awaited()
+        assert result["dismissed"] == {"111": "dismissed", "222": "skipped_time_budget"}
+
+    async def test_a_card_the_deadline_left_no_time_for_is_skipped(self, mock_page):
+        result, _ = await self._search(
+            mock_page, [["111"]], {"111": "out_of_time"}, dismiss_ids=["111"]
+        )
+
+        assert result["dismissed"] == {"111": "skipped_time_budget"}
+        # Nothing was clicked, so the next page keeps its offset.
+        assert result["pagination"]["next_offset"] == 1
+
+    async def test_a_card_not_found_reports_no_button(self, mock_page):
+        result, _ = await self._search(
+            mock_page, [["111"]], {"111": "absent"}, dismiss_ids=["111"]
+        )
+
+        assert result["dismissed"] == {"111": "no_button"}
+
+    async def test_a_failed_dismissal_keeps_the_search(self, mock_page):
+        result, _ = await self._search(
+            mock_page,
+            [["111", "222"], ["333"]],
+            {"111": PlaywrightTimeoutError("click timed out")},
+            dismiss_ids=["111", "222"],
+        )
+
+        assert result["dismissed"] == {"111": "not_dismissed", "222": "dismissed"}
+        assert result["job_ids"] == ["111", "222", "333"]
+        assert "section_errors" not in result
+
+    async def test_an_auth_barrier_while_dismissing_raises(self, mock_page):
+        with pytest.raises(AuthenticationError):
+            await self._search(
+                mock_page,
+                [["111"]],
+                {"111": AuthenticationError("signed out")},
+                dismiss_ids=["111"],
+            )
+
+    async def test_an_invalid_id_is_refused_before_any_page(self, mock_page):
+        events: list = []
+        with pytest.raises(LinkedInOperationError):
+            await self._search(
+                mock_page, [["111"]], {}, events=events, dismiss_ids=["nope"]
+            )
+        assert events == []
+
+
 class TestGetSavedJobs:
     """Tests for get_saved_jobs with job ID extraction and pagination."""
 
@@ -3224,9 +3570,9 @@ class TestGetSavedJobs:
     def _navigating(mock_page, texts, *, lands_on=None):
         """A page double that moves `page.url` the way a navigation does.
 
-        Leaving it fixed makes every page look like the first one, which is
-        the very thing the offset check reads. `lands_on` is the address
-        LinkedIn answers with, for a redirect that does not keep the offset.
+        Leaving it fixed makes every page look like the first one, which the
+        route guard reads. `lands_on` is the address LinkedIn answers with,
+        for a redirect somewhere else.
         """
         supply = iter(texts)
 
@@ -3235,6 +3581,43 @@ class TestGetSavedJobs:
             return captured(mock_page, next(supply))
 
         return navigate
+
+    @staticmethod
+    @contextmanager
+    def _paged(reader, mock_page, pages, *, moves=None, lands_on=None):
+        """Serve ``pages``: the first by address, the rest through the pager.
+
+        The tracker has no address for a later page, so every page after the
+        first is a pager click followed by a read of the page it left behind.
+        ``moves`` is what the pager answers, one per later page by default.
+        """
+        later = iter(pages[1:])
+        answers = iter(moves if moves is not None else ["advanced"] * (len(pages) - 1))
+
+        async def shown(*args, **kwargs):
+            return captured(mock_page, next(later))
+
+        async def advance(page_number):
+            return next(answers, "exhausted")
+
+        with (
+            patch.object(
+                reader._pages,
+                "_extract_saved_jobs_page",
+                side_effect=TestGetSavedJobs._navigating(
+                    mock_page, pages[:1], lands_on=lands_on
+                ),
+            ) as navigated,
+            patch.object(
+                reader._pages, "advance_tracker_page", side_effect=advance
+            ) as advanced,
+            patch.object(reader._pages, "read_shown_tracker_page", side_effect=shown),
+            patch(
+                "linkedin_mcp_server.linkedin.jobs.asyncio.sleep",
+                new_callable=AsyncMock,
+            ),
+        ):
+            yield navigated, advanced
 
     async def test_returns_job_ids(self, mock_page):
         reader = _reader(mock_page)
@@ -3354,12 +3737,8 @@ class TestGetSavedJobs:
         reader = _reader(mock_page)
         id_pages = iter([["100"], ["200"]])
         with (
-            patch.object(
-                reader._pages,
-                "_extract_saved_jobs_page",
-                side_effect=self._navigating(
-                    mock_page, [extracted("page one"), extracted("page two")]
-                ),
+            self._paged(
+                reader, mock_page, [extracted("page one"), extracted("page two")]
             ),
             patch.object(
                 reader._pages,
@@ -3373,30 +3752,24 @@ class TestGetSavedJobs:
                 new_callable=AsyncMock,
                 return_value=2,
             ),
-            patch(
-                "linkedin_mcp_server.linkedin.jobs.asyncio.sleep",
-                new_callable=AsyncMock,
-            ),
         ):
             result = await reader.get_saved_jobs(max_pages=2)
 
         assert result["sections"]["saved_jobs"] == "page one\n---\npage two"
 
-    async def test_pagination_uses_start_offset(self, mock_page):
-        """The my-items list pages in 10s, not the 25 used by job search."""
+    async def test_later_pages_are_clicked_out_of_the_pager(self, mock_page):
+        """The tab is opened once, and its pager serves every page after it.
+
+        `/jobs-tracker/?start=10` lands on `/jobs-tracker/` (measured
+        2026-08-21), so an address cannot ask for a later page and the
+        numbered buttons under the list are what reaches one.
+        """
         reader = _reader(mock_page)
         id_pages = iter([["100", "200"], ["300"], ["400"]])
-        urls_visited: list[str] = []
-
-        navigate = self._navigating(mock_page, [extracted("page text")] * 3)
-
-        async def mock_extract(url, *args, **kwargs):
-            urls_visited.append(url)
-            return await navigate(url)
-
         with (
-            patch.object(
-                reader._pages, "_extract_saved_jobs_page", side_effect=mock_extract
+            self._paged(reader, mock_page, [extracted("page text")] * 3) as (
+                navigated,
+                advanced,
             ),
             patch.object(
                 reader._pages,
@@ -3409,30 +3782,21 @@ class TestGetSavedJobs:
                 "_get_total_list_pages",
                 new_callable=AsyncMock,
                 return_value=None,
-            ),
-            patch(
-                "linkedin_mcp_server.linkedin.jobs.asyncio.sleep",
-                new_callable=AsyncMock,
             ),
         ):
             result = await reader.get_saved_jobs(max_pages=3)
 
         assert result["job_ids"] == ["100", "200", "300", "400"]
-        assert urls_visited == [
-            "https://www.linkedin.com/jobs-tracker/?stage=saved",
-            "https://www.linkedin.com/jobs-tracker/?stage=saved&start=10",
-            "https://www.linkedin.com/jobs-tracker/?stage=saved&start=20",
+        assert [call.args[0] for call in navigated.await_args_list] == [
+            "https://www.linkedin.com/jobs-tracker/?stage=saved"
         ]
+        assert [call.args[0] for call in advanced.await_args_list] == [2, 3]
 
     async def test_early_stop_no_new_ids(self, mock_page):
         reader = _reader(mock_page)
         id_pages = iter([["100"], ["100"]])
         with (
-            patch.object(
-                reader._pages,
-                "_extract_saved_jobs_page",
-                side_effect=self._navigating(mock_page, [extracted("text")] * 2),
-            ) as mock_extract,
+            self._paged(reader, mock_page, [extracted("text")] * 2) as (_, advanced),
             patch.object(
                 reader._pages,
                 "_extract_job_ids",
@@ -3444,17 +3808,13 @@ class TestGetSavedJobs:
                 "_get_total_list_pages",
                 new_callable=AsyncMock,
                 return_value=None,
-            ),
-            patch(
-                "linkedin_mcp_server.linkedin.jobs.asyncio.sleep",
-                new_callable=AsyncMock,
             ),
         ):
             result = await reader.get_saved_jobs(max_pages=5)
 
         assert result["job_ids"] == ["100"]
         # Stops on the repeat page rather than exhausting max_pages
-        assert mock_extract.await_count == 2
+        assert advanced.await_count == 1
 
     async def test_a_picker_without_main_is_an_auth_error(self, mock_page):
         """The picker keeps the list's address, so the route guard clears it.
@@ -3597,26 +3957,44 @@ class TestGetSavedJobs:
         assert result["job_ids"] == []
         assert "section_errors" not in result
 
-    async def test_a_dropped_offset_stops_the_list(self, mock_page):
-        """The redirect keeps the path and loses the query.
+    async def test_a_pager_that_will_not_move_stops_the_list(self, mock_page):
+        """A page the pager would not show ends the list, and says so.
 
-        Measured on 2026-08-21: `/jobs-tracker/?start=10` lands on
-        `/jobs-tracker/`, so the second request is served the first page.
-        Reading it appends the whole list to itself under `saved_jobs` before
-        the no-new-ids branch stops the loop, and every further offset costs
-        another navigation for the same page.
+        The tab has more jobs than the pages read, and nothing in a short
+        list says that by itself: an account with eleven saved jobs would get
+        ten back and read as an account with ten.
         """
         reader = _reader(mock_page)
         with (
+            self._paged(
+                reader, mock_page, [extracted("the list")], moves=["stalled"]
+            ) as (_, advanced),
             patch.object(
                 reader._pages,
-                "_extract_saved_jobs_page",
-                side_effect=self._navigating(
-                    mock_page,
-                    [extracted("the list")] * 3,
-                    lands_on="https://www.linkedin.com/jobs-tracker/",
-                ),
-            ) as mock_extract,
+                "_extract_job_ids",
+                new_callable=AsyncMock,
+                return_value=[str(100 + index) for index in range(10)],
+            ),
+            patch.object(
+                reader._pages,
+                "_get_total_list_pages",
+                new_callable=AsyncMock,
+                return_value=None,
+            ),
+        ):
+            result = await reader.get_saved_jobs(max_pages=3)
+
+        assert result["sections"]["saved_jobs"] == "the list"
+        assert advanced.await_count == 1
+        assert (
+            result["section_errors"]["saved_jobs"]["error_type"] == "pagination_stopped"
+        )
+
+    async def test_a_tab_of_one_page_ends_without_an_error(self, mock_page):
+        """A tab that fits on one page renders no pager, and that is the end."""
+        reader = _reader(mock_page)
+        with (
+            self._paged(reader, mock_page, [extracted("the list")], moves=["unpaged"]),
             patch.object(
                 reader._pages,
                 "_extract_job_ids",
@@ -3629,32 +4007,103 @@ class TestGetSavedJobs:
                 new_callable=AsyncMock,
                 return_value=None,
             ),
-            patch(
-                "linkedin_mcp_server.linkedin.jobs.asyncio.sleep",
-                new_callable=AsyncMock,
-            ),
         ):
             result = await reader.get_saved_jobs(max_pages=3)
 
         assert result["job_ids"] == ["100", "200"]
-        assert result["sections"]["saved_jobs"] == "the list"
-        assert mock_extract.await_count == 2
-        # An account with eleven saved jobs gets ten and no sign of the rest,
-        # which is exactly what an account with ten saved jobs gets.
+        assert "section_errors" not in result
+
+    async def test_a_full_page_with_no_pager_is_reported(self, mock_page):
+        """Ten jobs and no pager is a pager that was not read, not an end.
+
+        LinkedIn shows one whenever the tab holds more than a page, so its
+        absence under a full page is the reader missing it.
+        """
+        reader = _reader(mock_page)
+        with (
+            self._paged(reader, mock_page, [extracted("the list")], moves=["unpaged"]),
+            patch.object(
+                reader._pages,
+                "_extract_job_ids",
+                new_callable=AsyncMock,
+                return_value=[str(100 + index) for index in range(10)],
+            ),
+            patch.object(
+                reader._pages,
+                "_get_total_list_pages",
+                new_callable=AsyncMock,
+                return_value=None,
+            ),
+        ):
+            result = await reader.get_saved_jobs(max_pages=3)
+
         assert (
             result["section_errors"]["saved_jobs"]["error_type"] == "pagination_stopped"
         )
+
+    async def test_a_full_page_the_tab_count_covers_ends_quietly(self, mock_page):
+        """Ten jobs, no pager and a tab reading "Applied · 10" is the whole tab."""
+        reader = _reader(mock_page)
+        with (
+            self._paged(
+                reader,
+                mock_page,
+                [extracted("Saved · 0\nApplied · 10\nthe list")],
+                moves=["unpaged"],
+            ),
+            patch.object(
+                reader._pages,
+                "_extract_job_ids",
+                new_callable=AsyncMock,
+                return_value=[str(100 + index) for index in range(10)],
+            ),
+            patch.object(
+                reader._pages,
+                "_get_total_list_pages",
+                new_callable=AsyncMock,
+                return_value=None,
+            ),
+        ):
+            result = await reader.get_saved_jobs(max_pages=3, stage="applied")
+
+        assert len(result["job_ids"]) == 10
+        assert "section_errors" not in result
+
+    async def test_a_tab_that_runs_out_of_pages_ends_quietly(self, mock_page):
+        """The pager offering no page three is the whole tab, read."""
+        reader = _reader(mock_page)
+        id_pages = iter([["100"], ["200"]])
+        with (
+            self._paged(
+                reader,
+                mock_page,
+                [extracted("page one"), extracted("page two")],
+                moves=["advanced", "exhausted"],
+            ),
+            patch.object(
+                reader._pages,
+                "_extract_job_ids",
+                new_callable=AsyncMock,
+                side_effect=lambda **kw: next(id_pages),
+            ),
+            patch.object(
+                reader._pages,
+                "_get_total_list_pages",
+                new_callable=AsyncMock,
+                return_value=None,
+            ),
+        ):
+            result = await reader.get_saved_jobs(max_pages=5)
+
+        assert result["job_ids"] == ["100", "200"]
+        assert "section_errors" not in result
 
     async def test_stops_at_total_pages(self, mock_page):
         """The pager's page count caps pagination below max_pages."""
         reader = _reader(mock_page)
         id_pages = iter([["100"], ["200"], ["300"]])
         with (
-            patch.object(
-                reader._pages,
-                "_extract_saved_jobs_page",
-                side_effect=self._navigating(mock_page, [extracted("text")] * 3),
-            ) as mock_extract,
+            self._paged(reader, mock_page, [extracted("text")] * 3) as (_, advanced),
             patch.object(
                 reader._pages,
                 "_extract_job_ids",
@@ -3667,15 +4116,11 @@ class TestGetSavedJobs:
                 new_callable=AsyncMock,
                 return_value=2,
             ) as mock_total_pages,
-            patch(
-                "linkedin_mcp_server.linkedin.jobs.asyncio.sleep",
-                new_callable=AsyncMock,
-            ),
         ):
             result = await reader.get_saved_jobs(max_pages=10)
 
         # Both pages the pager reports, and no more.
-        assert mock_extract.await_count == 2
+        assert advanced.await_count == 1
         assert mock_total_pages.await_count == 1
         assert result["job_ids"] == ["100", "200"]
 
@@ -3688,13 +4133,11 @@ class TestGetSavedJobs:
         were no more pages" — which look identical otherwise.
         """
         reader = _reader(mock_page)
-        pages = iter([extracted("first page"), extracted(RATE_LIMITED_SECTION_TEXT)])
         with (
-            patch.object(
-                reader._pages,
-                "_extract_saved_jobs_page",
-                new_callable=AsyncMock,
-                side_effect=lambda *a, **kw: captured(mock_page, next(pages)),
+            self._paged(
+                reader,
+                mock_page,
+                [extracted("first page"), extracted(RATE_LIMITED_SECTION_TEXT)],
             ),
             patch.object(
                 reader._pages,
@@ -3707,10 +4150,6 @@ class TestGetSavedJobs:
                 "_get_total_list_pages",
                 new_callable=AsyncMock,
                 return_value=None,
-            ),
-            patch(
-                "linkedin_mcp_server.linkedin.jobs.asyncio.sleep",
-                new_callable=AsyncMock,
             ),
         ):
             result = await reader.get_saved_jobs(max_pages=3)
@@ -3839,46 +4278,44 @@ class TestGetSavedJobs:
         assert "references" not in result
         assert "saved_jobs" in result["section_errors"]
 
-    async def test_a_page_count_read_that_moves_the_address_stops_the_list(
-        self, mock_page
-    ):
-        """The offset is judged after the page-count read, not before it.
+    async def test_a_later_page_that_is_not_the_tab_is_dropped(self, mock_page):
+        """The route guard judges a clicked page too, not just a navigated one.
 
-        The count is a DOM read, and the page under it can move while it
-        happens: this list is the one LinkedIn redirects, and the redirect
-        rewrites the query. The capture predates that, so an offset judged
-        from `landed_url` reads the address the extraction saw and accepts a
-        page served at some other offset, whose ids then join the list under
-        the caller's own `start`.
-
-        Only the order is under test here. The page lands exactly where it
-        was asked to, and nothing but the count read moves it, so a check
-        taken before that read passes and one taken after it stops.
+        A pager click is a page change without a navigation, so the address
+        is read where the click left it. A tab that answered with something
+        else keeps its earlier pages and says why it stopped.
         """
         reader = _reader(mock_page)
+        pages = [extracted("first page"), extracted("somewhere else")]
 
-        async def read_page(url, *args, **kwargs):
-            mock_page.url = url
-            return captured(mock_page, extracted("first page"))
-
-        async def count_pages_and_drift():
-            mock_page.url = "https://www.linkedin.com/jobs-tracker/?start=10"
-            return None
+        async def shown(*args, **kwargs):
+            mock_page.url = "https://www.linkedin.com/feed/"
+            return captured(mock_page, pages[1])
 
         with (
             patch.object(
-                reader._pages, "_extract_saved_jobs_page", side_effect=read_page
+                reader._pages,
+                "_extract_saved_jobs_page",
+                side_effect=self._navigating(mock_page, pages[:1]),
             ),
+            patch.object(
+                reader._pages,
+                "advance_tracker_page",
+                new_callable=AsyncMock,
+                return_value="advanced",
+            ),
+            patch.object(reader._pages, "read_shown_tracker_page", side_effect=shown),
             patch.object(
                 reader._pages,
                 "_extract_job_ids",
                 new_callable=AsyncMock,
                 return_value=["100"],
-            ) as mock_ids,
+            ),
             patch.object(
                 reader._pages,
                 "_get_total_list_pages",
-                side_effect=count_pages_and_drift,
+                new_callable=AsyncMock,
+                return_value=None,
             ),
             patch(
                 "linkedin_mcp_server.linkedin.jobs.asyncio.sleep",
@@ -3887,12 +4324,9 @@ class TestGetSavedJobs:
         ):
             result = await reader.get_saved_jobs(max_pages=2)
 
-        mock_ids.assert_not_awaited()
-        assert result["job_ids"] == []
-        assert result["sections"] == {}
-        assert (
-            result["section_errors"]["saved_jobs"]["error_type"] == "pagination_stopped"
-        )
+        assert result["job_ids"] == ["100"]
+        assert result["sections"]["saved_jobs"] == "first page"
+        assert "saved_jobs" in result["section_errors"]
 
     async def test_saved_references_are_capped_at_fifteen_across_pages(self, mock_page):
         """Two pages of twelve unique jobs each, and fifteen come back.
@@ -3923,11 +4357,7 @@ class TestGetSavedJobs:
             ]
         )
         with (
-            patch.object(
-                reader._pages,
-                "_extract_saved_jobs_page",
-                side_effect=self._navigating(mock_page, pages),
-            ),
+            self._paged(reader, mock_page, pages),
             patch.object(
                 reader._pages,
                 "_extract_job_ids",
@@ -3939,10 +4369,6 @@ class TestGetSavedJobs:
                 "_get_total_list_pages",
                 new_callable=AsyncMock,
                 return_value=None,
-            ),
-            patch(
-                "linkedin_mcp_server.linkedin.jobs.asyncio.sleep",
-                new_callable=AsyncMock,
             ),
         ):
             result = await reader.get_saved_jobs(max_pages=2)
@@ -3978,11 +4404,7 @@ class TestGetSavedJobs:
         ]
         id_pages = iter([["100"], ["200"]])
         with (
-            patch.object(
-                reader._pages,
-                "_extract_saved_jobs_page",
-                side_effect=self._navigating(mock_page, pages),
-            ),
+            self._paged(reader, mock_page, pages),
             patch.object(
                 reader._pages,
                 "_extract_job_ids",
@@ -3994,10 +4416,6 @@ class TestGetSavedJobs:
                 "_get_total_list_pages",
                 new_callable=AsyncMock,
                 return_value=None,
-            ),
-            patch(
-                "linkedin_mcp_server.linkedin.jobs.asyncio.sleep",
-                new_callable=AsyncMock,
             ),
         ):
             result = await reader.get_saved_jobs(max_pages=2)
@@ -4219,3 +4637,244 @@ class TestSaveJob:
 
         clicking.assert_not_awaited()
         assert "123" in str(raised.value)
+
+
+class TestTrackerActions:
+    """unsave_job and archive_job, over a stubbed tracker page reader."""
+
+    @staticmethod
+    def _stub(reader, outcome, *listings, pages_read=1):
+        act = patch.object(
+            reader._pages,
+            "act_on_tracker_card",
+            new_callable=AsyncMock,
+            return_value=TrackerCardAction(outcome, pages_read),
+        )
+        read = patch.object(
+            reader._pages,
+            "read_tracker_listing",
+            new_callable=AsyncMock,
+            side_effect=list(listings),
+        )
+        sleep = patch(
+            "linkedin_mcp_server.linkedin.jobs.asyncio.sleep", new_callable=AsyncMock
+        )
+        return act, read, sleep
+
+    async def test_unsave_chooses_unsave_on_the_saved_tab_and_rechecks(self, mock_page):
+        reader = _reader(mock_page)
+        act, read, sleep = self._stub(reader, "removed", TrackerListing(False, 2))
+        with act as acting, read as reading, sleep:
+            result = await reader.unsave_job("/jobs/view/4400000101/")
+
+        acting.assert_awaited_once_with(
+            "saved", "4400000101", JOB_TRACKER_EN_US.unsave_item, JOB_TRACKER_EN_US
+        )
+        reading.assert_awaited_once_with(
+            "saved", "4400000101", JOB_TRACKER_EN_US, max_pages=1
+        )
+        assert result == {
+            "url": "https://www.linkedin.com/jobs-tracker/?stage=saved",
+            "job_id": "4400000101",
+            "saved": False,
+            "already_unsaved": False,
+        }
+
+    async def test_a_job_the_saved_tab_lacks_is_already_unsaved(self, mock_page):
+        reader = _reader(mock_page)
+        act, read, sleep = self._stub(reader, "absent")
+        with act, read as reading, sleep:
+            result = await reader.unsave_job("123")
+
+        reading.assert_not_awaited()
+        assert result["already_unsaved"] is True
+
+    async def test_a_removal_undone_by_a_reload_is_an_error(self, mock_page):
+        reader = _reader(mock_page)
+        act, read, sleep = self._stub(reader, "removed", TrackerListing(True, 3))
+        with act, read, sleep:
+            with pytest.raises(LinkedInOperationError, match="back after a reload"):
+                await reader.unsave_job("123")
+
+    async def test_a_recheck_reads_as_far_as_the_action_walked(self, mock_page):
+        """A card found on page three is rechecked over three pages, not ten."""
+        reader = _reader(mock_page)
+        act, read, sleep = self._stub(
+            reader, "removed", TrackerListing(False, 30), pages_read=3
+        )
+        with act, read as reading, sleep:
+            await reader.unsave_job("123")
+
+        reading.assert_awaited_once_with("saved", "123", JOB_TRACKER_EN_US, max_pages=3)
+
+    async def test_a_recheck_the_pager_cut_short_does_not_confirm_a_removal(
+        self, mock_page
+    ):
+        """A job back on page three is not disproven by a walk stuck on page one."""
+        reader = _reader(mock_page)
+        act, read, sleep = self._stub(
+            reader,
+            "removed",
+            TrackerListing(False, 10, pages_read=1, ended=False),
+            pages_read=3,
+        )
+        with act, read, sleep:
+            with pytest.raises(LinkedInOperationError, match="stopped at page 1"):
+                await reader.unsave_job("123")
+
+    async def test_a_recheck_of_a_tab_that_shrank_confirms_a_removal(self, mock_page):
+        """The job was the only one on page three; the reload has two pages."""
+        reader = _reader(mock_page)
+        act, read, sleep = self._stub(
+            reader, "removed", TrackerListing(False, 20, pages_read=2), pages_read=3
+        )
+        with act, read, sleep:
+            result = await reader.unsave_job("123")
+
+        assert result["already_unsaved"] is False
+
+    async def test_an_archived_tab_the_pager_cut_short_is_not_neither_tab(
+        self, mock_page
+    ):
+        reader = _reader(mock_page)
+        act, read, sleep = self._stub(
+            reader, "absent", TrackerListing(False, 10, pages_read=1, ended=False)
+        )
+        with act, read, sleep:
+            with pytest.raises(LinkedInOperationError, match="past page 1") as raised:
+                await reader.archive_job("123")
+
+        assert not isinstance(raised.value, InvalidReferenceError)
+
+    @pytest.mark.parametrize(
+        ("outcome", "message"),
+        [
+            ("beyond_first_page", "pager stopped"),
+            ("no_menu", "menu could not be found"),
+            ("no_item", "has no 'Unsave' item"),
+            ("not_removed", "stayed in"),
+        ],
+    )
+    async def test_an_action_that_did_not_happen_is_an_error(
+        self, mock_page, outcome, message
+    ):
+        reader = _reader(mock_page)
+        act, read, sleep = self._stub(reader, outcome)
+        with act, read, sleep:
+            with pytest.raises(LinkedInOperationError, match=message):
+                await reader.unsave_job("123")
+
+    async def test_archive_chooses_archive_on_the_named_tab(self, mock_page):
+        reader = _reader(mock_page)
+        act, read, sleep = self._stub(reader, "removed", TrackerListing(False, 9))
+        with act as acting, read as reading, sleep:
+            result = await reader.archive_job("123")
+
+        acting.assert_awaited_once_with(
+            "applied", "123", JOB_TRACKER_EN_US.archive_item, JOB_TRACKER_EN_US
+        )
+        reading.assert_awaited_once_with(
+            "applied", "123", JOB_TRACKER_EN_US, max_pages=1
+        )
+        assert result == {
+            "url": "https://www.linkedin.com/jobs-tracker/?stage=archived",
+            "job_id": "123",
+            "stage": "applied",
+            "archived": True,
+            "already_archived": False,
+        }
+
+    async def test_a_job_already_archived_is_found_there(self, mock_page):
+        reader = _reader(mock_page)
+        act, read, sleep = self._stub(reader, "absent", TrackerListing(True, 1))
+        with act, read as reading, sleep:
+            result = await reader.archive_job("123", stage="saved")
+
+        reading.assert_awaited_once_with("archived", "123", JOB_TRACKER_EN_US)
+        assert result["already_archived"] is True
+
+    async def test_a_job_in_neither_tab_is_an_error(self, mock_page):
+        reader = _reader(mock_page)
+        act, read, sleep = self._stub(reader, "absent", TrackerListing(False, 4))
+        with act, read, sleep:
+            with pytest.raises(InvalidReferenceError, match="neither.*as stage"):
+                await reader.archive_job("123")
+
+    async def test_archiving_from_the_archived_tab_is_refused(self, mock_page):
+        reader = _reader(mock_page)
+        act, read, sleep = self._stub(reader, "absent")
+        with act as acting, read, sleep:
+            with pytest.raises(ValueError):
+                await reader.archive_job("123", stage="archived")
+
+        acting.assert_not_awaited()
+
+    async def test_a_tab_the_walk_could_not_finish_asks_the_archived_tab(
+        self, mock_page
+    ):
+        """A job already archived is gone from the tab it was archived from."""
+        reader = _reader(mock_page)
+        act, read, sleep = self._stub(
+            reader, "beyond_first_page", TrackerListing(True, 2)
+        )
+        with act, read as reading, sleep:
+            result = await reader.archive_job("123")
+
+        reading.assert_awaited_once_with("archived", "123", JOB_TRACKER_EN_US)
+        assert result["already_archived"] is True
+
+    async def test_a_full_tab_and_no_archived_job_is_the_paging_error(self, mock_page):
+        reader = _reader(mock_page)
+        act, read, sleep = self._stub(
+            reader, "beyond_first_page", TrackerListing(False, 2)
+        )
+        with act, read, sleep:
+            with pytest.raises(LinkedInOperationError, match="pager stopped"):
+                await reader.archive_job("123")
+
+    async def test_an_unloaded_tab_is_an_error_and_nothing_is_rechecked(
+        self, mock_page
+    ):
+        reader = _reader(mock_page)
+        act, read, sleep = self._stub(reader, "unloaded")
+        with act, read as reading, sleep:
+            with pytest.raises(LinkedInOperationError, match="not have finished"):
+                await reader.unsave_job("123")
+
+        reading.assert_not_awaited()
+
+    async def test_a_reload_that_shows_nothing_does_not_confirm_a_removal(
+        self, mock_page
+    ):
+        reader = _reader(mock_page)
+        act, read, sleep = self._stub(
+            reader, "removed", TrackerListing(False, 0, loaded=False)
+        )
+        with act, read, sleep:
+            with pytest.raises(LinkedInOperationError, match="could not be confirmed"):
+                await reader.unsave_job("123")
+
+    async def test_a_reload_proven_empty_confirms_a_removal(self, mock_page):
+        """Removing the last saved job leaves a tab that counts zero."""
+        reader = _reader(mock_page)
+        act, read, sleep = self._stub(reader, "removed", TrackerListing(False, 0))
+        with act, read, sleep:
+            result = await reader.unsave_job("123")
+
+        assert result["already_unsaved"] is False
+
+    async def test_an_archived_tab_that_showed_nothing_is_not_neither_tab(
+        self, mock_page
+    ):
+        """The archived tab has no count, so an empty read of it proves nothing."""
+        reader = _reader(mock_page)
+        act, read, sleep = self._stub(
+            reader, "absent", TrackerListing(False, 0, loaded=False)
+        )
+        with act, read, sleep:
+            with pytest.raises(
+                LinkedInOperationError, match="could not be told"
+            ) as raised:
+                await reader.archive_job("123")
+
+        assert not isinstance(raised.value, InvalidReferenceError)

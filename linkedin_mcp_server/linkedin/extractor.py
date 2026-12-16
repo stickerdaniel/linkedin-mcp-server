@@ -203,6 +203,7 @@ class LinkedInExtractor:
         sort_by: str | None = None,
         tool_timeout: float = DEFAULT_TOOL_TIMEOUT_SECONDS,
         start: int = 0,
+        dismiss_ids: list[str] | None = None,
     ) -> dict[str, Any]:
         """Search for jobs with pagination and job ID extraction."""
         return await self._jobs.search_jobs(
@@ -217,6 +218,7 @@ class LinkedInExtractor:
             sort_by,
             tool_timeout,
             start,
+            dismiss_ids,
         )
 
     async def get_saved_jobs(
@@ -228,6 +230,16 @@ class LinkedInExtractor:
     async def save_job(self, job_id: str) -> dict[str, Any]:
         """Save a job posting to the account's saved jobs."""
         return await self._jobs.save_job(job_id)
+
+    async def unsave_job(self, job_id: str) -> dict[str, Any]:
+        """Remove a job from the account's saved jobs."""
+        return await self._jobs.unsave_job(job_id)
+
+    async def archive_job(
+        self, job_id: str, stage: JobsTrackerStage = "applied"
+    ) -> dict[str, Any]:
+        """Move a job from one job-tracker tab to the archived one."""
+        return await self._jobs.archive_job(job_id, stage)
 
     async def dismiss_job(self, job_id: str) -> dict[str, Any]:
         """Dismiss a job from job search through its result card."""
