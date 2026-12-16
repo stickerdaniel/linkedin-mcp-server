@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 from weakref import WeakKeyDictionary
+from patchright.async_api import BrowserContext
+
 from linkedin_mcp_server.core.destination import linkedin_element
 
 from linkedin_mcp_server.linkedin.navigation import PageNavigator
@@ -59,7 +61,7 @@ EXISTING_POST_WORK_JS = r"""() => {
 # rich-text box does not prove that the post is plain text. Unsupported markup
 # fails closed; only author links before and outside the editor can hold avatars.
 COMPOSER_GUARD_JS = r"""(button, args) => {
-    const {dialog, editor, author, audience, action, text, deadline, click, write = false} = args;
+    const {dialog, editor, author, audience, action, text, deadline, activationDeadline, click, write = false} = args;
     const visible = el => !!el && el.isConnected && el.getClientRects().length > 0;
     const all = selector => [...dialog.querySelectorAll(selector)].filter(visible);
     const inspect = filled => {
@@ -71,6 +73,11 @@ COMPOSER_GUARD_JS = r"""(button, args) => {
         if (dialogs.length !== 1 || dialogs[0] !== dialog
             || (button.getAttribute('aria-label') || button.innerText).trim() !== action)
             return {ok: false, reason: 'composer_changed'};
+        const buttons = all('button,[role="button"]');
+        const actions = buttons.filter(el =>
+            (el.getAttribute('aria-label') || el.innerText).trim() === action);
+        if (actions.length !== 1 || actions[0] !== button)
+            return {ok: false, reason: 'composer_changed'};
         const authors = all('a[href*="/in/"]');
         if (all('a[href*="/company/"],a[href*="/school/"],a[href*="/showcase/"]').length)
             return {ok: false, reason: 'organization_actor'};
@@ -79,7 +86,7 @@ COMPOSER_GUARD_JS = r"""(button, args) => {
             return url.origin !== 'https://www.linkedin.com' || url.search || url.hash
                 || url.origin + url.pathname.replace(/\/$/, '') + '/' !== author;
         })) return {ok: false, reason: 'author_changed'};
-        const audiences = all('button,[role="button"]').filter(el =>
+        const audiences = buttons.filter(el =>
             (el.getAttribute('aria-label') || el.innerText).trim() === audience);
         if (audiences.length !== 1) return {ok: false, reason: 'audience_changed'};
         const body = editor.innerText;
@@ -100,7 +107,8 @@ COMPOSER_GUARD_JS = r"""(button, args) => {
         if (media.length || images.length || files)
             return {ok: false, reason: 'unsupported_attachment'};
         if (Date.now() >= deadline) return {ok: false, reason: 'preview_expired'};
-        if (click && (button.disabled || button.getAttribute('aria-disabled') === 'true'))
+        if (click && (button.disabled || button.getAttribute('aria-disabled') === 'true'
+            || Date.now() >= activationDeadline))
             return {ok: false, reason: 'publish_disabled'};
         return {ok: true};
     };
@@ -157,9 +165,11 @@ class PostState:
     lock: asyncio.Lock
 
 
-# Ready-extractor returns a fresh facade per call. Share previews/lock on the
-# actual Page, without retaining the page after the browser is closed.
-_STATES: WeakKeyDictionary[Any, PostState] = WeakKeyDictionary()
+# The runtime renews the tab between calls. A new browser context loses the
+# previous context's previews, while a routine tab renewal keeps them.
+_STATES: WeakKeyDictionary[BrowserContext, PostState] = WeakKeyDictionary()
+_POST_ACTIVATION_SECONDS = 2.0
+_POST_ACTIVATION_POLL = 0.05
 
 
 def profile_url(value: str) -> str:
@@ -199,6 +209,10 @@ def validate_post_text(text: str) -> None:
         )
 
 
+class PostComposerOccupied(ValueError):
+    """The tool must leave open browser work in place."""
+
+
 class PostWriter:
     """Keep bounded, expiring, single-attempt previews per extractor session."""
 
@@ -212,7 +226,12 @@ class PostWriter:
         self._session = session
         self._navigator = navigator
         self._resolve_author = resolve_author
-        self._state = _STATES.setdefault(session.page, PostState({}, asyncio.Lock()))
+
+    @property
+    def _state(self) -> PostState:
+        return _STATES.setdefault(
+            self._session.page.context, PostState({}, asyncio.Lock())
+        )
 
     async def prepare_post(self, text: str) -> dict[str, Any]:
         """Bind a preview to the signed-in author without opening the composer."""
@@ -224,12 +243,17 @@ class PostWriter:
 
     async def _refuse_existing_work(self) -> None:
         """Preserve operator edits before either author lookup or composition."""
+        if (
+            self._session.page.url == "about:blank"
+            and await self._session.is_empty_blank_page()
+        ):
+            return
         existing_work = await self._session.run_on_linkedin(EXISTING_POST_WORK_JS)
         if (
             not isinstance(existing_work, dict)
             or existing_work.get("blocked") is not False
         ):
-            raise ValueError(
+            raise PostComposerOccupied(
                 "Existing browser work cannot be safely replaced. Save or close "
                 "open dialogs, editors and uploads before preparing or publishing. "
                 "No navigation or post was attempted."
@@ -373,8 +397,28 @@ class PostWriter:
                             "published": False,
                             "retry_allowed": False,
                         }
-                    args = {**args, "text": draft.text, "click": True}
-                    valid = await checked_button.evaluate(COMPOSER_GUARD_JS, args)
+                    activation_end = time.monotonic() + _POST_ACTIVATION_SECONDS
+                    args = {
+                        **args,
+                        "text": draft.text,
+                        "click": True,
+                        "activationDeadline": (time.time() + _POST_ACTIVATION_SECONDS)
+                        * 1000,
+                    }
+                    while True:
+                        valid = await checked_button.evaluate(COMPOSER_GUARD_JS, args)
+                        if valid["ok"] or valid["reason"] != "publish_disabled":
+                            break
+                        remaining = (
+                            min(activation_end, draft.expires) - time.monotonic()
+                        )
+                        if remaining <= 0:
+                            if draft.expires <= time.monotonic():
+                                valid["reason"] = "preview_expired"
+                            break
+                        # A disabled result proves that no click happened.
+                        # Recheck the same pinned elements before trying again.
+                        await asyncio.sleep(min(_POST_ACTIVATION_POLL, remaining))
                     if not valid["ok"]:
                         return {
                             "status": "not_submitted",

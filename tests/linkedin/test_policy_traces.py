@@ -159,7 +159,7 @@ async def test_tool_schema_trace_keeps_people_boundary_coercion_and_inventory():
         "tool_schemas"
     ]
 
-    assert len(schemas) == 27
+    assert len(schemas) == 31
     assert {"prepare_post", "publish_post"} <= schemas.keys()
     assert schemas["prepare_post"]["input"]["required"] == ["text"]
     publish = schemas["publish_post"]["input"]

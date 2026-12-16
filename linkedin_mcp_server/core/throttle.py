@@ -78,6 +78,17 @@ def watch_responses(page: Any) -> None:
     page.on("response", _record)
 
 
+def unwatch_responses(page: Any) -> None:
+    """Stop recording a page that no call works on any more.
+
+    A retired tab that failed to close can still send requests, and they
+    would be tagged with the running call and count as its refusals.
+    """
+    page.remove_listener("request", _note_request)
+    page.remove_listener("response", _record)
+    _watched.discard(page)
+
+
 # Whether the running task is a call that owns the browser. The record
 # describes that call only: a browserless call such as get_session_status runs
 # beside it, never clears the record, and must not report the refusals of the

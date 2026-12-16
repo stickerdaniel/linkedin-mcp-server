@@ -25,7 +25,8 @@ async def dom_page():
                 channel="chromium",
                 executable_path=os.getenv("POST_TEST_BROWSER"),
             )
-            page = await browser.new_page()
+            context = await browser.new_context()
+            page = await context.new_page()
         except Exception as exc:
             pytest.skip(f"chromium unavailable: {exc}")
         try:
@@ -418,3 +419,42 @@ async def test_feed_media_and_empty_inline_placeholder_allow_author_lookup(dom_p
     resolve.assert_awaited_once_with()
     nav._navigate_to_page.assert_not_called()
     assert await page.locator("main").inner_html() == before
+
+
+async def test_preview_survives_tab_renewal_and_waits_for_the_post_button(dom_page):
+    author = "https://www.linkedin.com/in/test-author/"
+    text = "An approved post"
+    writer = PostWriter(
+        PageSession(dom_page),
+        MagicMock(),
+        resolve_author=AsyncMock(return_value=author),
+    )
+    preview = await writer.prepare_post(text)
+
+    page = await dom_page.context.new_page()
+    await dom_page.close()
+    submits = []
+
+    async def route(request):
+        if "/feed/update/" in request.request.url:
+            submits.append(request.request.url)
+            html = f'<main><article><header><a href="{author}">Author</a></header><p>{text}</p></article></main>'
+        else:
+            html = f"""<html lang="en"><dialog open>
+              <a href="{author}">Author</a><button>Anyone</button>
+              <div role="textbox" contenteditable="true"
+                oninput="setTimeout(() => document.getElementById('post').disabled = false, 180)"></div>
+              <button id="post" disabled onclick="location.href='/feed/update/urn:li:activity:123/'">Post</button>
+            </dialog></html>"""
+        await request.fulfill(body=html, content_type="text/html")
+
+    await page.route("**/*", route)
+    publisher = PostWriter(PageSession(page), MagicMock(_navigate_to_page=page.goto))
+
+    result = await publisher.publish(preview["draft_id"], text, confirmed=True)
+
+    assert result["status"] == "published"
+    assert submits == ["https://www.linkedin.com/feed/update/urn:li:activity:123/"]
+    with pytest.raises(ValueError, match="Attempt already made"):
+        await publisher.publish(preview["draft_id"], text, confirmed=True)
+    assert len(submits) == 1

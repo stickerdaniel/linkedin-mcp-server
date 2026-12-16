@@ -11,6 +11,13 @@
     {
       "call": "extract_page",
       "callback_id": "callback-1",
+      "event": "response",
+      "kind": "listener.add",
+      "section": "section"
+    },
+    {
+      "call": "extract_page",
+      "callback_id": "callback-2",
       "event": "framenavigated",
       "kind": "listener.add",
       "section": "section"
@@ -59,7 +66,7 @@
     },
     {
       "call": "extract_page",
-      "callback_id": "callback-1",
+      "callback_id": "callback-2",
       "event": "framenavigated",
       "kind": "listener.remove",
       "section": "section"
@@ -111,6 +118,13 @@
       "kind": "evaluate",
       "operation": "root_content",
       "program_digest": "e6b2be4ebddd",
+      "section": "section"
+    },
+    {
+      "call": "extract_page",
+      "callback_id": "callback-3",
+      "event": "response",
+      "kind": "listener.remove",
       "section": "section"
     }
   ],

@@ -29,6 +29,7 @@ from linkedin_mcp_server.core.exceptions import AccountRestrictedError
 from linkedin_mcp_server.daemon.core.call import AuthRequest, Because, Repair, SignIn
 from linkedin_mcp_server.error_handler import ErrorCode, error_result
 from linkedin_mcp_server.session_state import PeerSessionInPlaceError
+from linkedin_mcp_server.tools import WRITES_WHEN_META_KEY
 from linkedin_mcp_server.exceptions import (
     AuthenticationInProgressError,
     AuthenticationStartedError,
@@ -272,7 +273,9 @@ async def a_repeat_could_change_something(
     annotations, which survive the hop, never from a name list that would go
     stale in the unsafe direction. Unknown counts as changing something; only
     ``read_only_hint`` says otherwise, read under its Python name because the
-    camelCase attribute is a FastMCP 4 shim a setting can switch off.
+    camelCase attribute is a FastMCP 4 shim a setting can switch off, or a
+    ``WRITES_WHEN_META_KEY`` entry in the tool's ``meta``, which also crosses
+    the hop, whose arguments this call passed none of.
     """
     name = getattr(context.message, "name", None)
     fastmcp_context = context.fastmcp_context
@@ -284,7 +287,42 @@ async def a_repeat_could_change_something(
         logger.debug("Could not read the annotations of %s", name, exc_info=True)
         return True
     annotations = getattr(tool, "annotations", None)
-    return getattr(annotations, "read_only_hint", None) is not True
+    if getattr(annotations, "read_only_hint", None) is True:
+        return False
+    return not _passes_no_writing_argument(
+        getattr(tool, "meta", None), getattr(context.message, "arguments", None)
+    )
+
+
+def _passes_no_writing_argument(meta: Any, arguments: Any) -> bool:
+    """Whether a call passed none of the arguments its tool says write.
+
+    False unless the tool names at least one such argument, every name a
+    string, so a malformed or missing entry is no promise. Only an absent,
+    null or empty value is none: ``""`` is listed because a list argument also
+    accepts a comma-separated string, which ``""`` is the empty one of. Any
+    other value, a falsy one included, counts as given.
+    """
+    if not isinstance(meta, dict):
+        return False
+    writes_when = meta.get(WRITES_WHEN_META_KEY)
+    if (
+        not isinstance(writes_when, list)
+        or not writes_when
+        or not all(isinstance(name, str) for name in writes_when)
+    ):
+        return False
+    if arguments is None:
+        return True
+    if not isinstance(arguments, dict):
+        return False
+    return all(
+        name not in arguments or _is_empty(arguments[name]) for name in writes_when
+    )
+
+
+def _is_empty(value: Any) -> bool:
+    return value is None or (isinstance(value, (list, str)) and not value)
 
 
 def _readable_marker(result: ToolResult) -> dict[str, Any] | None:

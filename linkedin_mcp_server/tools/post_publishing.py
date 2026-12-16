@@ -7,7 +7,10 @@ from fastmcp import Context, FastMCP
 from linkedin_mcp_server.config.schema import DEFAULT_TOOL_TIMEOUT_SECONDS
 from linkedin_mcp_server.dependencies import get_ready_extractor, tool_errors
 from linkedin_mcp_server.error_handler import CodedToolError, ErrorCode
-from linkedin_mcp_server.linkedin.post_writer import validate_post_text
+from linkedin_mcp_server.linkedin.post_writer import (
+    PostComposerOccupied,
+    validate_post_text,
+)
 
 
 def register_post_publishing_tools(
@@ -36,6 +39,10 @@ def register_post_publishing_tools(
         extractor = await get_ready_extractor(ctx, tool_name="prepare_post")
         try:
             return await extractor.prepare_post(text)
+        except PostComposerOccupied as exc:
+            raise CodedToolError(
+                str(exc), ErrorCode.BROWSER_BUSY, preserve_tab=True
+            ) from exc
         except ValueError as exc:
             raise CodedToolError(str(exc), ErrorCode.INVALID_ARGUMENT) from exc
 
@@ -76,5 +83,9 @@ def register_post_publishing_tools(
             return await extractor.publish_post(
                 draft_id, approved_text, confirmed=confirmed
             )
+        except PostComposerOccupied as exc:
+            raise CodedToolError(
+                str(exc), ErrorCode.BROWSER_BUSY, preserve_tab=True
+            ) from exc
         except ValueError as exc:
             raise CodedToolError(str(exc), ErrorCode.INVALID_ARGUMENT) from exc

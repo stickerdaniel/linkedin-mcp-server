@@ -348,6 +348,10 @@ class ScriptedSnapshot:
         self.disposed = True
 
 
+class ScriptedBrowserContext:
+    pass
+
+
 class ScriptedPage:
     """Strict Page subset with semantic JavaScript dispatch and exact listeners."""
 
@@ -359,6 +363,7 @@ class ScriptedPage:
         viewport_size: dict[str, int] | None = None,
     ):
         self.recorder = recorder
+        self.context = ScriptedBrowserContext()
         self.url = url
         self.main_frame = SimpleNamespace(url=url)
         self.viewport_size = viewport_size or {"width": 1280, "height": 720}
@@ -637,6 +642,9 @@ def semantic_selector_id(selector: str) -> str:
         'li[data-occludable-job-id], [componentkey^="job-card-component-ref-"]': (
             "job_search_cards"
         ),
+        'main :is(a[href*="/jobs/view/"], [componentkey^="job-card-component-ref-"])': (
+            "job_tracker_cards"
+        ),
     }
     if selector in selectors:
         return selectors[selector]
@@ -677,6 +685,7 @@ def semantic_program_id(program: str) -> str:
         ("element.ownerDocument.location.href", "owner_document_address"),
         ("MAX_HEADING_CONTAINERS", "root_content"),
         ("wheelLoadMain", "wheel_load_text_length"),
+        ("settleMain", "settle_text_length"),
         ("return {blocked: false}", "post_existing_work"),
         ("collectPostBoundaries", "feed_post_boundaries"),
         ("SIDEBAR_SECTIONS", "sidebar_profiles"),
@@ -702,8 +711,13 @@ def semantic_program_id(program: str) -> str:
         ("archiveItems[0].setAttribute(mark", "thread_menu_items"),
         ("addedTotal: added.length", "thread_menu_survey"),
         ("result.dismiss = dismiss.length", "job_search_card"),
+        ("menus.push(button)", "job_tracker_card"),
+        ("numbered.set(number,", "job_tracker_pager"),
+        ("items[0].setAttribute(mark", "job_tracker_menu_item"),
         ("return {ids: ids, scoped", "job_ids"),
         ("promoted.push(id)", "job_promoted_ids"),
+        ("control.bounded && (control.save", "job_save_ready"),
+        ("saved: saved.length", "job_save_control"),
         ("signals.bounded && (signals.easy_apply", "job_apply_ready"),
         ("descriptionHeadings, closedLines", "job_apply_signals"),
         ("const heading = document.querySelector('main h1')", "profile_display_name"),

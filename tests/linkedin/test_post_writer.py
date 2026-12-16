@@ -214,6 +214,17 @@ async def test_fresh_facade_same_page_keeps_draft_and_clicks_once():
     assert sum(call.args[1]["click"] for call in button.evaluate.await_args_list) == 1
 
 
+async def test_preview_cannot_be_published_in_a_different_browser_context():
+    writer, *_ = fixture()
+    preview = writer.prepare(TEXT, AUTHOR)
+    other, _, _, navigator, *_ = fixture()
+
+    with pytest.raises(ValueError, match="Unknown or expired preview"):
+        await other.publish(preview["draft_id"], TEXT, confirmed=True)
+
+    navigator._navigate_to_page.assert_not_awaited()
+
+
 async def test_timeout_remains_unknown_and_blocks_second_attempt():
     writer, page, _, _, _, button, *_ = fixture()
     page.wait_for_url.side_effect = TimeoutError()

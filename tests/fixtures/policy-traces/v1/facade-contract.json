@@ -16,6 +16,10 @@
         "coroutine": true,
         "signature": "(self, thread_id: 'str') -> 'dict[str, Any]'"
       },
+      "archive_job": {
+        "coroutine": true,
+        "signature": "(self, job_id: 'str', stage: 'JobsTrackerStage' = 'applied') -> 'dict[str, Any]'"
+      },
       "click_button_by_text": {
         "coroutine": true,
         "signature": "(self, text: 'str', *, scope: 'str' = 'main', timeout: 'int' = 5000) -> 'bool'"
@@ -82,7 +86,7 @@
       },
       "read_company": {
         "coroutine": true,
-        "signature": "(self, company_name: 'str', requested: 'set[str]', callbacks: 'ProgressCallback | None' = None) -> 'dict[str, Any]'"
+        "signature": "(self, company_name: 'str', requested: 'set[str]', callbacks: 'ProgressCallback | None' = None, max_scrolls: 'int | None' = None) -> 'dict[str, Any]'"
       },
       "read_job": {
         "coroutine": true,
@@ -96,6 +100,10 @@
         "coroutine": true,
         "signature": "(self, thread_id: 'str', message: 'str', *, confirm_send: 'bool') -> 'dict[str, Any]'"
       },
+      "save_job": {
+        "coroutine": true,
+        "signature": "(self, job_id: 'str') -> 'dict[str, Any]'"
+      },
       "search_companies": {
         "coroutine": true,
         "signature": "(self, keywords: 'str') -> 'dict[str, Any]'"
@@ -106,7 +114,7 @@
       },
       "search_jobs": {
         "coroutine": true,
-        "signature": "(self, keywords: 'str', location: 'str | None' = None, max_pages: 'int' = 3, date_posted: 'str | None' = None, job_type: 'str | None' = None, experience_level: 'str | None' = None, work_type: 'str | None' = None, easy_apply: 'bool' = False, sort_by: 'str | None' = None, tool_timeout: 'float' = 180.0, start: 'int' = 0) -> 'dict[str, Any]'"
+        "signature": "(self, keywords: 'str', location: 'str | None' = None, max_pages: 'int' = 3, date_posted: 'str | None' = None, job_type: 'str | None' = None, experience_level: 'str | None' = None, work_type: 'str | None' = None, easy_apply: 'bool' = False, sort_by: 'str | None' = None, tool_timeout: 'float' = 180.0, start: 'int' = 0, dismiss_ids: 'list[str] | None' = None) -> 'dict[str, Any]'"
       },
       "search_people": {
         "coroutine": true,
@@ -119,10 +127,19 @@
       "send_message": {
         "coroutine": true,
         "signature": "(self, linkedin_username: 'str', message: 'str', *, confirm_send: 'bool', profile_urn: 'str | None' = None) -> 'dict[str, Any]'"
+      },
+      "submit_easy_apply": {
+        "coroutine": true,
+        "signature": "(self, job_id: 'str', answers: 'Mapping[str, EasyApplyAnswer] | None' = None, follow_company: 'bool' = False, confirm_submit: 'bool' = False) -> 'dict[str, Any]'"
+      },
+      "unsave_job": {
+        "coroutine": true,
+        "signature": "(self, job_id: 'str') -> 'dict[str, Any]'"
       }
     },
     "tool_methods": [
       "archive_conversation",
+      "archive_job",
       "connect_with_person",
       "dismiss_job",
       "extract_feed",
@@ -141,12 +158,15 @@
       "read_job",
       "read_person",
       "reply_to_conversation",
+      "save_job",
       "search_companies",
       "search_conversations",
       "search_jobs",
       "search_people",
       "search_posts",
-      "send_message"
+      "send_message",
+      "submit_easy_apply",
+      "unsave_job"
     ],
     "tool_schemas": {
       "archive_conversation": {
@@ -160,6 +180,35 @@
           },
           "required": [
             "thread_id"
+          ],
+          "type": "object"
+        },
+        "output": {
+          "additionalProperties": true,
+          "type": "object"
+        }
+      },
+      "archive_job": {
+        "input": {
+          "additionalProperties": false,
+          "properties": {
+            "job_id": {
+              "description": "LinkedIn job ID (e.g., \"4252026496\", \"3856789012\")",
+              "type": "string"
+            },
+            "stage": {
+              "default": "applied",
+              "description": "Tracker tab the job is in now: applied (default), saved or\nin_progress.",
+              "enum": [
+                "saved",
+                "in_progress",
+                "applied"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "job_id"
           ],
           "type": "object"
         },
@@ -197,7 +246,7 @@
                 }
               ],
               "default": null,
-              "description": "Optional note to include with the invitation"
+              "description": "Optional note to include with the invitation. A note of only\nwhitespace, or with control characters other than line breaks,\nis refused before the browser starts."
             }
           },
           "required": [
@@ -300,6 +349,20 @@
             "company_name": {
               "description": "LinkedIn company name (e.g., \"docker\", \"anthropic\", \"microsoft\"). A full company URL is accepted too and is reduced to the slug.",
               "type": "string"
+            },
+            "max_scrolls": {
+              "anyOf": [
+                {
+                  "maximum": 50,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Maximum scroll-to-bottom iterations per section to load\nmore content. Applies to every section in this call. Default\n(None) uses 10 for posts and 5 for the about and jobs pages.\nIncrease to read further back in the posts feed."
             },
             "sections": {
               "anyOf": [
@@ -691,6 +754,25 @@
           "type": "object"
         }
       },
+      "save_job": {
+        "input": {
+          "additionalProperties": false,
+          "properties": {
+            "job_id": {
+              "description": "LinkedIn job ID (e.g., \"4252026496\", \"3856789012\")",
+              "type": "string"
+            }
+          },
+          "required": [
+            "job_id"
+          ],
+          "type": "object"
+        },
+        "output": {
+          "additionalProperties": true,
+          "type": "object"
+        }
+      },
       "search_companies": {
         "input": {
           "additionalProperties": false,
@@ -715,7 +797,7 @@
           "additionalProperties": false,
           "properties": {
             "keywords": {
-              "description": "Search keywords to filter conversations",
+              "description": "Search keywords to filter conversations. Blank keywords\nare refused.",
               "type": "string"
             },
             "limit": {
@@ -751,6 +833,21 @@
               ],
               "default": null,
               "description": "Filter by posting date (past_hour, past_24_hours, past_week, past_month)"
+            },
+            "dismiss_ids": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Job ids to dismiss from LinkedIn job search wherever\nthis search meets them, so they stop taking result slots.\nIRREVERSIBLE: a dismissed job never shows in any later search.\nOnly for jobs the caller is done with (applied, rejected,\nalready tracked). Each card is dismissed on the page it was\nread from, and job_ids still lists it. LinkedIn drops it from\nlater loads, so pagination.next_offset is one lower for each.\nAt most 10 are dismissed per call; a job never met needs no\ndismissing."
             },
             "easy_apply": {
               "default": false,
@@ -1010,6 +1107,82 @@
             "linkedin_username",
             "message",
             "confirm_send"
+          ],
+          "type": "object"
+        },
+        "output": {
+          "additionalProperties": true,
+          "type": "object"
+        }
+      },
+      "submit_easy_apply": {
+        "input": {
+          "additionalProperties": false,
+          "properties": {
+            "answers": {
+              "anyOf": [
+                {
+                  "additionalProperties": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      }
+                    ]
+                  },
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Field label to answer. Text for a typed or picked control,\nthe option's label for a radio, a list of labels for a checkbox\ngroup, true or false for a lone checkbox, and an absolute path\nfor a resume upload"
+            },
+            "confirm_submit": {
+              "default": false,
+              "description": "Send the application. Submitting cannot be undone",
+              "type": "boolean"
+            },
+            "follow_company": {
+              "default": false,
+              "description": "Leave the follow-the-company checkbox checked.\nLinkedIn ships it checked and this unchecks it by default",
+              "type": "boolean"
+            },
+            "job_id": {
+              "description": "LinkedIn job ID (e.g., \"4252026496\", \"3856789012\")",
+              "type": "string"
+            }
+          },
+          "required": [
+            "job_id"
+          ],
+          "type": "object"
+        },
+        "output": {
+          "additionalProperties": true,
+          "type": "object"
+        }
+      },
+      "unsave_job": {
+        "input": {
+          "additionalProperties": false,
+          "properties": {
+            "job_id": {
+              "description": "LinkedIn job ID (e.g., \"4252026496\", \"3856789012\")",
+              "type": "string"
+            }
+          },
+          "required": [
+            "job_id"
           ],
           "type": "object"
         },

@@ -1028,6 +1028,8 @@ def test_browser_activation_applies_the_default_timeout(
     drv._apply_browser_settings(browser)
 
     browser.page.set_default_timeout.assert_called_once_with(30_000)
+    # Pages opened later by the per-call tab renewal inherit it from here.
+    browser.context.set_default_timeout.assert_called_once_with(30_000)
 
 
 def test_confirmed_shutdown_retains_other_detached_process_groups():
