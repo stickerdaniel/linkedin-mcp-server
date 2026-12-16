@@ -35,6 +35,7 @@ from linkedin_mcp_server.linkedin.navigation import PageNavigator
 from linkedin_mcp_server.linkedin.session import PageSession
 from .support.navigation import held_in
 from linkedin_mcp_server.linkedin.text import (
+    DETAIL_CAPTURE_EN_US,
     JOB_POSTING_EN_US,
     DetailCaptureTextTable,
     JobPostingTextTable,
@@ -483,6 +484,7 @@ class TestActivityFeedExtraction:
         detail_text = DetailCaptureTextTable(
             readiness_blocking_prefixes=("Mutated placeholder",),
             expansion_button_pattern=re.compile(r"^Expand entries$"),
+            people_pager_pattern=re.compile(r"^Load more people$"),
         )
         session = PageSession(mock_page)
         capture = SectionCapture(
@@ -1004,7 +1006,9 @@ class TestCompanyPeopleExtraction:
         assert "/in/" in wait_predicate
         assert "querySelectorAll" in wait_predicate
         assert wait_kwargs["timeout"] == 5000
-        mock_scroll.assert_awaited_once()
+        # One scroll to the list's end before looking for the pager, then the
+        # read's own scroll.
+        assert [c.kwargs["max_scrolls"] for c in mock_scroll.await_args_list] == [1, 5]
 
     async def test_continues_extraction_on_wait_timeout(self, mock_page):
         """When the hydration wait times out (genuinely empty listing), the
@@ -1044,8 +1048,223 @@ class TestCompanyPeopleExtraction:
                 plan=CapturePlan(CaptureMode.COMPANY_PEOPLE),
             )
 
-        mock_scroll.assert_awaited_once()
+        assert mock_scroll.await_args_list[-1].kwargs["max_scrolls"] == 5
         assert result.text  # non-empty placeholder text from the mock
+
+    @staticmethod
+    def _pager(mock_page, count):
+        """A "Show more results" double, found as the last matching button.
+
+        ``first`` is a different double, so a loop that clicks the first match
+        clicks nothing this test counts. Only the people pager pattern finds
+        it: the detail pages' looser pattern finds no button.
+        """
+        mock_page.evaluate = AsyncMock(
+            return_value={"source": "root", "text": "text", "references": []}
+        )
+        mock_page.wait_for_function = AsyncMock()
+
+        show_more = MagicMock()
+        show_more.count = count
+        show_more.is_visible = AsyncMock(return_value=True)
+        show_more.scroll_into_view_if_needed = AsyncMock()
+        show_more.click = AsyncMock()
+        show_more.last = show_more
+        held_in(show_more)
+
+        no_match = MagicMock()
+        no_match.count = AsyncMock(return_value=0)
+        main_buttons = MagicMock()
+        main_buttons.filter = MagicMock(
+            side_effect=lambda has_text: (
+                show_more
+                if has_text is DETAIL_CAPTURE_EN_US.people_pager_pattern
+                else no_match
+            )
+        )
+
+        other = MagicMock()
+        other.is_visible = AsyncMock(return_value=True)
+        other.scroll_into_view_if_needed = AsyncMock()
+        other.click = AsyncMock()
+        held_in(other)
+        show_more.first = other
+
+        def locator_side_effect(selector):
+            if selector == "main button":
+                return main_buttons
+            return MagicMock(count=AsyncMock(return_value=0))
+
+        mock_page.locator = MagicMock(side_effect=locator_side_effect)
+        return show_more, other
+
+    @staticmethod
+    async def _read_people(capture, max_scrolls, scroll=None):
+        with (
+            patch(
+                "linkedin_mcp_server.linkedin.session.scroll_to_bottom",
+                scroll or AsyncMock(),
+            ),
+            patch(
+                "linkedin_mcp_server.linkedin.session.detect_rate_limit",
+                new_callable=AsyncMock,
+            ),
+            patch(
+                "linkedin_mcp_server.linkedin.session.handle_modal_close",
+                new_callable=AsyncMock,
+                return_value=False,
+            ),
+            patch(
+                "linkedin_mcp_server.linkedin.session.asyncio.sleep",
+                new_callable=AsyncMock,
+            ),
+        ):
+            return await capture._capture_once(
+                "https://www.linkedin.com/company/anthropicresearch/people/",
+                section_name="employees",
+                plan=CapturePlan(CaptureMode.COMPANY_PEOPLE, max_scrolls=max_scrolls),
+            )
+
+    @pytest.mark.parametrize(("max_scrolls", "clicks"), [(None, 5), (3, 3)])
+    async def test_clicks_show_more_results_up_to_the_budget(
+        self, mock_page, max_scrolls, clicks
+    ):
+        """The listing grows only through its "Show more results" button
+        (issue #1077), so the people page runs the detail pages' click loop,
+        bounded by max_scrolls and five clicks without one."""
+        show_more, _ = self._pager(mock_page, AsyncMock(return_value=1))
+
+        await self._read_people(_capture(mock_page), max_scrolls)
+
+        assert show_more.click.await_count == clicks
+
+    async def test_clicks_the_last_match_not_the_first(self, mock_page):
+        """The pager sits after the list, so it is the last match in main."""
+        show_more, other = self._pager(mock_page, AsyncMock(side_effect=[1, 0]))
+
+        await self._read_people(_capture(mock_page), 3)
+
+        assert show_more.click.await_count == 1
+        other.click.assert_not_awaited()
+
+    async def test_stops_clicking_once_show_more_results_is_gone(self, mock_page):
+        """The end of the listing removes the button, which ends the loop with
+        nothing to report."""
+        show_more, _ = self._pager(mock_page, AsyncMock(side_effect=[1, 1, 0, 0]))
+
+        result = await self._read_people(_capture(mock_page), 10)
+
+        assert show_more.click.await_count == 2
+        assert result.error is None
+
+    async def test_reports_an_incomplete_list_when_the_budget_ends_first(
+        self, mock_page
+    ):
+        """A pager still shown after the last click means more people exist."""
+        show_more, _ = self._pager(mock_page, AsyncMock(return_value=1))
+
+        result = await self._read_people(_capture(mock_page), 2)
+
+        assert show_more.click.await_count == 2
+        assert result.text == "text"
+        assert result.error is not None
+        assert result.error["error_type"] == "list_incomplete"
+        assert "max_scrolls" in result.error["error_message"]
+
+    @pytest.mark.parametrize("timed_out", [False, True])
+    async def test_a_failed_click_with_the_pager_still_shown_is_incomplete(
+        self, mock_page, timed_out
+    ):
+        """A click that fails ends the loop early, and the pager still shown
+        means the list did not end."""
+        from patchright.async_api import TimeoutError as PlaywrightTimeoutError
+
+        failure = PlaywrightTimeoutError("Timeout") if timed_out else RuntimeError()
+        show_more, _ = self._pager(mock_page, AsyncMock(return_value=1))
+        show_more.click = AsyncMock(side_effect=failure)
+
+        result = await self._read_people(_capture(mock_page), 5)
+
+        assert result.error is not None
+        assert result.error["error_type"] == "list_incomplete"
+
+    async def test_a_hidden_pager_after_the_last_click_is_not_incomplete(
+        self, mock_page
+    ):
+        """A pager left hidden in the DOM after the final batch is not one."""
+        show_more, _ = self._pager(mock_page, AsyncMock(return_value=1))
+        show_more.is_visible = AsyncMock(side_effect=[True, True, False])
+
+        result = await self._read_people(_capture(mock_page), 2)
+
+        assert show_more.click.await_count == 2
+        assert result.error is None
+
+    @pytest.mark.parametrize("failing", ["count", "is_visible"])
+    async def test_a_failed_final_pager_check_is_incomplete(self, mock_page, failing):
+        """A check that cannot read the pager cannot claim the list ended."""
+        show_more, _ = self._pager(mock_page, AsyncMock(return_value=1))
+        setattr(
+            show_more,
+            failing,
+            AsyncMock(side_effect=[1 if failing == "count" else True, RuntimeError()]),
+        )
+
+        result = await self._read_people(_capture(mock_page), 1)
+
+        assert show_more.click.await_count == 1
+        assert result.error is not None
+        assert result.error["error_type"] == "list_incomplete"
+
+    async def test_scrolls_to_the_end_before_looking_for_the_pager(self, mock_page):
+        """A pager that renders only once the list is scrolled to its end is
+        still found and clicked."""
+        scroll = AsyncMock()
+
+        async def count():
+            return 1 if scroll.await_count else 0
+
+        show_more, _ = self._pager(mock_page, AsyncMock(side_effect=count))
+        show_more.click = AsyncMock(
+            side_effect=lambda **_: setattr(
+                show_more, "count", AsyncMock(return_value=0)
+            )
+        )
+
+        await self._read_people(_capture(mock_page), 3, scroll)
+
+        assert show_more.click.await_count == 1
+
+    async def test_a_pager_shown_by_the_final_scroll_is_incomplete(self, mock_page):
+        """The read's own scroll can bring back a pager the loop saw gone, so
+        the pager is checked after that scroll."""
+        scroll = AsyncMock()
+
+        async def count():
+            last = scroll.await_args
+            return 1 if last and last.kwargs["max_scrolls"] != 1 else 0
+
+        show_more, _ = self._pager(mock_page, AsyncMock(side_effect=count))
+
+        result = await self._read_people(_capture(mock_page), 3, scroll)
+
+        show_more.click.assert_not_awaited()
+        assert result.error is not None
+        assert result.error["error_type"] == "list_incomplete"
+
+    async def test_a_failed_check_after_the_list_ended_is_not_incomplete(
+        self, mock_page
+    ):
+        """Once the loop saw the pager gone, only a pager found again marks the
+        list incomplete, not a final check that fails."""
+        show_more, _ = self._pager(
+            mock_page, AsyncMock(side_effect=[1, 0, RuntimeError()])
+        )
+
+        result = await self._read_people(_capture(mock_page), 5)
+
+        assert show_more.click.await_count == 1
+        assert result.error is None
 
 
 class TestSearchResultsExtraction:
