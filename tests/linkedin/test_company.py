@@ -857,6 +857,24 @@ class TestSearchCompanies:
         assert result["sections"] == {"search_results": "First company"}
         assert result["pagination"]["next_page"] == 2
 
+    async def test_reordered_company_size_values_do_not_warn_filters_dropped(
+        self, mock_page
+    ):
+        reader = _reader(mock_page)
+        mock_page.url = (
+            "https://www.linkedin.com/search/results/companies/"
+            "?keywords=fintech&companySize=%5B%22D%22%2C%22C%22%5D"
+        )
+        with patch.object(
+            reader._capture, "capture", return_value=extracted("First company")
+        ):
+            result = await reader.search_companies(
+                "fintech", company_size=["11-50", "51-200"]
+            )
+
+        assert "section_errors" not in result
+        assert result["sections"] == {"search_results": "First company"}
+
     @pytest.mark.parametrize("error_type", ["offset_dropped", "rate_limit"])
     async def test_failed_page_preserves_the_companies_already_read(
         self, mock_page, error_type

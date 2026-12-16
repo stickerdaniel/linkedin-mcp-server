@@ -9,6 +9,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import asyncio
 import importlib.util
 
 import pytest
@@ -2484,3 +2485,66 @@ class TestSearchPeople:
 
         capture.assert_awaited_once()
         assert capped["pagination"] == {"pages_fetched": 1, "reason": "complete"}
+
+    async def test_slow_later_page_returns_earlier_results_when_deadline_expires(
+        self, mock_page
+    ):
+        reader = _reader(mock_page)
+        nav_count = 0
+
+        async def navigate(url, *, deadline=None):
+            nonlocal nav_count
+            nav_count += 1
+            mock_page.url = url
+
+        async def wait_for_function(*args, **kwargs):
+            if nav_count >= 2:
+                await asyncio.sleep(5.0)
+
+        mock_page.wait_for_selector = AsyncMock()
+        mock_page.wait_for_function = AsyncMock(side_effect=wait_for_function)
+        mock_page.evaluate = AsyncMock(
+            return_value={
+                "source": "root",
+                "text": "First page",
+                "references": [
+                    {"href": "https://www.linkedin.com/in/first/", "text": "First"}
+                ],
+            }
+        )
+
+        with (
+            patch("linkedin_mcp_server.linkedin.capture.NAV_DELAY", 0.0),
+            patch.object(
+                reader._capture._navigator,
+                "_navigate_to_page",
+                side_effect=navigate,
+            ),
+            patch.object(PageSession, "delay", new_callable=AsyncMock),
+            patch(
+                "linkedin_mcp_server.linkedin.session.scroll_to_bottom",
+                new_callable=AsyncMock,
+            ),
+            patch(
+                "linkedin_mcp_server.linkedin.session.detect_rate_limit",
+                new_callable=AsyncMock,
+            ),
+            patch(
+                "linkedin_mcp_server.linkedin.session.handle_modal_close",
+                new_callable=AsyncMock,
+                return_value=False,
+            ),
+        ):
+            result = await reader.search_people(
+                "engineer", max_pages=2, tool_timeout=0.2
+            )
+
+        assert nav_count == 2
+        assert result["sections"] == {"search_results": "First page"}
+        assert result["references"]["search_results"][0]["url"] == "/in/first/"
+        assert "section_errors" not in result
+        assert result["pagination"] == {
+            "pages_fetched": 1,
+            "next_page": 2,
+            "reason": "time_budget",
+        }

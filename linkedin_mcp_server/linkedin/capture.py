@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Flag, auto
@@ -382,41 +383,55 @@ class SectionCapture:
         if CaptureMode.SETTLE in plan.mode:
             tracker = _HydrationTracker(self._session.page)
             tracker.install()
+
+        async def _attempt() -> ExtractedSection:
+            result = await self._capture_once(
+                url, section_name, plan, listener, tracker
+            )
+            if result.text != RATE_LIMITED_SECTION_TEXT:
+                return result
+            if (
+                plan.deadline is not None
+                and self._session.monotonic() + RATE_LIMIT_RETRY_DELAY > plan.deadline
+            ):
+                return result
+
+            if CaptureMode.OVERLAY in plan.mode:
+                logger.info(
+                    "Retrying overlay %s after %.0fs backoff",
+                    url,
+                    RATE_LIMIT_RETRY_DELAY,
+                )
+            else:
+                logger.info(
+                    "Retrying %s after %.0fs backoff",
+                    url,
+                    RATE_LIMIT_RETRY_DELAY,
+                )
+            if listener is not None:
+                # The noise-only first attempt never collected, but the
+                # listener already stored whatever payloads arrived. Drop
+                # those paths, ignore first-document traffic during the
+                # backoff, then arm again before the retry navigates.
+                listener.remove()
+                await listener.discard_attempt()
+            await self._session.delay(RATE_LIMIT_RETRY_DELAY)
+            if listener is not None:
+                listener.install()
+            if tracker is not None:
+                tracker.reset()
+            return await self._capture_once(url, section_name, plan, listener, tracker)
+
         try:
             try:
-                result = await self._capture_once(
-                    url, section_name, plan, listener, tracker
-                )
-                if result.text != RATE_LIMITED_SECTION_TEXT:
-                    return result
-
-                if CaptureMode.OVERLAY in plan.mode:
-                    logger.info(
-                        "Retrying overlay %s after %.0fs backoff",
-                        url,
-                        RATE_LIMIT_RETRY_DELAY,
+                if plan.deadline is None:
+                    return await _attempt()
+                remaining = plan.deadline - self._session.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError(
+                        f"Capture deadline exceeded before reading {url}"
                     )
-                else:
-                    logger.info(
-                        "Retrying %s after %.0fs backoff",
-                        url,
-                        RATE_LIMIT_RETRY_DELAY,
-                    )
-                if listener is not None:
-                    # The noise-only first attempt never collected, but the
-                    # listener already stored whatever payloads arrived. Drop
-                    # those paths, ignore first-document traffic during the
-                    # backoff, then arm again before the retry navigates.
-                    listener.remove()
-                    await listener.discard_attempt()
-                await self._session.delay(RATE_LIMIT_RETRY_DELAY)
-                if listener is not None:
-                    listener.install()
-                if tracker is not None:
-                    tracker.reset()
-                return await self._capture_once(
-                    url, section_name, plan, listener, tracker
-                )
+                return await asyncio.wait_for(_attempt(), timeout=remaining)
 
             except LinkedInOperationError:
                 raise
@@ -431,6 +446,14 @@ class SectionCapture:
                     },
                 )
             except Exception as e:
+                if plan.deadline is not None and (
+                    isinstance(e, TimeoutError)
+                    or (
+                        isinstance(e, PlaywrightTimeoutError)
+                        and self._session.monotonic() >= plan.deadline
+                    )
+                ):
+                    raise TimeoutError(f"Capture deadline exceeded on {url}") from e
                 # A redirect landing mid-read destroys the context under
                 # whichever read was running, and that read's error would be
                 # recorded instead of where the page went.
@@ -531,10 +554,24 @@ class SectionCapture:
         hydration: _HydrationTracker | None = None,
     ) -> ExtractedSection:
         """Run an explicit post-navigation extraction plan on the current page."""
+
+        def _wait_timeout_ms(default_ms: int) -> int:
+            if plan.deadline is None:
+                return default_ms
+            left = plan.deadline - self._session.monotonic()
+            if left <= 0:
+                raise TimeoutError(f"Capture deadline exceeded while reading {url}")
+            return max(1, min(default_ms, int(left * 1000)))
+
         await self._session.check_rate_limit()
 
         try:
-            await self._session.page.wait_for_selector("main")
+            if plan.deadline is None:
+                await self._session.page.wait_for_selector("main")
+            else:
+                await self._session.page.wait_for_selector(
+                    "main", timeout=_wait_timeout_ms(30000)
+                )
         except PlaywrightTimeoutError:
             logger.debug("No <main> element found on %s", url)
 
@@ -552,7 +589,7 @@ class SectionCapture:
                         if (!main) return false;
                         return main.innerText.length > 200;
                     }""",
-                    timeout=10000,
+                    timeout=_wait_timeout_ms(10000),
                 )
             except PlaywrightTimeoutError:
                 logger.debug("Activity feed content did not appear on %s", url)
@@ -565,7 +602,7 @@ class SectionCapture:
                         if (!main) return false;
                         return main.innerText.length > 100;
                     }""",
-                    timeout=10000,
+                    timeout=_wait_timeout_ms(10000),
                 )
             except PlaywrightTimeoutError:
                 logger.debug("Search results content did not appear on %s", url)
@@ -641,6 +678,9 @@ class SectionCapture:
                 )
             except PlaywrightTimeoutError:
                 logger.debug("Job description did not appear on %s", url)
+
+        if plan.deadline is not None and self._session.monotonic() >= plan.deadline:
+            raise TimeoutError(f"Capture deadline exceeded before scrolling {url}")
 
         if CaptureMode.ACTIVITY in plan.mode:
             scrolls = plan.max_scrolls if plan.max_scrolls is not None else 10
@@ -810,9 +850,15 @@ def _facet_retained(landed_values: list[str], requested_raw: str) -> bool:
     if len(landed_values) != 1:
         return False
     try:
-        return json.loads(landed_values[0]) == json.loads(requested_raw)
+        landed_parsed = json.loads(landed_values[0])
+        requested_parsed = json.loads(requested_raw)
     except ValueError:
         return landed_values[0] == requested_raw
+    if isinstance(landed_parsed, list) and isinstance(requested_parsed, list):
+        return Counter(
+            json.dumps(item, sort_keys=True) for item in landed_parsed
+        ) == Counter(json.dumps(item, sort_keys=True) for item in requested_parsed)
+    return landed_parsed == requested_parsed
 
 
 async def walk_search_pages(
@@ -870,8 +916,29 @@ async def walk_search_pages(
 
         page_url = build_url(current_page) if page_idx > 0 else url
         page_started = session.monotonic()
+        remaining = (started + budget) - page_started
         try:
-            extracted = await capture.capture(page_url, "search_results", plan)
+            if remaining <= 0:
+                raise TimeoutError(
+                    f"Search page {current_page} exceeded the {budget:.1f}s time budget."
+                )
+            extracted = await asyncio.wait_for(
+                capture.capture(page_url, "search_results", plan),
+                timeout=remaining,
+            )
+        except TimeoutError as exc:
+            if page_texts:
+                stop_reason = "time_budget"
+                break
+            section_error = build_issue_diagnostics(
+                exc,
+                context="extract_page",
+                target_url=page_url,
+                section_name="search_results",
+            )
+            if current_page > 1:
+                section_error = {**section_error, "resume_page": current_page}
+            break
         except RateLimitError:
             if not page_texts:
                 raise

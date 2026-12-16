@@ -65,7 +65,7 @@
       "operation": "main",
       "selector": "main",
       "state": "visible",
-      "timeout_ms": null
+      "timeout_ms": 30000
     },
     {
       "call": "search_companies",
