@@ -48,6 +48,27 @@ DOCUMENT = """<!DOCTYPE html>
   const dismiss = `<button aria-label="Dismiss" onclick="dismissDialog(this)"><svg width="20" height="20"></svg></button>`;
   window.dismissDialog = button => {
     document.body.dataset.dismissals = String(Number(document.body.dataset.dismissals || 0) + 1);
+    const variant = document.body.dataset.variant;
+    if (variant === 'dismiss-noop') return;
+    if (variant === 'dismiss-textarea') {
+      const editor = document.createElement('textarea');
+      editor.value = 'Restored draft after dismissal';
+      button.closest('[role="dialog"]').replaceWith(editor);
+      return;
+    }
+    if (variant === 'dismiss-late-draft' || variant === 'dismiss-delayed') {
+      document.body.dataset.stage = 'closing';
+      if (variant === 'dismiss-delayed') return;
+    }
+    if (variant === 'dismiss-draft' || variant === 'dismiss-inline') {
+      const dialog = button.closest('[role="dialog"]');
+      const editor = document.createElement('div');
+      editor.contentEditable = 'true';
+      editor.innerText = 'Restored draft after dismissal';
+      if (variant === 'dismiss-draft') dialog.replaceChildren(editor);
+      else dialog.replaceWith(editor);
+      return;
+    }
     button.closest('[role="dialog"]').remove();
   };
   window.forbiddenAction = () => { document.body.dataset.forbiddenAction = 'true'; };
@@ -119,10 +140,23 @@ DOCUMENT = """<!DOCTYPE html>
       </a>
       <button onclick="forbiddenAction()">Delete</button>
       <button onclick="forbiddenAction()">Reschedule</button>`;
+    if (document.body.dataset.variant === 'dismiss-disabled') dialog.querySelector('button').disabled = true;
+    if (document.body.dataset.variant === 'dismiss-aria-disabled') dialog.querySelector('button').setAttribute('aria-disabled', 'true');
     if (document.body.dataset.variant === 'empty-text-post') dialog.querySelector('a').insertAdjacentHTML('beforeend', '<p>No scheduled posts</p>');
     if (document.body.dataset.variant === 'posting-in-body') dialog.querySelector('a').insertAdjacentHTML('beforeend', '<p>Posting is part of the post body.</p>');
   };
   window.onReadDelay = () => {
+    if (document.body.dataset.stage === 'closing') {
+      if (document.body.dataset.variant === 'dismiss-delayed') {
+        document.getElementById('owned-composer').remove();
+        document.body.dataset.stage = 'feed';
+      } else if (document.body.dataset.closingTick) {
+        document.body.insertAdjacentHTML('beforeend', '<div contenteditable="true">Restored draft after dismissal</div>');
+        document.body.dataset.stage = 'operator';
+      } else {
+        document.body.dataset.closingTick = '1';
+      }
+    }
     if (document.body.dataset.variant === 'scroll-batches' && document.body.dataset.stage === 'queue') {
       const viewport = document.getElementById('queue-scroll');
       const previous = Number(document.body.dataset.queueLastScroll || 0);
@@ -515,17 +549,31 @@ async def test_navigation_timeout_keeps_the_restored_editor_open(dom_page, workf
     assert await dom_page.get_by_text("An unsaved draft").is_visible()
 
 
+@pytest.mark.parametrize(
+    "markup",
+    [
+        '<div contenteditable="true"></div>',
+        "<textarea></textarea>",
+        '<input role="textbox">',
+    ],
+)
 async def test_a_draft_restored_after_the_read_keeps_the_tool_tab(
-    dom_page, workflow, monkeypatch
+    dom_page, workflow, monkeypatch, markup
 ):
     run_on_linkedin = PageSession.run_on_linkedin
 
     async def restore_during_cleanup(session, script, *args):
         if script == post_management.CLOSE_EMPTY_DIALOG_JS:
-            await dom_page.evaluate("""() => {
+            await dom_page.evaluate(
+                """markup => {
                 const dialog = document.querySelector('[role="dialog"]');
-                dialog.innerHTML = '<div contenteditable="true">An unsaved draft</div>';
-            }""")
+                dialog.insertAdjacentHTML('beforeend', '<h2>Scheduled posts</h2>' + markup);
+                const editor = dialog.lastElementChild;
+                if ('value' in editor) editor.value = 'An unsaved draft';
+                else editor.innerText = 'An unsaved draft';
+            }""",
+                markup,
+            )
         return await run_on_linkedin(session, script, *args)
 
     monkeypatch.setattr(PageSession, "run_on_linkedin", restore_during_cleanup)
@@ -534,7 +582,68 @@ async def test_a_draft_restored_after_the_read_keeps_the_tool_tab(
         assert tool_tab_is_retained()
 
     assert POST_TEXT in result["sections"]["scheduled_posts"]
-    assert await dom_page.get_by_text("An unsaved draft").is_visible()
+    assert await dom_page.evaluate("document.body.dataset.dismissals") is None
+    editor = dom_page.locator('[contenteditable="true"], textarea, [role="textbox"]')
+    assert await editor.evaluate("el => el.value ?? el.innerText") == "An unsaved draft"
+
+
+@pytest.mark.parametrize(
+    "variant",
+    ["dismiss-draft", "dismiss-inline", "dismiss-late-draft", "dismiss-textarea"],
+)
+async def test_dismiss_restoring_an_editor_keeps_the_tool_tab(
+    dom_page, workflow, variant
+):
+    await dom_page.evaluate("v => document.body.dataset.variant = v", variant)
+
+    with track_tab_retention():
+        result = await workflow.reader.get_scheduled_posts()
+        assert tool_tab_is_retained()
+
+    assert POST_TEXT in result["sections"]["scheduled_posts"]
+    editor = dom_page.locator('[contenteditable="true"], textarea')
+    assert await editor.is_visible()
+    assert (
+        await editor.evaluate("el => el.value ?? el.innerText")
+        == "Restored draft after dismissal"
+    )
+    assert await dom_page.evaluate("document.body.dataset.dismissals") == "1"
+
+
+@pytest.mark.parametrize(
+    ("variant", "clicks"),
+    [
+        ("dismiss-disabled", None),
+        ("dismiss-aria-disabled", None),
+        ("dismiss-noop", "1"),
+    ],
+)
+async def test_ineffective_dismiss_keeps_the_queue_open(
+    dom_page, workflow, variant, clicks
+):
+    await dom_page.evaluate("v => document.body.dataset.variant = v", variant)
+
+    with track_tab_retention():
+        result = await workflow.reader.get_scheduled_posts()
+        assert tool_tab_is_retained()
+
+    assert POST_TEXT in result["sections"]["scheduled_posts"]
+    assert await dom_page.locator('[role="dialog"]').is_visible()
+    assert await dom_page.evaluate("document.body.dataset.dismissals") == clicks
+
+
+async def test_delayed_dismiss_releases_the_tab_once_the_queue_closes(
+    dom_page, workflow
+):
+    await dom_page.evaluate("document.body.dataset.variant = 'dismiss-delayed'")
+
+    with track_tab_retention():
+        result = await workflow.reader.get_scheduled_posts()
+        assert await dom_page.locator('[role="dialog"]').count() == 0
+        assert not tool_tab_is_retained()
+
+    assert POST_TEXT in result["sections"]["scheduled_posts"]
+    assert await dom_page.evaluate("document.body.dataset.dismissals") == "1"
 
 
 async def test_deadline_during_cleanup_closes_the_dialog_and_times_out(

@@ -1255,11 +1255,15 @@ async def _scheduled_posts_scenario(*, operator_dialog: bool = False) -> dict[st
     recorder = TraceRecorder(name, _COMMON_ALLOWED)
     clock = FakeClock(recorder)
     page = _page(recorder, url="https://www.linkedin.com/feed/")
-    preflight = (
-        {"ok": False, "reason": "existing_dialog"} if operator_dialog else {"ok": True}
-    )
-    page.script("evaluate:post_schedule_preflight", preflight)
-    if not operator_dialog:
+    if operator_dialog:
+        page.script(
+            "evaluate:post_schedule_preflight",
+            {"ok": False, "reason": "existing_dialog"},
+        )
+    else:
+        page.script(
+            "evaluate:post_schedule_preflight", {"ok": True}, {"ok": True}, {"ok": True}
+        )
         page.declare_locator("html", "document_language")
         page.script("document_language.get_attribute", "en-US")
         page.declare_locator(

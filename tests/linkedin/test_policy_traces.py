@@ -222,7 +222,13 @@ async def test_scheduled_post_trace_orders_read_actions_and_preserves_operator_w
         if event.get("operation") == "post_schedule_ui"
     ]
     assert actions == ["claim", "open_clock", "open_list", "read", "read", "read"]
-    assert read["events"][-1]["operation"] == "post_schedule_cleanup"
+    assert [
+        event["operation"] for event in read["events"] if event["kind"] == "evaluate"
+    ][-3:] == [
+        "post_schedule_cleanup",
+        "post_schedule_preflight",
+        "post_schedule_preflight",
+    ]
     blocked = traces["scheduled-posts-operator-dialog.json"]
     assert "existing_dialog" in blocked["result"]["message"]
     assert [event["operation"] for event in blocked["events"]] == [

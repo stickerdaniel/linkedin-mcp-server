@@ -86,12 +86,13 @@ _AVATAR_IMAGE_JS = r"""(image, editor) => {
 PREFLIGHT_JS = """() => {
     const visible = e => e.getClientRects().length > 0;
     // Rich-text attachments can be the entire draft while innerText is empty.
-    const hasDraft = e => e.innerText.trim() || e.querySelector(
+    const hasDraft = e => String(e.value ?? e.innerText ?? '').trim() || e.querySelector(
         'img,video,audio,iframe,object,embed,canvas,fieldset,table,'
         + '[role="radiogroup"],[role="radio"],a[download]'
     );
     return [...document.querySelectorAll('dialog[open],[role="dialog"]')].some(visible)
-        || [...document.querySelectorAll('[contenteditable="true"]')].some(e => visible(e) && hasDraft(e))
+        || [...document.querySelectorAll('[contenteditable="true"],textarea,[role="textbox"]')]
+            .some(e => visible(e) && hasDraft(e))
         || [...document.querySelectorAll('input[type="file"]')].some(e => e.files.length)
         ? {ok: false, reason: 'existing_dialog'} : {ok: true};
 }"""
@@ -189,20 +190,22 @@ CLOSE_EMPTY_DIALOG_JS = r"""({token, labels}) => {
     if (dialogs.length !== 1) return false;
     const dialog = dialogs[0];
     if (dialog.__linkedinMcpScheduleRead !== token) return false;
-    const editors = [...dialog.querySelectorAll('[contenteditable="true"]')];
-    if (editors.some(e => e.innerText.trim())
+    const editors = [...dialog.querySelectorAll('[contenteditable="true"],textarea,[role="textbox"]')];
+    if (editors.some(e => String(e.value ?? e.innerText ?? '').trim())
         || [...dialog.querySelectorAll('input[type="file"]')].some(e => e.files.length)
         || ((editors.length || dialog.querySelector('input:not([type="file"])')) && (dialog.querySelector('video,audio,iframe,object,embed,canvas,fieldset,[role="radiogroup"],[role="radio"],a[download]')
             || [...dialog.querySelectorAll('img')].some(e => !avatar(e, editors[0]))))) return false;
     const lines = dialog.innerText.split('\n').map(line => line.trim());
-    const known = (editors.length === 1 && dialog.querySelector('svg[id="clock-outline-medium"],svg[data-test-icon="clock-medium"],li-icon[type="clock"]'))
+    const known = (editors.length === 1 && editors[0].isContentEditable
+            && dialog.querySelector('svg[id="clock-outline-medium"],svg[data-test-icon="clock-medium"],li-icon[type="clock"]'))
         || lines.includes(labels.heading)
-        || (!dialog.querySelector('input,[contenteditable="true"]') && lines.some(line => new RegExp(labels.scheduled_pattern).test(line)))
+        || (!editors.length && !dialog.querySelector('input') && lines.some(line => new RegExp(labels.scheduled_pattern).test(line)))
         || (lines.includes(labels.schedule_heading) && lines.some(line => new RegExp(labels.scheduled_pattern).test(line)));
     if (!known) return false;
     const close = [...dialog.querySelectorAll('button')].filter(e => visible(e)
         && e.getAttribute('aria-label') === labels.dismiss);
-    if (close.length !== 1) return false;
+    if (close.length !== 1 || close[0].disabled || close[0].getAttribute('aria-disabled') === 'true')
+        return false;
     close[0].click();
     return true;
 }""".replace("AVATAR_IMAGE_FUNCTION", _AVATAR_IMAGE_JS)
@@ -374,14 +377,7 @@ class PostManagement:
                 # task, without swallowing that cancellation or discarding text.
                 with anyio.move_on_after(2, shield=True):
                     try:
-                        closed = (
-                            await self._session.run_on_linkedin(
-                                CLOSE_EMPTY_DIALOG_JS,
-                                {"token": token, "labels": SCHEDULE_TEXT_EN},
-                            )
-                            is True
-                        )
-                        if closed:
+                        if await self._dismiss_empty_dialog(token):
                             allow_tool_tab_renewal()
                     except Exception:
                         logger.warning(
@@ -390,6 +386,25 @@ class PostManagement:
         # Deliver any deadline deferred by the cleanup shield before returning.
         await anyio.lowlevel.checkpoint()
         return result
+
+    async def _dismiss_empty_dialog(self, token: str) -> bool:
+        clicked = await self._session.run_on_linkedin(
+            CLOSE_EMPTY_DIALOG_JS,
+            {"token": token, "labels": SCHEDULE_TEXT_EN},
+        )
+        if clicked is not True:
+            return False
+        # Dismiss can lead back to a draft. Give the transition time to finish
+        # and require two clear observations before the middleware closes the tab.
+        was_clear = False
+        for _ in range(5):
+            await self._session.delay(0.1)
+            state = await self._session.run_on_linkedin(PREFLIGHT_JS)
+            clear = state.get("ok") is True
+            if clear and was_clear:
+                return True
+            was_clear = clear
+        return False
 
     async def _step(self, action: str, token: str) -> dict[str, Any]:
         deadline = self._session.monotonic() + 5

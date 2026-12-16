@@ -10,7 +10,7 @@
       "call": "get_scheduled_posts",
       "kind": "evaluate",
       "operation": "post_schedule_preflight",
-      "program_digest": "1e929ec7a6bf",
+      "program_digest": "06feeddd9624",
       "section": "scheduled_posts"
     }
   ],
