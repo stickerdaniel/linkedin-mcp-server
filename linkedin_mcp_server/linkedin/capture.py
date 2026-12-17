@@ -415,6 +415,8 @@ class SectionCapture:
         url: str,
         section_name: str,
         plan: CapturePlan,
+        *,
+        retry_on_rate_limit: bool = True,
     ) -> ExtractedSection:
         """Navigate and capture a section according to an explicit plan."""
         # Installed before any navigation and removed after every attempt: the
@@ -436,7 +438,7 @@ class SectionCapture:
                 )
                 document_response = self._last_document_response
                 self._last_document_response = None
-                if result.text != RATE_LIMITED_SECTION_TEXT:
+                if result.text != RATE_LIMITED_SECTION_TEXT or not retry_on_rate_limit:
                     return result
 
                 wait = rate_limit_retry_delay(document_response)

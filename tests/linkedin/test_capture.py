@@ -385,6 +385,29 @@ class TestRetryAfter:
             scope.cancel()
             assert capture_module.rate_limit_retry_delay(None) is None
 
+    async def test_retry_on_rate_limit_false_skips_second_attempt(self, mock_page):
+        url = "https://www.linkedin.com/in/testuser/"
+        mock_page.url = url
+        mock_page.goto = AsyncMock(return_value=self._doc_response(200, url))
+        limited = ExtractedSection(text=RATE_LIMITED_SECTION_TEXT, references=[])
+        capture = _capture(mock_page)
+
+        with (
+            patch.object(
+                capture,
+                "_extract_loaded_section",
+                AsyncMock(return_value=limited),
+            ),
+            patch.object(PageSession, "delay", new_callable=AsyncMock) as delay,
+        ):
+            result = await capture.capture(
+                url, "main_profile", CapturePlan(), retry_on_rate_limit=False
+            )
+
+        assert result is limited
+        assert mock_page.goto.await_count == 1
+        delay.assert_not_awaited()
+
     @pytest.mark.parametrize(
         ("retry_after", "budget_seconds", "expected_wait"),
         [
