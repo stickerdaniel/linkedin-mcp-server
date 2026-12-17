@@ -9,7 +9,13 @@
   <a href="https://github.com/stickerdaniel/linkedin-mcp-server/blob/main/LICENSE" target="_blank"><img src="https://img.shields.io/badge/License-Apache%202.0-%233fb950?labelColor=32383f" alt="License"></a>
 </p>
 
-Give your AI agents access to LinkedIn through your own browser session. Read profiles, research companies, find jobs, and manage conversations and connection requests. Cadenza is my hosted version.
+Open-source MCP server that connects LinkedIn to Claude, Codex, Cursor and any other MCP client. It runs on your machine with your own browser session. Your agent reads profiles, researches companies, finds and saves jobs, and sends messages and connection requests. Cadenza is my hosted version.
+
+Ask your agent:
+
+- "Summarize this company and its latest posts."
+- "Find product manager jobs in Berlin and save the best ones."
+- "List the conversations in my inbox that need a reply."
 
 > Independent open-source project. Not affiliated with LinkedIn or Microsoft. LinkedIn is a trademark of LinkedIn Corporation.
 
@@ -975,14 +981,23 @@ Any other `--host` needs a token: set `LINKEDIN_MCP_HTTP_TOKEN` or pass `--http-
 <br/>
 <br/>
 
-> [!IMPORTANT]
-> **FAQ**
->
-> **Is this safe to use? Will I get banned?**
-> This tool controls a real browser session; it doesn't exploit undocumented APIs or bypass authentication. LinkedIn's User Agreement prohibits automated access, and accounts using automated tools can be restricted or banned. Use at your own risk; there is no guarantee of account safety. If you encounter any issues, let me know in the [Discussions](https://github.com/stickerdaniel/linkedin-mcp-server/discussions).
->
-> **What if my agents execute too many actions?**
-> Tool calls run sequentially through a queue. You are responsible for the volume of automation you run; use it sparingly and prompt your agents responsibly.
+## FAQ
+
+<details>
+<summary><strong>Is this safe to use? Will I get banned?</strong></summary>
+<br/>
+
+This tool controls a real browser session; it doesn't exploit undocumented APIs or bypass authentication. LinkedIn's User Agreement prohibits automated access, and accounts using automated tools can be restricted or banned. Use at your own risk; there is no guarantee of account safety. If you encounter any issues, let me know in the [Discussions](https://github.com/stickerdaniel/linkedin-mcp-server/discussions).
+
+</details>
+
+<details>
+<summary><strong>What if my agents execute too many actions?</strong></summary>
+<br/>
+
+Tool calls run sequentially through a queue. You are responsible for the volume of automation you run; use it sparingly and prompt your agents responsibly.
+
+</details>
 
 ## Contributors
 
