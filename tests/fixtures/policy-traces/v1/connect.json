@@ -298,7 +298,7 @@
       "call": "connect_with_person",
       "kind": "evaluate",
       "operation": "connection_action_signals",
-      "program_digest": "7ee6bc165d66",
+      "program_digest": "ec1bdf1ec02e",
       "section": "main_profile"
     }
   ],

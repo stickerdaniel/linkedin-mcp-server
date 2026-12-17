@@ -214,6 +214,23 @@ ACTION_SIGNALS_JS = (
 
   const actionRoot = findActionRoot(main);
 
+  // The Connect component key distinguishes it from the Pending link.
+  const isConnectLink = (a) =>
+    /^ConnectButtonstate:invitation:urn:li:member:\d+_connect$/.test(
+      a.getAttribute('componentkey') || ''
+    );
+  // A row that links to another member's profile is that member's card.
+  const linksToOtherMember = (root) =>
+    [...root.querySelectorAll('a[href]')].some(
+      (a) =>
+        a.origin === location.origin &&
+        /^\/in\/[^/]+\/?$/.test(a.pathname) &&
+        !matchesProfile(a, username)
+    );
+  // Some top cards (live 2026-12-17) give the Connect link a bare-origin
+  // href instead of the profile URL, so only its row can scope it.
+  const isBareOrigin = (a) => a.origin === location.origin && a.pathname === '/';
+
   let hasComposeInActionRoot = false;
   let hasLabeledActionButton = false;
   let hasLabeledActionAnchor = false;
@@ -226,28 +243,38 @@ ACTION_SIGNALS_JS = (
         break;
       }
     }
-    // A row that links to another member's profile is that member's card.
-    const linksToOtherMember = [...actionRoot.querySelectorAll('a[href]')].some(
-      (a) =>
-        a.origin === location.origin &&
-        /^\/in\/[^/]+\/?$/.test(a.pathname) &&
-        !matchesProfile(a, username)
-    );
+    const rootIsOtherMember = linksToOtherMember(actionRoot);
     for (const a of actionRoot.querySelectorAll('a[href][aria-label]')) {
       const toProfile = matchesProfile(a, username);
-      // The Connect component key distinguishes it from the Pending link.
-      const key = a.getAttribute('componentkey') || '';
-      const isConnect =
-        /^ConnectButtonstate:invitation:urn:li:member:\d+_connect$/.test(key);
-      // Some top cards (live 2026-12-17) give the Connect link a bare-origin
-      // href instead of the profile URL, so only the row can scope it.
-      const bareOrigin =
-        a.origin === location.origin && a.pathname === '/' && !linksToOtherMember;
-      if (isConnect && (toProfile || bareOrigin)) {
+      if (isConnectLink(a) && (toProfile || (isBareOrigin(a) && !rootIsOtherMember))) {
         if (a.getAttribute('aria-disabled') !== 'true') hasInvite = true;
       } else if (toProfile) {
         hasLabeledActionAnchor = true;
       }
+    }
+  }
+
+  // A top card with Connect but no Message link (Connect, Follow, More) gives
+  // findActionRoot no compose anchor, so it settles on a card further down.
+  // The top card's Connect is the first Connect link in main: suggestion
+  // cards render Connect as a button and link to their own member.
+  if (!hasInvite) {
+    const first = [...main.querySelectorAll('a[href][componentkey]')].find(
+      isConnectLink
+    );
+    let row = first ? first.parentElement : null;
+    while (row && row !== main && row.querySelectorAll('a, button').length < 2) {
+      row = row.parentElement;
+    }
+    if (
+      first &&
+      row &&
+      row !== main &&
+      first.getAttribute('aria-disabled') !== 'true' &&
+      (matchesProfile(first, username) || isBareOrigin(first)) &&
+      !linksToOtherMember(row)
+    ) {
+      hasInvite = true;
     }
   }
 

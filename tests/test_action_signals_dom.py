@@ -581,6 +581,54 @@ class TestConnectionStateIsStructural:
             _state,
         )
 
+    @pytest.mark.parametrize(
+        ("key_suffix", "disabled", "expected_connectable"),
+        [
+            ("connect", "false", True),
+            ("connect", "true", False),
+            ("pending", "false", False),
+        ],
+    )
+    async def test_top_card_without_a_message_link(
+        self, dom_page, key_suffix, disabled, expected_connectable
+    ):
+        # Live 2026-12-17: Connect + Follow + More and no compose link, so
+        # findActionRoot anchors on a suggestion card further down main.
+        def connect_follow_top_card(labels: Labels) -> str:
+            return f"""
+<section class="topcard">
+  <h2>Hayden</h2>
+  <div>
+    <a href="/" aria-label="{labels.connect}" aria-disabled="{disabled}"
+       componentkey="ConnectButtonstate:invitation:urn:li:member:123_{key_suffix}">
+      {labels.connect}
+    </a>
+    <button type="button" aria-label="{labels.follow}">{labels.follow}</button>
+    <button type="button" aria-expanded="false" aria-label="{labels.more}">{labels.more}</button>
+  </div>
+</section>
+<section class="suggestions">
+  <div class="card">
+    <a href="/in/elle-l/">Elle</a>
+    <button type="button" aria-label="{labels.connect}"
+      componentkey="ConnectButtonstate:invitation:urn:li:member:456_connect">{labels.connect}</button>
+  </div>
+  <div class="card">
+    <a href="/in/josh-d/">Josh</a>
+    <a href="/messaging/compose/?profileUrn=urn%3Ali%3Afsd_profile%3ADDD"
+      aria-label="{labels.message}">{labels.message}</a>
+    <button type="button">{labels.show_all}</button>
+  </div>
+</section>
+"""
+
+        for labels in (ENGLISH, GERMAN, OPAQUE, EMPTY_ARIA):
+            state = await _state(dom_page, _page_html(connect_follow_top_card(labels)))
+            assert (state == "connectable") is expected_connectable, (
+                labels.locale,
+                state,
+            )
+
     async def test_a_bare_origin_connect_for_another_user_is_not_connectable(
         self, dom_page
     ):
