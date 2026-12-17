@@ -211,6 +211,7 @@ def register_company_tools(
         company_name: str,
         ctx: Context,
         keywords: str | None = None,
+        max_scrolls: Annotated[int, Field(ge=1, le=20)] | None = None,
     ) -> dict[str, Any]:
         """
         List employees at a company from the LinkedIn /people/ page, including
@@ -235,23 +236,35 @@ def register_company_tools(
             company_name: LinkedIn company URL slug (e.g., "docker", "anthropicresearch", "microsoft"). A full company URL is accepted too and is reduced to the slug.
             ctx: FastMCP context for progress reporting
             keywords: Optional filter by name, job title, or skill (e.g., "engineer", "sales")
+            max_scrolls: Maximum "Show more results" clicks, and scroll-to-bottom
+                iterations, to load more of the employee list (1-20). Default
+                (None) uses 5. Each click can take a few seconds, so the cap
+                keeps the call inside its timeout. When the cap ends the read
+                first, section_errors["employees"] says the list is incomplete.
 
         Returns:
             Dict with url, sections (employees -> raw text), and optional references.
             References include /in/ profile paths for listed employees.
+            section_errors["employees"] is present when the list was cut off
+            before its end, beside the text that loaded.
         """
         # Preserve the reference for the reader's single normalization pass.
         normalize_company_identifier(company_name)
         extractor = await get_ready_extractor(ctx, tool_name="get_company_employees")
         logger.info(
-            "Reading company employees: %s (keywords=%s)", company_name, keywords
+            "Reading company employees: %s (keywords=%s, max_scrolls=%s)",
+            company_name,
+            keywords,
+            max_scrolls,
         )
 
         await ctx.report_progress(
             progress=0, total=100, message="Loading company employees"
         )
 
-        result = await extractor.get_company_employees(company_name, keywords=keywords)
+        result = await extractor.get_company_employees(
+            company_name, keywords=keywords, max_scrolls=max_scrolls
+        )
 
         await ctx.report_progress(progress=100, total=100, message="Complete")
 

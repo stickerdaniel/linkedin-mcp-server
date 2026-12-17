@@ -11,7 +11,10 @@ import logging
 import time
 
 from linkedin_mcp_server.config.schema import DEFAULT_TOOL_TIMEOUT_SECONDS
-from linkedin_mcp_server.core.exceptions import LinkedInOperationError
+from linkedin_mcp_server.core.exceptions import (
+    InvalidReferenceError,
+    LinkedInOperationError,
+)
 from linkedin_mcp_server.error_diagnostics import build_issue_diagnostics
 from linkedin_mcp_server.linkedin.capture import (
     CaptureMode,
@@ -24,12 +27,15 @@ from linkedin_mcp_server.linkedin.contracts import (
 )
 from linkedin_mcp_server.linkedin.identifiers import job_view_url, normalize_job_id
 from linkedin_mcp_server.linkedin.job_pages import (
+    DISMISS_CLICK_RESERVE,
     EasyApplyDraftLeftError,
     JobPageReader,
+    TrackerCardOutcome,
 )
 from linkedin_mcp_server.linkedin.job_policy import (
     EasyApplyAnswer,
     JOB_SEARCH_PATHS,
+    MAX_INLINE_DISMISSALS,
     RESULTS_PER_LINKEDIN_PAGE,
     SAVED_JOBS_PAGE_SIZE,
     SAVED_JOBS_PATHS,
@@ -47,8 +53,12 @@ from linkedin_mcp_server.linkedin.job_policy import (
     lost_keywords_section_error,
     missing_description_section_error,
     no_matching_jobs_section_error,
+    normalize_dismiss_ids,
     posting_state,
     reconcile_search_references,
+    tracker_page_unreachable_section_error,
+    tracker_stage_url,
+    tracker_tab_count,
 )
 from linkedin_mcp_server.linkedin.link_metadata import Reference, dedupe_references
 from linkedin_mcp_server.linkedin.navigation import PageNavigator
@@ -59,12 +69,18 @@ from linkedin_mcp_server.linkedin.text import (
     JOB_POSTING_EN_US,
     JOB_SAVE_EN_US,
     JOB_SEARCH_EN_US,
+    JOB_TRACKER_EN_US,
     JobApplyTextTable,
     JobSaveTextTable,
     JobSearchTextTable,
+    JobTrackerTextTable,
 )
 
 logger = logging.getLogger(__name__)
+
+# The `search_jobs` dismissal outcomes after which the job may be gone from the
+# next load of the search, which the next page's offset makes up for.
+_LEAVES_LATER_LOADS = frozenset({"dismissed", "already_dismissed", "not_dismissed"})
 
 # Why a posting could not be saved, for each state that shows no lone Save
 # control. Applied and closed postings show none at all.
@@ -122,6 +138,7 @@ class JobReader:
         search_text: JobSearchTextTable = JOB_SEARCH_EN_US,
         apply_text: JobApplyTextTable = JOB_APPLY_EN_US,
         save_text: JobSaveTextTable = JOB_SAVE_EN_US,
+        tracker_text: JobTrackerTextTable = JOB_TRACKER_EN_US,
     ):
         self._navigator = navigator
         self._capture = capture
@@ -129,6 +146,7 @@ class JobReader:
         self._search_text = search_text
         self._apply_text = apply_text
         self._save_text = save_text
+        self._tracker_text = tracker_text
 
     async def read_job(self, job_id: str) -> dict[str, Any]:
         """Read a single job posting.
@@ -342,6 +360,7 @@ class JobReader:
         sort_by: str | None = None,
         tool_timeout: float = DEFAULT_TOOL_TIMEOUT_SECONDS,
         start: int = 0,
+        dismiss_ids: list[str] | None = None,
     ) -> dict[str, Any]:
         """Search for jobs with pagination and job ID extraction.
 
@@ -362,13 +381,23 @@ class JobReader:
             tool_timeout: Seconds the caller allows the whole search
             start: Result offset of the first page, usually a previous
                 call's ``pagination.next_offset``
+            dismiss_ids: Jobs to dismiss where this search meets them. Each
+                card is dismissed on the results page it was read from, after
+                the page is read, so ``job_ids`` still lists it. LinkedIn
+                leaves it out of later loads, so each later offset, the
+                returned ``next_offset`` included, is one lower for it.
 
         Returns:
             {url, sections: {search_results: text}, job_ids: [str],
             pagination: {pages_fetched, next_offset, reason}}. ``pagination``
             is absent when a failure stopped the search, which
-            ``section_errors`` then explains.
+            ``section_errors`` then explains. With ``dismiss_ids``, also
+            ``dismissed: {job_id: outcome}`` for every one of them the search
+            met.
         """
+        to_dismiss = set(normalize_dismiss_ids(dismiss_ids))
+        dismissed: dict[str, str] = {}
+        clicks = 0
         base_url = build_job_search_url(
             keywords,
             location=location,
@@ -416,6 +445,10 @@ class JobReader:
         # The offset follows what the pages actually rendered. LinkedIn's own
         # stride would skip every result it renders beyond it.
         offset = start
+        # How far the last page's dismissals stepped the offset back. A page
+        # that then brings nothing new repeats only what that step-back
+        # reached over, so it is passed rather than read as the list's end.
+        stepped_back = 0
 
         # The next navigation is costed from the slowest one so far rather than
         # a constant: the real figure is 6.5s and the `goto` timeout alone is
@@ -677,6 +710,18 @@ class JobReader:
 
                 page_refs = reconcile_search_references(extracted.references, page_ids)
 
+                if not new_ids and stepped_back:
+                    # Dismissals that did not take left the jobs in place, so
+                    # this load repeated them. The offset already moved past
+                    # it; the next page gets no step-back, so a page that
+                    # repeats again stops below.
+                    logger.debug(
+                        "Page %d repeated %d jobs stepped back over, continuing",
+                        page_num + 1,
+                        stepped_back,
+                    )
+                    stepped_back = 0
+                    continue
                 if not new_ids:
                     page_texts.append(extracted.text)
                     if page_refs:
@@ -708,6 +753,45 @@ class JobReader:
                 page_texts.append(extracted.text)
                 if page_refs:
                     page_references.extend(page_refs)
+
+                # Last on the page, once everything it contributes is kept,
+                # and before the next navigation reloads the cards away.
+                stepped_back = 0
+                for jid in new_ids:
+                    if jid not in to_dismiss:
+                        continue
+                    if clicks >= MAX_INLINE_DISMISSALS:
+                        dismissed[jid] = "skipped_cap"
+                        continue
+                    # Room for the spacing and the click, and every wait
+                    # after it ends at the budget's end: a dismissal that ran
+                    # past it could have the tool timeout take every page
+                    # gathered so far.
+                    spacing = NAV_DELAY if clicks else 0.0
+                    if (
+                        started + budget - time.monotonic()
+                        < spacing + DISMISS_CLICK_RESERVE
+                    ):
+                        dismissed[jid] = "skipped_time_budget"
+                        continue
+                    if spacing:
+                        await asyncio.sleep(spacing)
+                    dismissed[jid] = await self._dismiss_listed(
+                        jid, deadline=started + budget
+                    )
+                    if dismissed[jid] in ("dismissed", "not_dismissed"):
+                        clicks += 1
+                    # LinkedIn leaves a dismissed job out of every later load,
+                    # so the next page, at `start=offset`, would begin one
+                    # place late for each and the job behind it would never
+                    # be read. Counted wherever the job may have gone: a
+                    # click the undo state never confirmed may still have
+                    # landed, and a card already in its undo state on a page
+                    # just loaded was dismissed since. An overlap only repeats
+                    # ids `seen_ids` drops; a gap loses one for good.
+                    if dismissed[jid] in _LEAVES_LATER_LOADS:
+                        offset -= 1
+                        stepped_back += 1
 
             except LinkedInOperationError:
                 raise
@@ -761,7 +845,32 @@ class JobReader:
                 "next_offset": offset,
                 "reason": stop_reason,
             }
+        if dismiss_ids is not None:
+            result["dismissed"] = dismissed
         return result
+
+    async def _dismiss_listed(self, job_id: str, *, deadline: float) -> str:
+        """Dismiss a card on the open results page, answering with its outcome.
+
+        A card the rail listed but no `data-occludable-job-id` card holds is
+        reported as ``no_button``, since from the caller's side the same thing
+        is missing, and one the ``deadline`` left no time to click as
+        ``skipped_time_budget``. An operation error, such as a rate limit or an
+        auth barrier, raises as it would anywhere on the page; any other
+        failure is ``not_dismissed`` and never costs the search its results.
+        """
+        try:
+            outcome = await self._pages.dismiss_listed_card(job_id, deadline)
+        except LinkedInOperationError:
+            raise
+        except Exception as e:
+            logger.warning("Could not dismiss job %s: %s", job_id, e)
+            return "not_dismissed"
+        if outcome == "absent":
+            return "no_button"
+        if outcome == "out_of_time":
+            return "skipped_time_budget"
+        return outcome
 
     async def _matches_none_before_notice(self, text: str) -> bool:
         """Whether the redesigned search put no result above its notice.
@@ -796,8 +905,9 @@ class JobReader:
         """List the authenticated user's jobs at one job-tracker stage.
 
         Navigates to ``/jobs-tracker/?stage=<stage>``, extracts innerText and
-        job IDs from each page, and paginates with ``&start=`` offsets (10 per
-        step).
+        job IDs from each page, and reaches the pages after the first by
+        clicking the tab's pager: the tracker drops `start=` from its address
+        (#764), so no URL names a later page.
 
         Args:
             max_pages: Maximum pages to load (1-10, default 3)
@@ -807,6 +917,10 @@ class JobReader:
             {url, sections: {saved_jobs: text}, job_ids: [str]}
         """
         base_url = f"{SAVED_JOBS_URL}?stage={stage}"
+        # One address for every page: the pager keeps it while it changes the
+        # list, so this is what a failure on page three has to name too.
+        url = base_url
+        page_was_full = False
         all_job_ids: list[str] = []
         seen_ids: set[str] = set()
         page_texts: list[str] = []
@@ -814,6 +928,7 @@ class JobReader:
         section_errors: dict[str, dict[str, Any]] = {}
         total_pages: int | None = None
         total_pages_queried = False
+        tab_count: int | None = None
 
         for page_num in range(max_pages):
             if total_pages is not None and page_num >= total_pages:
@@ -823,16 +938,42 @@ class JobReader:
             if page_num > 0:
                 await asyncio.sleep(NAV_DELAY)
 
-            url = (
-                base_url
-                if page_num == 0
-                else f"{base_url}&start={page_num * SAVED_JOBS_PAGE_SIZE}"
-            )
-
             try:
-                capture = await self._pages._extract_saved_jobs_page(
-                    url, section_name="saved_jobs"
-                )
+                if page_num == 0:
+                    capture = await self._pages._extract_saved_jobs_page(
+                        url, section_name="saved_jobs"
+                    )
+                else:
+                    move = await self._pages.advance_tracker_page(page_num + 1)
+                    # A tab of one page renders no pager, so nothing being
+                    # there is the end of a list that ended. It is only worth
+                    # reporting after a full page, where a pager is what
+                    # LinkedIn shows and its absence is a page unread, unless
+                    # the tab's own count says that page was all of it.
+                    if move == "exhausted" or (
+                        move == "unpaged"
+                        and (not page_was_full or tab_count == len(all_job_ids))
+                    ):
+                        logger.debug(
+                            "The job tracker's %s tab ends on page %d",
+                            stage,
+                            page_num,
+                        )
+                        break
+                    if move != "advanced":
+                        logger.debug(
+                            "Could not reach page %d of the tracker's %s tab (%s)",
+                            page_num + 1,
+                            stage,
+                            move,
+                        )
+                        section_errors["saved_jobs"] = (
+                            tracker_page_unreachable_section_error(page_num + 1)
+                        )
+                        break
+                    capture = await self._pages.read_shown_tracker_page(
+                        section_name="saved_jobs"
+                    )
                 extracted = capture.section
 
                 # Rate limit first: it is the more specific diagnosis, and a
@@ -882,6 +1023,11 @@ class JobReader:
                     # for: an account with nothing saved.
                     break
 
+                if page_num == 0:
+                    tab_count = tracker_tab_count(
+                        extracted.text, self._tracker_text.tab_labels[stage]
+                    )
+
                 if not total_pages_queried:
                     total_pages_queried = True
                     try:
@@ -894,21 +1040,12 @@ class JobReader:
                                 "LinkedIn reports %d saved-jobs pages", total_pages
                             )
 
-                # An offset that did not survive the navigation means this
-                # is the first page again, and reading it a second time
-                # appends the whole list to itself under `saved_jobs` before
-                # the no-new-ids branch stops the loop. Measured on
-                # 2026-08-21: `/jobs-tracker/?start=10` lands on
-                # `/jobs-tracker/`. Judged from where the page landed and not
-                # from that measurement, so paging works again wherever
-                # LinkedIn keeps the offset.
                 # Read here rather than taken from the capture: the page-count
                 # read above is a whole navigation's worth of opportunity for
-                # the address to move, and the capture predates it.
+                # the address to move, and the capture predates it. A page
+                # that lost `?stage=` there would hand the saved tab's ids
+                # back as the stage asked for.
                 landed_url = self._pages.current_url
-                # The tab too, for the same reason: a page-one address that
-                # lost `?stage=` has no `start` to fail on, and would hand the
-                # saved tab's ids back as the stage asked for.
                 if not _on_tracker_tab(landed_url, stage):
                     logger.debug(
                         "Saved-jobs page moved to %s while its page count "
@@ -918,22 +1055,9 @@ class JobReader:
                     )
                     await self._navigator._raise_if_auth_barrier(landed_url)
                     raise RuntimeError(f"Saved jobs page moved to {landed_url}")
-                landed_start = parse_qs(urlparse(landed_url).query).get("start", ["0"])[
-                    0
-                ]
-                if landed_start != str(page_num * SAVED_JOBS_PAGE_SIZE):
-                    logger.debug(
-                        "Saved-jobs offset %d did not survive navigation "
-                        "(landed on %s), stopping",
-                        page_num * SAVED_JOBS_PAGE_SIZE,
-                        landed_url,
-                    )
-                    section_errors["saved_jobs"] = dropped_offset_section_error(
-                        page_num * SAVED_JOBS_PAGE_SIZE, landed_url
-                    )
-                    break
 
                 page_ids = await self._pages._extract_job_ids()
+                page_was_full = len(page_ids) >= SAVED_JOBS_PAGE_SIZE
                 new_ids = [jid for jid in page_ids if jid not in seen_ids]
 
                 if not new_ids:
@@ -1071,3 +1195,161 @@ class JobReader:
             "dismissed": True,
             "already_dismissed": outcome == "already_dismissed",
         }
+
+    async def unsave_job(self, job_id: str) -> dict[str, Any]:
+        """Remove a job from the account's saved jobs, from the job tracker.
+
+        The tracker rather than the posting, because a posting shows its Save
+        control only while it is open and not applied to: a closed saved job
+        has none, and is exactly the kind a caller cleans up. A job the saved
+        tab does not list is already unsaved, which includes every applied job:
+        LinkedIn moves those to the applied tab, whose menu has no Unsave.
+
+        Returns:
+            {url, job_id, saved: False, already_unsaved}
+        """
+        job_id = normalize_job_id(job_id)
+        outcome = await self._act_on_tracker_card(
+            "saved", job_id, self._tracker_text.unsave_item
+        )
+        if outcome == "beyond_first_page":
+            raise _beyond_first_page(job_id, "saved")
+        return {
+            "url": tracker_stage_url("saved"),
+            "job_id": job_id,
+            "saved": False,
+            "already_unsaved": outcome == "absent",
+        }
+
+    async def archive_job(
+        self, job_id: str, stage: JobsTrackerStage = "applied"
+    ) -> dict[str, Any]:
+        """Move a job from one job-tracker tab to the archived one.
+
+        What ends an application the tracker still lists: an applied job
+        cannot be unsaved, only archived. Reversible from the archived tab
+        with Change stage. A job ``stage`` does not list but the archived tab
+        does is already archived; one neither lists is an error, because the
+        caller named a tab it is not in. The archived tab is asked too when
+        ``stage`` never held the job, since a job archived from it is gone
+        from it.
+
+        Returns:
+            {url, job_id, stage, archived: True, already_archived}
+        """
+        job_id = normalize_job_id(job_id)
+        if stage == "archived":
+            raise ValueError("stage names the tab the job is archived from")
+        outcome = await self._act_on_tracker_card(
+            stage, job_id, self._tracker_text.archive_item
+        )
+        if outcome != "removed":
+            await asyncio.sleep(NAV_DELAY)
+            listing = await self._pages.read_tracker_listing(
+                "archived", job_id, self._tracker_text
+            )
+            if not listing.listed and not listing.loaded:
+                # The archived tab shows no job count, so an empty read of it
+                # is never proof: it may simply not have loaded.
+                raise LinkedInOperationError(
+                    f"Job {job_id} is not in the job tracker's {stage} tab, "
+                    "and its archived tab showed no jobs, so whether the job "
+                    "is already archived could not be told. Nothing was changed."
+                )
+            if not listing.listed:
+                if outcome == "beyond_first_page":
+                    raise _beyond_first_page(job_id, stage)
+                if not listing.ended:
+                    raise LinkedInOperationError(
+                        f"Job {job_id} is not in the job tracker's {stage} "
+                        "tab, and its archived tab could not be read past "
+                        f"page {listing.pages_read}, so whether the job is "
+                        "already archived could not be told. Nothing was "
+                        "changed."
+                    )
+                # The caller's to correct, not a page that failed: the tab it
+                # named was read whole and does not list the job.
+                raise InvalidReferenceError(
+                    f"Job {job_id} is in neither the job tracker's {stage} tab "
+                    "nor its archived one. Pass the tab it is in as stage."
+                )
+        return {
+            "url": tracker_stage_url("archived"),
+            "job_id": job_id,
+            "stage": stage,
+            "archived": True,
+            "already_archived": outcome != "removed",
+        }
+
+    async def _act_on_tracker_card(
+        self, stage: JobsTrackerStage, job_id: str, item: str
+    ) -> TrackerCardOutcome:
+        """Choose ``item`` for ``job_id`` on a tracker tab, and prove it held.
+
+        Answers ``removed``, ``absent`` or ``beyond_first_page``, which only
+        the caller can settle, and raises for everything else. A card that left
+        the list is not yet a change LinkedIn kept, so the tab is loaded again
+        and must not list the job either.
+        """
+        action = await self._pages.act_on_tracker_card(
+            stage, job_id, item, self._tracker_text
+        )
+        outcome = action.outcome
+        tab = f"the job tracker's {stage} tab"
+        if outcome == "unloaded":
+            raise LinkedInOperationError(
+                f"{tab.capitalize()} showed no jobs and no count of zero, so it "
+                "may not have finished loading. Nothing was changed."
+            )
+        if outcome == "no_menu":
+            raise LinkedInOperationError(
+                f"Job {job_id} is listed in {tab}, but its menu could not be "
+                "found or did not open."
+            )
+        if outcome == "no_item":
+            raise LinkedInOperationError(
+                f"The menu of job {job_id} in {tab} has no {item!r} item."
+            )
+        if outcome == "not_removed":
+            raise LinkedInOperationError(
+                f"{item!r} was chosen for job {job_id}, but it stayed in {tab}."
+            )
+        if outcome == "removed":
+            await asyncio.sleep(NAV_DELAY)
+            # As far as the card was found and no further: a job the first
+            # page held is proven gone by the first page, and walking the
+            # whole tab to say so would cost a click a page on every action.
+            listing = await self._pages.read_tracker_listing(
+                stage, job_id, self._tracker_text, max_pages=action.pages_read
+            )
+            if listing.listed:
+                raise LinkedInOperationError(
+                    f"{item!r} was chosen for job {job_id} and it left {tab}, "
+                    "but it was back after a reload."
+                )
+            if not listing.loaded:
+                raise LinkedInOperationError(
+                    f"{item!r} was chosen for job {job_id} and it left {tab}, "
+                    "but the reload showed no jobs and no count of zero, so "
+                    "whether the change held could not be confirmed."
+                )
+            if not listing.ended and listing.pages_read < action.pages_read:
+                # The pager stopped before the page the job was on, so the
+                # pages that could hold it again were never read.
+                raise LinkedInOperationError(
+                    f"{item!r} was chosen for job {job_id} and it left {tab}, "
+                    f"but after a reload the tab's pager stopped at page "
+                    f"{listing.pages_read}, before page {action.pages_read} "
+                    "where the job was, so whether the change held could not "
+                    "be confirmed."
+                )
+        return outcome
+
+
+def _beyond_first_page(job_id: str, stage: JobsTrackerStage) -> LinkedInOperationError:
+    """The error for a job a tracker tab may hold past the page it shows."""
+    return LinkedInOperationError(
+        f"Job {job_id} was not on the pages read of the job tracker's {stage} "
+        "tab, and its pager stopped before the tab ended. Act on it from "
+        "LinkedIn."
+    )

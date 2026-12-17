@@ -16,8 +16,8 @@ or SDK error message of either library, because ``uvx`` resolves both fresh
 - How far a tool request got is read off the wire (:class:`DispatchRecord`,
   :class:`_Wire`), never off an exception: the SDK folds HTTP failures into
   ``MCPError``\\ s of its own.
-- No component cache: ``readOnlyHint`` decides whether a call may be repeated
-  against a replacement owner, so a lookup lists afresh.
+- No component cache: ``readOnlyHint`` and the tool's ``meta`` decide whether a
+  call may be repeated against a replacement owner, so a lookup lists afresh.
 """
 
 from __future__ import annotations

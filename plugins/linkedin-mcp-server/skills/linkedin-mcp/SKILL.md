@@ -27,8 +27,9 @@ work, health checks, or background maintenance.
   thread.
 - `save_job` adds a job to the user's saved jobs. Use it only for jobs the user
   asked to save.
-- `dismiss_job` hides a job from every later search and cannot be undone. Use
-  it only for jobs the user asked to dismiss.
+- `dismiss_job`, and `search_jobs` given `dismiss_ids`, hide a job from every
+  later search and cannot be undone. Use them only for jobs the user asked to
+  dismiss.
 - `submit_easy_apply` is a write action too, and it writes even when it does not
   submit: LinkedIn saves the answers to the account and prefills them into the
   next application. Use it only when the user authorizes the posting and the
@@ -63,7 +64,8 @@ instances, clear profiles, or replace the user's browser session.
 - Messages: `get_inbox`, `get_conversation`, and `search_conversations`.
 - Writes: `send_message`, `reply_to_conversation` (answer an existing thread,
   InMail included), `connect_with_person`, `archive_conversation`,
-  `save_job`, `dismiss_job` and `submit_easy_apply`, subject to the explicit authorization
+  `save_job`, `dismiss_job`, `search_jobs` with `dismiss_ids`, `unsave_job`,
+  `archive_job` and `submit_easy_apply`, subject to the explicit authorization
   rules above.
 - Session: `get_session_status` says whether a login is saved without opening
   a browser or a login window; it does not prove LinkedIn still accepts it.
