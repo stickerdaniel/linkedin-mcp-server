@@ -995,7 +995,7 @@ This tool controls a real browser session; it doesn't exploit undocumented APIs 
 <summary><strong>What does this server do to protect my account?</strong></summary>
 <br/>
 
-It runs on your machine in a real browser with your own LinkedIn session, and keeps that session in `~/.linkedin-mcp`, which only your user account can read. Tool calls run one at a time, also across several MCP clients. When LinkedIn shows a rate-limit page, the tool asks your agent to wait 30 seconds. When LinkedIn shows its account-restriction page, the server stops and opens no new login. It tells your agent to send messages and connection requests only with the recipient and text you approved, and to leave captchas and other checks to you. You are responsible for the volume of automation you run; use it sparingly and prompt your agents responsibly.
+It runs on your machine in a real browser with your own LinkedIn session, and keeps that session in `~/.linkedin-mcp`, which only your operating system user can read. Tool calls run in a queue, one at a time, also across several MCP clients. When LinkedIn shows a rate limit, the tool asks your agent to wait. It tells your agent to leave captchas and other checks to you. The server cannot enforce a global request limit, so you decide how many requests your agents make; use it sparingly and prompt your agents responsibly.
 
 </details>
 
