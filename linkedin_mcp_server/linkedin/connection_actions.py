@@ -226,14 +226,26 @@ ACTION_SIGNALS_JS = (
         break;
       }
     }
+    // A row that links to another member's profile is that member's card.
+    const linksToOtherMember = [...actionRoot.querySelectorAll('a[href]')].some(
+      (a) =>
+        a.origin === location.origin &&
+        /^\/in\/[^/]+\/?$/.test(a.pathname) &&
+        !matchesProfile(a, username)
+    );
     for (const a of actionRoot.querySelectorAll('a[href][aria-label]')) {
-      if (!matchesProfile(a, username)) continue;
-
+      const toProfile = matchesProfile(a, username);
       // The Connect component key distinguishes it from the Pending link.
       const key = a.getAttribute('componentkey') || '';
-      if (/^ConnectButtonstate:invitation:urn:li:member:\d+_connect$/.test(key)) {
+      const isConnect =
+        /^ConnectButtonstate:invitation:urn:li:member:\d+_connect$/.test(key);
+      // Some top cards (live 2026-12-17) give the Connect link a bare-origin
+      // href instead of the profile URL, so only the row can scope it.
+      const bareOrigin =
+        a.origin === location.origin && a.pathname === '/' && !linksToOtherMember;
+      if (isConnect && (toProfile || bareOrigin)) {
         if (a.getAttribute('aria-disabled') !== 'true') hasInvite = true;
-      } else {
+      } else if (toProfile) {
         hasLabeledActionAnchor = true;
       }
     }

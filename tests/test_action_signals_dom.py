@@ -543,19 +543,23 @@ class TestConnectionStateIsStructural:
         await _in_every_locale(dom_page, labeled_message, "follow_only", _state)
 
     @pytest.mark.parametrize(
-        ("target", "disabled", "expected"),
+        ("href", "disabled", "expected"),
         [
-            (USER, "false", "connectable"),
-            (USER, "true", "follow_only"),
-            ("someone-else", "false", "follow_only"),
+            (f"/in/{USER}/", "false", "connectable"),
+            (f"/in/{USER}/", "true", "follow_only"),
+            ("/in/someone-else/", "false", "follow_only"),
+            # Live 2026-12-17: the top-card Connect link's href is the bare origin.
+            ("/", "false", "connectable"),
+            ("/", "true", "follow_only"),
+            ("/feed/", "false", "follow_only"),
         ],
     )
-    async def test_profile_connect_link(self, dom_page, target, disabled, expected):
+    async def test_profile_connect_link(self, dom_page, href, disabled, expected):
         def modern_connect(labels: Labels) -> str:
             return f"""
 <section>
   <div>
-    <a href="/in/{target}/" aria-label="{labels.connect}" aria-disabled="{disabled}"
+    <a href="{href}" aria-label="{labels.connect}" aria-disabled="{disabled}"
        componentkey="ConnectButtonstate:invitation:urn:li:member:123_connect">
       {labels.connect}
     </a>
@@ -576,6 +580,33 @@ class TestConnectionStateIsStructural:
             "already_connected",
             _state,
         )
+
+    async def test_a_bare_origin_connect_for_another_user_is_not_connectable(
+        self, dom_page
+    ):
+        # With no compose link in the top card, findActionRoot can settle on a
+        # card further down main. A bare-origin Connect link there belongs to
+        # somebody else and must not open the write gate.
+        def other_member_card(labels: Labels) -> str:
+            return f"""
+<section class="highlights">
+  <div class="card">
+    <a href="https://www.linkedin.com/in/rahul-g/">Rahul</a>
+    <a href="/" aria-label="{labels.connect}" aria-disabled="false"
+       componentkey="ConnectButtonstate:invitation:urn:li:member:456_connect">
+      {labels.connect}
+    </a>
+    <a href="/messaging/compose/?profileUrn=urn%3Ali%3Afsd_profile%3ABBB">{labels.message}</a>
+    <button type="button">{labels.show_all}</button>
+  </div>
+</section>
+"""
+
+        for top_card in (restricted_top_card, follow_only_top_card):
+            state = await _state(
+                dom_page, _page_html(top_card(ENGLISH), other_member_card(ENGLISH))
+            )
+            assert state != "connectable", top_card.__name__
 
 
 class TestIncomingActionRowFingerprint:
