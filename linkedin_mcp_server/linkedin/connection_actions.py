@@ -239,6 +239,30 @@ ACTION_SIGNALS_JS = (
     }
   }
 
+  // LOCAL FIX (Dec 17 2026, extends upstream #1619): on modern profile
+  // cards whose top card is Follow-primary, the Connect control is a
+  // componentkey anchor *inside the portal-mounted More menu*, outside
+  // the action root (verified live: role=menuitem, href to the target
+  // profile, key ConnectButtonstate:invitation:urn:li:member:<id>_connect).
+  // Search document-wide like the vanityName invite anchor above: the
+  // component key pins the control to a Connect invitation and
+  // matchesProfile pins it to the target user, so there is no
+  // false-positive risk from sidebar cards (their anchors point at other
+  // profiles).
+  if (!hasInvite) {
+    for (const a of document.querySelectorAll('a[href][componentkey]')) {
+      if (!matchesProfile(a, username)) continue;
+      const key = a.getAttribute('componentkey') || '';
+      if (
+        /^ConnectButtonstate:invitation:urn:li:member:\d+_connect$/.test(key) &&
+        a.getAttribute('aria-disabled') !== 'true'
+      ) {
+        hasInvite = true;
+        break;
+      }
+    }
+  }
+
   return {
     hasInvite,
     hasComposeInActionRoot,
