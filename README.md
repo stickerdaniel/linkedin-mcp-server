@@ -755,19 +755,6 @@ terminate HTTPS so the token never crosses the network in plain text.
 
 </details>
 
-## Sign in outside the chat
-
-Run the login viewer, open the link it prints and sign in:
-
-```bash
-docker run -it --rm \
-  -v ~/.linkedin-mcp:/home/pwuser/.linkedin-mcp \
-  -p 127.0.0.1:6080:6080 \
-  stickerdaniel/linkedin-mcp-server:latest --login --login-viewer
-```
-
-Without Docker: `uvx mcp-server-linkedin@latest --login`.
-
 <br/>
 <br/>
 
