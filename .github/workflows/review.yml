@@ -1,0 +1,198 @@
+name: prq review
+
+on:
+  issue_comment:
+    types: [created]
+
+concurrency:
+  group: prq-${{ github.event.issue.number }}
+  queue: max
+
+permissions: {}
+
+env:
+  PRQ_SOURCE_REPOSITORY: sohanksome/PR-message-quality-assurance-bot
+  PRQ_SOURCE_SHA: 527a755df71eabdf81da53eb91eb83666f03d1f1
+  BUN_VERSION: 1.4.5
+  GVISOR_RELEASE: 20261207.3
+  GVISOR_SHA512: 6cad8708a0adcbf4e197749c8e32247f0ece8f9c9871182a96a09f32688aded71b5511fae22e7091d99153d478de6037518b4fffac47f4bd28fa35388914f6b9
+  HERDR_VERSION: v0.9.5
+  HERDR_SHA256: 14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d
+  CLIPROXY_VERSION: 8.1.8
+  CLIPROXY_SHA256: 3043da238fe86cd336dc8d30eed727a0ce3e0d30c7f9ee014a50576b2f11c6c8
+
+jobs:
+  review:
+    if: >-
+      github.event.issue.pull_request && startsWith(github.event.comment.body, '/review') &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: prq
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id && format('prq-result-{0}', github.run_attempt) || '' }}
+    steps:
+      - name: Check out the trusted revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          path: trusted
+
+      - name: Check out prq
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ env.PRQ_SOURCE_REPOSITORY }}
+          ref: ${{ env.PRQ_SOURCE_SHA }}
+          persist-credentials: false
+          path: prq-src
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Build prq and the agent image
+        working-directory: prq-src/reviewer
+        run: |
+          bun install --frozen-lockfile
+          bun build --compile --target=bun-linux-x64 src/cli.ts --outfile "$RUNNER_TEMP/prq"
+          docker build --quiet --tag prq-agent:local image
+
+      - name: Install gVisor, Herdr and the inference sidecar
+        working-directory: ${{ runner.temp }}
+        run: |
+          base="https://storage.googleapis.com/gvisor/releases/release/$GVISOR_RELEASE/x86_64"
+          curl -fsSL -o gvisor.tar.bz2 "$base/gvisor.tar.bz2"
+          echo "$GVISOR_SHA512  gvisor.tar.bz2" | sha512sum -c -
+          tar -xjf gvisor.tar.bz2
+          sudo install -m 755 runsc /usr/local/bin/runsc-prq
+          sudo /usr/local/bin/runsc-prq install --runtime runsc-prq -- --host-uds=open
+          sudo systemctl restart docker
+          curl -fsSL -o herdr "https://github.com/ogulcancelik/herdr/releases/download/$HERDR_VERSION/herdr-linux-x86_64"
+          echo "$HERDR_SHA256  herdr" | sha256sum -c -
+          chmod 755 herdr
+          curl -fsSL -o cliproxy.tar.gz "https://github.com/router-for-me/CLIProxyAPI/releases/download/v$CLIPROXY_VERSION/CLIProxyAPI_${CLIPROXY_VERSION}_linux_amd64.tar.gz"
+          echo "$CLIPROXY_SHA256  cliproxy.tar.gz" | sha256sum -c -
+          mkdir -p prq-run/output
+          sudo mount -t tmpfs -o "size=16m,uid=$(id -u),gid=$(id -g),mode=0777" tmpfs prq-run/output
+          "$RUNNER_TEMP/prq" doctor --output-dir prq-run/output --max-output-bytes 16777216
+
+      - name: Review
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TMPDIR: ${{ runner.temp }}
+          MODE: ${{ vars.PRQ_MODE || 'mock' }}
+          PRQ_LIVE_AUTH: ${{ vars.PRQ_MODE == 'live' && secrets.PRQ_LIVE_AUTH || '' }}
+          PR: ${{ github.event.issue.number }}
+          COMMENT: ${{ github.event.comment.id }}
+        run: |
+          case "$MODE" in
+            live) ;;
+            abort) exit 1 ;;
+            mock|fail500)
+              port_file="$(mktemp "$RUNNER_TEMP/provider.XXXXXX")"
+              env -i PATH="$PATH" bun prq-src/reviewer/acceptance/hosted-mock.ts "$RUNNER_TEMP/prq-run/output/request.json" "$MODE" > "$port_file" &
+              mock_pid=$!
+              trap 'kill "$mock_pid" 2>/dev/null || true; wait "$mock_pid" || true; rm -f "$port_file"' EXIT
+              for _ in {1..100}; do
+                if [ -s "$port_file" ]; then break; fi
+                kill -0 "$mock_pid"
+                sleep 0.1
+              done
+              read -r PRQ_MOCK_PORT < "$port_file"
+              export PRQ_MOCK_PORT
+              ;;
+            *) exit 2 ;;
+          esac
+          "$RUNNER_TEMP/prq" review --repo "$GITHUB_REPOSITORY" --pr "$PR" --trigger-comment "$COMMENT" \
+            --trusted-sha "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --out "$RUNNER_TEMP/result.json" --repo-dir trusted --work-dir "$RUNNER_TEMP/prq-run" \
+            --config trusted/.prq/config.toml --criteria trusted/.prq/criteria.json \
+            --profile "prq-src/reviewer/profiles/claude.toml" --image prq-agent:local \
+            --herdr "$RUNNER_TEMP/herdr" --prq "$RUNNER_TEMP/prq" \
+            --cliproxy-archive "$RUNNER_TEMP/cliproxy.tar.gz"
+
+      - name: Verify cleanup
+        if: always()
+        run: |
+          output="$RUNNER_TEMP/prq-run/output"
+          if mountpoint -q "$output"; then sudo umount "$output"; fi
+          test -z "$(docker ps -aq --filter label=prq.review)"
+          if pgrep -x cli-proxy-api; then exit 1; fi
+          test -z "$(find "$RUNNER_TEMP" -maxdepth 1 \( -name 'prq-sidecar-*' -o -name 'prq-uds-*' \) -print -quit)"
+
+      - name: Upload the result
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: prq-result-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/result.json
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: review
+    if: >-
+      always() && github.event.issue.pull_request && startsWith(github.event.comment.body, '/review') &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: read
+    steps:
+      - name: Check out the trusted revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: trusted
+
+      - name: Check out prq
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ env.PRQ_SOURCE_REPOSITORY }}
+          ref: ${{ env.PRQ_SOURCE_SHA }}
+          persist-credentials: false
+          path: prq-src
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Build prq
+        working-directory: prq-src/reviewer
+        run: |
+          bun install --frozen-lockfile
+          bun build --compile --target=bun-linux-x64 src/cli.ts --outfile "$RUNNER_TEMP/prq"
+
+      - name: Download the result
+        id: download
+        if: needs.review.result == 'success' && needs.review.outputs.artifact != ''
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ${{ needs.review.outputs.artifact }}
+          path: ${{ runner.temp }}/result
+
+      - name: Publish
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.issue.number }}
+          COMMENT: ${{ github.event.comment.id }}
+          ARTIFACT: ${{ needs.review.outputs.artifact }}
+          DOWNLOADED: ${{ steps.download.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          attempt="${ARTIFACT#prq-result-}"
+          result="$RUNNER_TEMP/missing.json"
+          if [ "$DOWNLOADED" = success ]; then result="$RUNNER_TEMP/result/result.json"; fi
+          "$RUNNER_TEMP/prq" publish --repo "$GITHUB_REPOSITORY" --pr "$PR" --trigger-comment "$COMMENT" \
+            --trusted-sha "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" --run-attempt "${attempt:-$GITHUB_RUN_ATTEMPT}" \
+            --result "$result" --criteria trusted/.prq/criteria.json --run-url "$RUN_URL"

@@ -1,0 +1,118 @@
+{
+  "parts": [
+    {
+      "id": "problem",
+      "title": "Problem",
+      "points": [
+        {
+          "id": "problem_stated",
+          "label": "States what is wrong or missing",
+          "priority": "before_merge",
+          "question": "Does the description state what is wrong or missing before this change?",
+          "fail_if": [
+            "No part of the description says what was wrong, missing or limited before this change. A link to an issue alone doesn't count, and neither does a description that only lists what the PR adds."
+          ]
+        },
+        {
+          "id": "problem_impact",
+          "label": "Explains who is affected",
+          "priority": "polish",
+          "question": "Does the description say who runs into the problem, or why it matters?",
+          "fail_if": [
+            "The description doesn't say who runs into the problem or what goes wrong for them because of it, such as a failing call, a wrong result, a crash, wasted time or something they can't do."
+          ],
+          "na_if": "problem_stated fails, because the description states no problem."
+        },
+        {
+          "id": "problem_issue_link",
+          "label": "Links the related issue",
+          "priority": "polish",
+          "question": "Does the description link the issue this PR belongs to, for example 'Closes #123' or an issue URL?",
+          "fail_if": [
+            "The description names no issue that this PR closes or works on, neither as '#N' nor as an issue URL. 'Closes', 'Fixes', 'Resolves', 'Refs', 'Part of' and a sentence naming the issue all count. A '#N' that only mentions another PR or issue for comparison doesn't count."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "summary",
+      "title": "Summary",
+      "points": [
+        {
+          "id": "summary_filled",
+          "label": "Section is filled in",
+          "priority": "fix_first",
+          "question": "Is there a Summary section (a section called Solution counts too) with real content, not only the template placeholder '-'?"
+        },
+        {
+          "id": "summary_what",
+          "label": "Describes what the change does",
+          "priority": "before_merge",
+          "question": "Does the Summary explain what the change does, so a reviewer understands it before reading the diff?",
+          "fail_if": [
+            "The Summary only restates the title or names the feature and says nothing about what behaves differently after the change.",
+            "The Summary is so vague that a reviewer couldn't name the function, module or file the change is in."
+          ],
+          "na_if": "There is no Summary or Solution heading, or its section is empty or only the template placeholder '-'. The script check summary_filled reports that."
+        },
+        {
+          "id": "summary_matches_diff",
+          "label": "Matches the diff",
+          "priority": "fix_first",
+          "question": "Does the Summary match the diff?",
+          "fail_if": [
+            "The diff changes behavior in a file, such as new or changed logic, parameters, defaults, configuration, a command-line option or an API, and the Summary mentions neither that file nor the feature it belongs to. Renames, formatting, comments, typo fixes, tests, generated files, fixtures and lockfiles never count.",
+            "The Summary claims a change that no file in the diff makes."
+          ],
+          "na_if": "There is no Summary or Solution heading, or its section is empty or only the template placeholder '-'. The script check summary_filled reports that."
+        }
+      ]
+    },
+    {
+      "id": "verification",
+      "title": "Verification",
+      "points": [
+        {
+          "id": "verification_filled",
+          "label": "Section is filled in",
+          "priority": "before_merge",
+          "question": "Is there a Verification section with real content, not only the template placeholder '-'?"
+        },
+        {
+          "id": "verification_how",
+          "label": "Says how the change was checked",
+          "priority": "before_merge",
+          "question": "Does the Verification section say how the change was checked, such as the tests, commands or manual steps that were run, and their result?",
+          "fail_if": [
+            "The Verification section names no concrete check: no test name or test file, no command, and no manual step that was carried out.",
+            "The section only says a check is planned or expected, such as 'will test', 'should work' or 'TODO', not that it was done.",
+            "The section names checks but never says how they turned out, such as passed, failed or what was observed."
+          ],
+          "na_if": "There is no Verification heading, or its section is empty or only the template placeholder '-'. The script check verification_filled reports that."
+        },
+        {
+          "id": "verification_tests",
+          "label": "Tests cover the changed behavior",
+          "priority": "before_merge",
+          "question": "Do tests added or changed in this PR cover the behavior the PR changes?",
+          "fail_if": [
+            "The diff changes behavior in a source file, and the PR adds or changes no test file.",
+            "The PR changes test files, but none of them exercises the function or code path whose behavior changed."
+          ],
+          "na_if": "The diff changes no behavior: it only changes docs, comments, formatting, type hints, CI configuration or dependency versions."
+        },
+        {
+          "id": "verification_media",
+          "label": "Screenshots for changed pages",
+          "priority": "polish",
+          "question": "If the PR changes something users see, such as a page, a screen or rendered documentation, does the description show it before and after?",
+          "fail_if": [
+            "The PR changes something users see, and the description has no image at all.",
+            "A changed page or screen has no before and after image that a reader can tell apart, for example by the words Before and After in a label or a table column."
+          ],
+          "na_if": "The PR changes nothing users see."
+        }
+      ]
+    }
+  ]
+}
