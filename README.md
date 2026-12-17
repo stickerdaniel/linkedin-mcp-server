@@ -11,7 +11,7 @@
 
 Give your AI agents access to LinkedIn through your own browser session. Read profiles, research companies, find jobs, and manage conversations and connection requests.
 
-Looking for a hosted LinkedIn MCP? Check out [Cadenza](https://golink.onl/cadenza-link), my version of it.
+[Cadenza](https://golink.onl/cadenza-link) is my hosted version.
 
 > Independent open-source project. Not affiliated with LinkedIn or Microsoft. LinkedIn is a trademark of LinkedIn Corporation.
 
