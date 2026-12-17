@@ -68,6 +68,7 @@ jobs:
           name: mcp-registry
           path: mcp-registry/
           retention-days: 1
+          overwrite: true
 
   publish:
     needs: prepare
