@@ -125,10 +125,26 @@ def throttled_count() -> int:
     return _count
 
 
-def latest_retry_after() -> int | None:
-    """Return the latest throttle's retry delay for the current browser call."""
-    last = _latest
-    return last.retry_after if last is not None and _owns_the_browser.get() else None
+def response_retry_after(response: Any) -> int | None:
+    """Return numeric ``Retry-After`` seconds from one throttled LinkedIn response.
+
+    Inspects only the given response (for example, a navigation's own document
+    response) without reading or mutating the call-wide throttle record.
+    """
+    if response is None:
+        return None
+    try:
+        status = response.status
+        if isinstance(status, bool) or not isinstance(status, int):
+            return None
+        if status not in THROTTLED_STATUSES:
+            return None
+        url = response.url
+        if not isinstance(url, str) or not is_linkedin_landing(url):
+            return None
+    except Exception:
+        return None
+    return _retry_after(response)
 
 
 def throttle_evidence() -> str | None:

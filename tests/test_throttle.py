@@ -17,8 +17,8 @@ from fastmcp.exceptions import ToolError
 
 from linkedin_mcp_server.core.throttle import (
     browser_call_record,
-    latest_retry_after,
     reset_throttle_record,
+    response_retry_after,
     throttle_evidence,
     throttled_count,
     watch_responses,
@@ -70,28 +70,41 @@ def in_a_browser_call():
         yield
 
 
-class TestLatestRetryAfter:
-    def test_retry_after_is_only_visible_during_the_browser_call(self):
-        with browser_call_record():
-            assert latest_retry_after() is None
-            record(response(429, headers={"retry-after": "23"}))
-            assert latest_retry_after() == 23
+class TestResponseRetryAfter:
+    @pytest.mark.parametrize(
+        ("item", "expected"),
+        [
+            (response(429, headers={"retry-after": "23"}), 23),
+            (response(999, headers={"retry-after": "0"}), 0),
+            (response(429, headers={"retry-after": " 12 "}), 12),
+            (response(200, headers={"retry-after": "5"}), None),
+            (
+                response(
+                    429,
+                    "https://portal.example/blocked",
+                    headers={"retry-after": "23"},
+                ),
+                None,
+            ),
+            (
+                response(429, headers={"retry-after": "Wed, 21 Oct 2026 07:28:00 GMT"}),
+                None,
+            ),
+            (response(429, headers={"retry-after": "-1"}), None),
+            (response(429), None),
+            (None, None),
+            (MagicMock(), None),
+        ],
+    )
+    def test_reads_numeric_retry_after_only_from_throttled_linkedin_response(
+        self, item, expected
+    ):
+        assert response_retry_after(item) == expected
 
-        assert latest_retry_after() is None
+    def test_ignores_call_wide_throttle_record(self):
         with browser_call_record():
-            assert latest_retry_after() is None
-
-    def test_only_the_latest_throttled_response_supplies_a_delay(self):
-        with browser_call_record():
-            record(
-                response(429, headers={"retry-after": "23"}),
-                response(999, headers={"retry-after": "0"}),
-                response(200, headers={"retry-after": "5"}),
-            )
-            assert latest_retry_after() == 0
-
-            record(response(429))
-            assert latest_retry_after() is None
+            record(response(429, headers={"retry-after": "120"}))
+            assert response_retry_after(response(200)) is None
 
 
 @pytest.mark.usefixtures("in_a_browser_call")
