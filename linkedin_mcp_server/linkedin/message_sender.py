@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from functools import partial
 import logging
 import math
+from pathlib import Path
 import re
 import time
 from typing import Any, Literal
@@ -2529,4 +2530,266 @@ class MessageSender:
             expected_route=expected_route,
             budget_deadline=budget_deadline,
             respond=respond,
+        )
+
+    async def send_attachment_to_conversation(
+        self,
+        thread_id: str,
+        file_path: str,
+        *,
+        confirm_send: bool,
+    ) -> dict[str, Any]:
+        """Send one local file, alone, as its own message into a thread.
+
+        LOCAL EXTENSION (Hired, Dec 2026) — not upstream. Deliberately a
+        separate, file-only message rather than a rider on ``send_message``:
+        the text path's occupied/confirmation invariants assume a text-only
+        composer, and a failed upload must never degrade a message that
+        claims an attachment into one without it.
+
+        Structural contract (AGENTS.md LinkedIn Page Rules):
+        the thread route is the authorization, exactly as
+        ``reply_to_conversation`` pins it; the composer is the page's one
+        visible editor; the file input is located inside that composer's
+        own ``form`` by attribute presence (``input[type=file]``, preferring
+        one whose ``accept`` does not restrict to images); upload progress
+        and dispatch are read from the form's single ``button[type=submit]``
+        disabled-state transitions (disabled -> enabled = upload complete,
+        enabled -> disabled after the click = dispatched). No text labels
+        are read anywhere.
+
+        The composer must be EMPTY: a held draft would be sent along with
+        the file, so it is refused as ``composer_occupied`` instead.
+        """
+        upload_timeout_s = 90.0
+        confirm_timeout_s = 30.0
+        max_bytes = 20 * 1024 * 1024  # LinkedIn's documented DM cap
+
+        target = _thread_target(thread_id)
+
+        def respond_for(participant: str | None) -> Callable[..., dict[str, Any]]:
+            return partial(
+                contracts.reply_action_result,
+                thread_id=target.thread_id,
+                participant=participant,
+            )
+
+        respond = respond_for(None)
+
+        path = Path(file_path)
+        if not path.is_file():
+            return respond(
+                target.thread_url,
+                "attachment_file_missing",
+                f"No file exists at {file_path}.",
+            )
+        if path.stat().st_size > max_bytes:
+            return respond(
+                target.thread_url,
+                "attachment_too_large",
+                "The file exceeds LinkedIn's 20MB message-attachment limit.",
+            )
+
+        await self._navigator._navigate_to_page(target.thread_url)
+        await self._session.check_rate_limit()
+        try:
+            await self._page.wait_for_selector("main")
+        except PlaywrightTimeoutError:
+            logger.debug("Thread page did not load for %s", target.thread_id)
+
+        expected_route = self._page.url
+        if not _thread_page_url_matches(expected_route, target.thread_id):
+            return respond(
+                expected_route,
+                "recipient_resolution_failed",
+                "LinkedIn did not open the requested thread. Check the thread_id "
+                "against get_inbox or search_conversations.",
+            )
+
+        if not await self._wait_for_message_composer(target):
+            return respond(
+                self._page.url,
+                "composer_unavailable",
+                "The thread did not expose one free-text reply composer, so no "
+                "attachment surface exists either.",
+            )
+        state = await self._read_message_composer_state(target)
+        if self._page.url != expected_route or state.get("status") != "valid":
+            return respond(
+                self._page.url,
+                "recipient_resolution_failed",
+                "The reply composer could not be tied to the requested thread.",
+            )
+        participant = await self._read_thread_participant()
+        if self._page.url != expected_route:
+            return respond(
+                self._page.url,
+                "recipient_resolution_failed",
+                "The thread URL changed while its title was read.",
+            )
+        respond = respond_for(participant)
+        if state.get("empty") is not True:
+            return respond(
+                self._page.url,
+                "composer_occupied",
+                "The composer holds a draft that would be sent along with the "
+                "attachment. The draft was left untouched.",
+            )
+        if state.get("enterToSend") is True:
+            return _enter_to_send_result(self._page.url, respond)
+
+        # The composer's own form: the one form in main that contains the
+        # single visible editor. Everything below stays scoped to it.
+        form = self._page.locator(
+            "main form", has=self._page.locator(f"{_MESSAGING_COMPOSE_SELECTOR}:visible")
+        )
+        try:
+            if await form.count() != 1:
+                return respond(
+                    self._page.url,
+                    "attachment_input_unavailable",
+                    "The composer's form could not be pinned unambiguously.",
+                )
+        except Exception:
+            logger.debug("Could not count composer forms", exc_info=True)
+            return respond(
+                self._page.url,
+                "attachment_input_unavailable",
+                "The composer's form could not be inspected.",
+            )
+
+        file_inputs = form.locator("input[type='file']")
+        try:
+            input_count = await file_inputs.count()
+        except Exception:
+            input_count = 0
+        chosen = None
+        for index in range(input_count):
+            candidate = file_inputs.nth(index)
+            accept = await candidate.get_attribute("accept")
+            # Prefer the general-file input over an image-only one. The
+            # `accept` value is a technical media-type list, not UI text.
+            if accept is None or not accept.strip().startswith("image/"):
+                chosen = candidate
+                break
+        if chosen is None and input_count > 0:
+            chosen = file_inputs.first
+        if chosen is None:
+            return respond(
+                self._page.url,
+                "attachment_input_unavailable",
+                "The composer exposes no file input in this thread.",
+            )
+
+        submit = form.locator("button[type='submit']")
+        try:
+            if await submit.count() != 1:
+                return respond(
+                    self._page.url,
+                    "send_unavailable",
+                    "The local submit path was missing or ambiguous.",
+                )
+        except Exception:
+            return respond(
+                self._page.url,
+                "send_unavailable",
+                "The submit button could not be inspected.",
+            )
+        submit = submit.first
+
+        async def submit_blocked() -> bool:
+            return bool(
+                await submit.evaluate(
+                    "b => b.disabled || b.getAttribute('aria-disabled') === 'true'"
+                )
+            )
+
+        # Empty composer => submit must start disabled; enabled here means
+        # unseen state (e.g. a non-text draft) — refuse rather than guess.
+        if not await submit_blocked():
+            return respond(
+                self._page.url,
+                "composer_occupied",
+                "The send button was already active before the attachment, so "
+                "something is staged in the composer. Nothing was sent.",
+            )
+
+        await chosen.set_input_files(str(path))
+
+        async def clear_input() -> None:
+            try:
+                await chosen.set_input_files([])
+            except Exception:
+                logger.debug("Could not clear the staged attachment", exc_info=True)
+
+        deadline = time.monotonic() + upload_timeout_s
+        while await submit_blocked():
+            if self._page.url != expected_route:
+                return respond(
+                    self._page.url,
+                    "recipient_resolution_failed",
+                    "The thread URL changed while the attachment uploaded.",
+                )
+            if time.monotonic() >= deadline:
+                await clear_input()
+                return respond(
+                    self._page.url,
+                    "attachment_upload_failed",
+                    "The attachment did not finish uploading in time. Nothing "
+                    "was sent.",
+                )
+            await asyncio.sleep(0.25)
+
+        if not confirm_send:
+            await clear_input()
+            return respond(
+                self._page.url,
+                "confirmation_required",
+                f"Nothing was sent. The file would go to "
+                f"{participant or 'the participant of this thread'} as its own "
+                "message in this thread; set confirm_send=true to send it.",
+                recipient_selected=True,
+            )
+
+        if self._page.url != expected_route:
+            await clear_input()
+            return respond(
+                self._page.url,
+                "recipient_resolution_failed",
+                "The thread URL changed before dispatch. Nothing was sent.",
+            )
+
+        try:
+            await submit.click()
+        except Exception:
+            return respond(
+                self._page.url,
+                "outcome_unknown",
+                "The send click could not be completed; whether the attachment "
+                "was dispatched is unknown. Do not blindly retry.",
+                recipient_selected=True,
+                retry_safe=False,
+            )
+
+        deadline = time.monotonic() + confirm_timeout_s
+        while not await submit_blocked():
+            if time.monotonic() >= deadline:
+                return respond(
+                    self._page.url,
+                    "outcome_unknown",
+                    "The composer did not reset after the send click; whether "
+                    "the attachment was dispatched is unknown. Do not blindly "
+                    "retry.",
+                    recipient_selected=True,
+                    retry_safe=False,
+                )
+            await asyncio.sleep(0.25)
+
+        return respond(
+            self._page.url,
+            "sent",
+            f"Attachment {path.name} sent as its own message in the thread.",
+            recipient_selected=True,
+            sent=True,
+            retry_safe=False,
         )

@@ -334,3 +334,17 @@ class LinkedInExtractor:
             message,
             confirm_send=confirm_send,
         )
+
+    async def send_attachment_to_conversation(
+        self,
+        thread_id: str,
+        file_path: str,
+        *,
+        confirm_send: bool,
+    ) -> dict[str, Any]:
+        """Send one local file as its own message in a thread (local ext)."""
+        return await self._message_sender.send_attachment_to_conversation(
+            thread_id,
+            file_path,
+            confirm_send=confirm_send,
+        )

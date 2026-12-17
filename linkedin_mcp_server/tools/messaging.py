@@ -474,3 +474,71 @@ def register_messaging_tools(
             raise
 
         return result
+
+    @mcp.tool(
+        timeout=tool_timeout,
+        title="Send Attachment To Conversation",
+        annotations={"destructiveHint": True, "openWorldHint": True},
+        tags={"messaging", "actions"},
+    )
+    @tool_errors
+    async def send_attachment_to_conversation(
+        thread_id: str,
+        file_path: str,
+        confirm_send: bool,
+        ctx: Context,
+    ) -> dict[str, Any]:
+        """
+        Send one LOCAL file, alone, as its own message in an existing thread.
+
+        LOCAL EXTENSION (Hired) — not part of the upstream tool set. The file
+        at ``file_path`` (a path on this machine; 20MB max, PDFs and other
+        LinkedIn-accepted types) is staged into the thread composer's own
+        file input and dispatched as a standalone file message — no text is
+        typed. The thread is verified exactly as reply_to_conversation
+        verifies it; a composer holding a draft is refused (composer_occupied)
+        so nobody's text ships with the file. Upload completion and dispatch
+        are read from the composer's submit-button state transitions.
+
+        Args:
+            thread_id: LinkedIn messaging thread ID, as other tools return it
+            file_path: Absolute path of the file on this machine
+            confirm_send: Must be True to send. False is a dry run that stages
+                nothing permanently and says who the file would go to.
+            ctx: FastMCP context for progress reporting
+
+        Returns:
+            Dict with url, status, message, recipient_selected, sent,
+            retry_safe, thread_id and participant. ``sent`` is true only after
+            the composer visibly dispatched and reset. ``retry_safe`` turns
+            false from the moment the send is clicked; ``outcome_unknown``
+            means only LinkedIn can say whether the file left — do not
+            blindly retry.
+        """
+        thread_id = normalize_thread_id(thread_id)
+        extractor = await get_ready_extractor(
+            ctx, tool_name="send_attachment_to_conversation"
+        )
+        logger.info(
+            "Sending attachment in thread %s (confirm_send=%s)",
+            thread_id,
+            confirm_send,
+        )
+
+        await ctx.report_progress(progress=0, total=100, message="Sending attachment")
+
+        result = await extractor.send_attachment_to_conversation(
+            thread_id,
+            file_path,
+            confirm_send=confirm_send,
+        )
+
+        try:
+            with before_the_reply_deadline():
+                await ctx.report_progress(progress=100, total=100, message="Complete")
+        except BaseException:
+            if result.get("retry_safe") is False:
+                logger.warning(SEND_INTERRUPTED_WARNING)
+            raise
+
+        return result
