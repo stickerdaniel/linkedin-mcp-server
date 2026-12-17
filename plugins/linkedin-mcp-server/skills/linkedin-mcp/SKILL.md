@@ -18,10 +18,9 @@ work, health checks, or background maintenance.
 - Never enable the plugin or its MCP server, edit the host's plugin configuration,
   or start a login flow merely because LinkedIn might be useful. If either
   component is disabled, explain that state and stop.
-- `send_message`, `reply_to_conversation` and `connect_with_person` are write
-  actions. Use them only when the user explicitly authorizes the
-  exact recipient and action. Confirm the final message or connection note
-  unless the user has already supplied it.
+- `send_message` and `reply_to_conversation` are write actions. Use them only
+  when the user explicitly authorizes the exact recipient and action. Confirm
+  the final message unless the user has already supplied it.
 - `archive_conversation` is a write action too: it moves a thread out of the
   user's inbox. Use it only when the user explicitly asks to archive that
   thread.
