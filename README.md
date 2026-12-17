@@ -1,4 +1,4 @@
-# MCP Server for LinkedIn
+# LinkedIn MCP Server
 
 <!-- mcp-name: io.github.stickerdaniel/linkedin-mcp-server -->
 
