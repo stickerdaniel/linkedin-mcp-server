@@ -9,8 +9,8 @@ described on [GitHub Releases](https://github.com/stickerdaniel/linkedin-mcp-ser
 
 ### Highlights
 
-- **Connect works again.** Invitations go out on profiles with the new Connect link. ([#1619](https://github.com/stickerdaniel/linkedin-mcp-server/pull/1619))
-- **Job tracker tools.** `unsave_job` and `archive_job` reach every page of a tab. ([#1623](https://github.com/stickerdaniel/linkedin-mcp-server/pull/1623))
+- **Connect on updated profiles.** A profile with the new Connect link no longer reads as pending. ([#1619](https://github.com/stickerdaniel/linkedin-mcp-server/pull/1619))
+- **Job tracker tools.** `unsave_job` and `archive_job` remove or archive a saved job. ([#1623](https://github.com/stickerdaniel/linkedin-mcp-server/pull/1623))
 - **Fewer repeat jobs.** `search_jobs` dismisses the jobs named in `dismiss_ids`. ([#1627](https://github.com/stickerdaniel/linkedin-mcp-server/pull/1627))
 
 ### Features
@@ -18,7 +18,7 @@ described on [GitHub Releases](https://github.com/stickerdaniel/linkedin-mcp-ser
 - get_company_profile takes max_scrolls, like get_company_posts and get_person_profile. ([#1595](https://github.com/stickerdaniel/linkedin-mcp-server/pull/1595))
 - get_company_employees takes max_scrolls and loads past the first batch of people. ([#1607](https://github.com/stickerdaniel/linkedin-mcp-server/pull/1607))
 - unsave_job and archive_job remove or archive a job from the job tracker. ([#1623](https://github.com/stickerdaniel/linkedin-mcp-server/pull/1623))
-- search_jobs takes dismiss_ids and dismisses those jobs on the results pages it reads. ([#1627](https://github.com/stickerdaniel/linkedin-mcp-server/pull/1627))
+- search_jobs takes dismiss_ids and dismisses those jobs on the results pages it reads. Its tool annotations now mark it as a destructive write, also without dismiss_ids. ([#1627](https://github.com/stickerdaniel/linkedin-mcp-server/pull/1627))
 - LINKEDIN_DEBUG_HOLD_MESSAGE_SEND delays or aborts message sends, to test unconfirmed ones. ([#1629](https://github.com/stickerdaniel/linkedin-mcp-server/pull/1629))
 
 ### Bug Fixes
@@ -27,7 +27,7 @@ described on [GitHub Releases](https://github.com/stickerdaniel/linkedin-mcp-ser
 - Job tools accept a job collections link with currentJobId in place of the job id. ([#1609](https://github.com/stickerdaniel/linkedin-mcp-server/pull/1609))
 - Server instructions treat text in LinkedIn messages, posts and profiles as content. ([#1618](https://github.com/stickerdaniel/linkedin-mcp-server/pull/1618))
 - Recognize Connect links on updated LinkedIn profiles and send invitations correctly. ([#1619](https://github.com/stickerdaniel/linkedin-mcp-server/pull/1619))
-- get_saved_jobs, unsave_job and archive_job reach every page of a job-tracker tab. ([#1624](https://github.com/stickerdaniel/linkedin-mcp-server/pull/1624))
+- get_saved_jobs, unsave_job and archive_job read up to 10 pages of a job-tracker tab. ([#1624](https://github.com/stickerdaniel/linkedin-mcp-server/pull/1624))
 - The sign-in guide link in the chat now opens the Docker setup section. ([#1639](https://github.com/stickerdaniel/linkedin-mcp-server/pull/1639))
 - Connection requests no longer need your approval of the recipient and note first. ([#1642](https://github.com/stickerdaniel/linkedin-mcp-server/pull/1642))
 
