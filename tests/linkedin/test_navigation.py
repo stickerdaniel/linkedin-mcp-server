@@ -37,11 +37,12 @@ class TestNavigationDiagnostics:
         self, mock_page
     ):
         navigator = PageNavigator(PageSession(mock_page))
+        retry_response = object()
 
         async def goto_side_effect(*args, **kwargs):
             if mock_page.goto.await_count == 1:
                 raise Exception("net::ERR_TOO_MANY_REDIRECTS")
-            return None
+            return retry_response
 
         mock_page.goto = AsyncMock(side_effect=goto_side_effect)
 
@@ -57,10 +58,11 @@ class TestNavigationDiagnostics:
                 return_value=None,
             ),
         ):
-            await navigator._goto_with_auth_checks(
+            response = await navigator._goto_with_auth_checks(
                 "https://www.linkedin.com/in/testuser/"
             )
 
+        assert response is retry_response
         assert mock_page.goto.await_count == 2
         mock_resolve.assert_awaited_once()
 
