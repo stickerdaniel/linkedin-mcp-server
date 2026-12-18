@@ -210,6 +210,20 @@
       "url": "https://github.com/HypothesisWorks/hypothesis",
       "branch": "master",
       "specialNotes": "Dev only. Property-based tests; settings profiles are registered in tests/conftest.py. The Python package lives under hypothesis-python/."
+    },
+    {
+      "type": "git",
+      "name": "mcpRegistry",
+      "url": "https://github.com/modelcontextprotocol/registry",
+      "branch": "main",
+      "specialNotes": "Release only. The official MCP Registry and its mcp-publisher CLI, which .github/workflows/mcp-registry.yml downloads to publish .github/mcp/server.json. Docs under docs/modelcontextprotocol-io/."
+    },
+    {
+      "type": "git",
+      "name": "sigstorePython",
+      "url": "https://github.com/sigstore/sigstore-python",
+      "branch": "main",
+      "specialNotes": "Release only. .github/workflows/mcp-registry.yml runs its `sigstore verify identity` through uvx to check the mcp-publisher archive."
     }
   ]
 }

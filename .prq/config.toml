@@ -1,0 +1,12 @@
+agent = "claude"
+model = "claude-opus-5-5"
+
+[upstream]
+url = "http://127.0.0.1:18080"
+
+[budget]
+requests = 40
+request_bytes = 4000000
+response_bytes = 4000000
+in_flight = 4
+deadline_seconds = 900
