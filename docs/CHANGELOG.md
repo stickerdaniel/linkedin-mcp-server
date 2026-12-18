@@ -9,7 +9,7 @@ described on [GitHub Releases](https://github.com/stickerdaniel/linkedin-mcp-ser
 
 ### Highlights
 
-- **Connect on updated profiles.** A profile with the new Connect link no longer reads as pending. ([#1619](https://github.com/stickerdaniel/linkedin-mcp-server/pull/1619))
+- **Connect on updated profiles.** A new Connect link no longer reads as pending. ([#1619](https://github.com/stickerdaniel/linkedin-mcp-server/pull/1619))
 - **Job tracker tools.** `unsave_job` and `archive_job` remove or archive a saved job. ([#1623](https://github.com/stickerdaniel/linkedin-mcp-server/pull/1623))
 - **Fewer repeat jobs.** `search_jobs` dismisses the jobs named in `dismiss_ids`. ([#1627](https://github.com/stickerdaniel/linkedin-mcp-server/pull/1627))
 
@@ -18,7 +18,8 @@ described on [GitHub Releases](https://github.com/stickerdaniel/linkedin-mcp-ser
 - get_company_profile takes max_scrolls, like get_company_posts and get_person_profile. ([#1595](https://github.com/stickerdaniel/linkedin-mcp-server/pull/1595))
 - get_company_employees takes max_scrolls and loads past the first batch of people. ([#1607](https://github.com/stickerdaniel/linkedin-mcp-server/pull/1607))
 - unsave_job and archive_job remove or archive a job from the job tracker. ([#1623](https://github.com/stickerdaniel/linkedin-mcp-server/pull/1623))
-- search_jobs takes dismiss_ids and dismisses those jobs on the results pages it reads. Its tool annotations now mark it as a destructive write, also without dismiss_ids. ([#1627](https://github.com/stickerdaniel/linkedin-mcp-server/pull/1627))
+- search_jobs takes dismiss_ids and dismisses those jobs on the results pages it reads. ([#1627](https://github.com/stickerdaniel/linkedin-mcp-server/pull/1627))
+- search_jobs is annotated as a destructive write tool, also without dismiss_ids. ([#1627](https://github.com/stickerdaniel/linkedin-mcp-server/pull/1627))
 - LINKEDIN_DEBUG_HOLD_MESSAGE_SEND delays or aborts message sends, to test unconfirmed ones. ([#1629](https://github.com/stickerdaniel/linkedin-mcp-server/pull/1629))
 
 ### Bug Fixes
