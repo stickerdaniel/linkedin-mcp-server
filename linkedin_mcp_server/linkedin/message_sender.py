@@ -1495,9 +1495,10 @@ def _normalize_profile_urn(value: str | None) -> str | None:
     return candidate.removeprefix(_PROFILE_URN_PREFIX)
 
 
-# The 2026 profile page lands on /in/<name>/?isSelfProfile=false. That flag is
-# the only query a profile route may carry; any other still refuses.
-_BENIGN_PROFILE_QUERIES = {"", "isSelfProfile=false"}
+# The 2026 profile page lands on /in/<name>/?isSelfProfile=false, and viewing
+# your own profile (e.g. via /in/me/) lands on ?isSelfProfile=true. Those two
+# flags are the only queries a profile route may carry; any other still refuses.
+_BENIGN_PROFILE_QUERIES = {"", "isSelfProfile=false", "isSelfProfile=true"}
 
 
 def _profile_path_from_url(value: str) -> str | None:
