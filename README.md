@@ -1024,14 +1024,6 @@ No. It opens LinkedIn pages in a browser on your machine and reads what your acc
 
 </details>
 
-<details>
-<summary><strong>Can I use it with Codex, Gemini CLI or another AI client?</strong></summary>
-<br/>
-
-Yes, with any MCP client. Claude Desktop, Claude Code, Codex and Cursor have their own setup sections. Other clients, such as Gemini CLI, take the `mcpServers` configuration from [Setup with uvx](#setup-with-uvx-recommended).
-
-</details>
-
 ## Contributors
 
 Thanks to everyone who has contributed code, bug reports and fixes.
