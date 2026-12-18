@@ -16,19 +16,22 @@ Open-source MCP server that connects LinkedIn to Claude, Codex, Cursor and any o
 `get_company_profile` and `get_company_posts` read a company page and its posts:
 
 ```text
-Summarize this company and its latest posts.
+Summarize this company
+and its latest posts.
 ```
 
 `search_jobs` and `save_job` find jobs and save them to your account:
 
 ```text
-Find product manager jobs in Berlin and save the best ones.
+Find product manager jobs
+in Berlin and save the best ones.
 ```
 
 `get_inbox` reads your recent conversations:
 
 ```text
-List the conversations in my inbox that need a reply.
+List the conversations in my
+inbox that need a reply.
 ```
 
 > Independent open-source project. Not affiliated with LinkedIn or Microsoft. LinkedIn is a trademark of LinkedIn Corporation.
