@@ -17,6 +17,7 @@ from linkedin_mcp_server.linkedin.capture import (
     CaptureMode,
     CapturePlan,
     SectionCapture,
+    rate_limit_retry_delay,
 )
 from linkedin_mcp_server.linkedin.contracts import (
     RATE_LIMITED_SECTION_TEXT,
@@ -193,6 +194,7 @@ class PersonReader:
         self._navigator = navigator
         self._capture = capture
         self._profile_page = profile_page
+        self._preloaded_main_response: Any = None
 
     async def read_person(
         self,
@@ -209,13 +211,16 @@ class PersonReader:
         When ``main_profile_already_loaded`` is True and the bound page is on
         the exact profile root for ``username``, the ``main_profile`` section
         is extracted from the current page without re-navigating. Falls back
-        to ``extract_page`` if the URL drifts or the reuse path returns the
-        soft-rate-limit sentinel (preserving the retry semantics of
-        ``extract_page``).
+        to ordinary ``capture`` if the URL drifts, and when the reuse path
+        returns the soft-rate-limit sentinel, applies ``rate_limit_retry_delay``
+        to the preloaded document response and call budget before performing at
+        most one retry navigation.
 
         Returns:
             {url, sections: {name: text}, profile_urn?: str}
         """
+        preloaded_response = self._preloaded_main_response
+        self._preloaded_main_response = None
         requested = requested | {"main_profile"}
         username = normalize_person_identifier(
             username, allow_self_alias=allow_self_alias
@@ -258,15 +263,25 @@ class PersonReader:
                             plan=spec.plan,
                         )
                         if extracted.text == RATE_LIMITED_SECTION_TEXT:
-                            logger.info(
-                                "Reuse path soft-rate-limited; falling back "
-                                "to extract_page for retry parity"
-                            )
-                            extracted = await self._capture.capture(
-                                url,
-                                section_name=section_name,
-                                plan=spec.plan,
-                            )
+                            wait = rate_limit_retry_delay(preloaded_response)
+                            if wait is None:
+                                logger.info(
+                                    "Skipping reuse retry for %s: Retry-After or remaining call budget does not allow it",
+                                    url,
+                                )
+                            else:
+                                logger.info(
+                                    "Reuse path soft-rate-limited; retrying %s after %.0fs backoff",
+                                    url,
+                                    wait,
+                                )
+                                await self._session.delay(wait)
+                                extracted = await self._capture.capture(
+                                    url,
+                                    section_name=section_name,
+                                    plan=spec.plan,
+                                    retry_on_rate_limit=False,
+                                )
                     elif CaptureMode.OVERLAY in spec.plan.mode:
                         extracted = await self._capture._extract_overlay(
                             url,
@@ -366,23 +381,31 @@ class PersonReader:
         Returns:
             {url, sections: {name: text}}
         """
-        await self._navigator._navigate_to_page("https://www.linkedin.com/in/me/")
-        real_url = self._session.page.url  # post-redirect, e.g. /in/johndoe/
-        match = re.search(r"/in/([^/?#]+)", real_url)
-        username = match.group(1) if match else "me"
-        logger.debug("get_my_profile resolved username=%r from %s", username, real_url)
+        self._preloaded_main_response = None
+        try:
+            self._preloaded_main_response = await self._navigator._navigate_to_page(
+                "https://www.linkedin.com/in/me/"
+            )
+            real_url = self._session.page.url  # post-redirect, e.g. /in/johndoe/
+            match = re.search(r"/in/([^/?#]+)", real_url)
+            username = match.group(1) if match else "me"
+            logger.debug(
+                "get_my_profile resolved username=%r from %s", username, real_url
+            )
 
-        return await self.read_person(
-            username,
-            sections if sections is not None else {"main_profile"},
-            callbacks=callbacks,
-            max_scrolls=max_scrolls,
-            main_profile_already_loaded=True,
-            # The redirect is what resolves the alias. When it has not, this is
-            # still the tool the user asked for, so "me" stays usable here and
-            # nowhere else.
-            allow_self_alias=True,
-        )
+            return await self.read_person(
+                username,
+                sections if sections is not None else {"main_profile"},
+                callbacks=callbacks,
+                max_scrolls=max_scrolls,
+                main_profile_already_loaded=True,
+                # The redirect is what resolves the alias. When it has not, this is
+                # still the tool the user asked for, so "me" stays usable here and
+                # nowhere else.
+                allow_self_alias=True,
+            )
+        finally:
+            self._preloaded_main_response = None
 
     async def get_sidebar_profiles(self, username: str) -> dict[str, Any]:
         """Extract profile links from sidebar sections on a LinkedIn profile page.
