@@ -250,6 +250,7 @@ class _PermalinkResponseListener:
     def _handle_response(self, response: Any) -> None:
         if not self._armed:
             return
+        self._prune_pending()
         try:
             content_type = response.headers.get("content-type", "")
         except Exception:
@@ -272,10 +273,20 @@ class _PermalinkResponseListener:
 
         self._pending.append(asyncio.create_task(_read()))
 
+    def _prune_pending(self) -> None:
+        for task in self._pending:
+            if task.done() and not task.cancelled():
+                task.exception()
+        self._pending = [task for task in self._pending if not task.done()]
+
     async def collect(self) -> list[str]:
         """Await in-flight response reads, then snapshot the captured paths."""
+        self._prune_pending()
         if self._pending:
-            await asyncio.wait(self._pending, timeout=self._READ_DRAIN_TIMEOUT)
+            try:
+                await asyncio.wait(self._pending, timeout=self._READ_DRAIN_TIMEOUT)
+            finally:
+                self._prune_pending()
         return list(self._urls)
 
     async def discard_attempt(self) -> None:
