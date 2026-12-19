@@ -410,10 +410,13 @@ class FeedReader:
             logger.debug("Feed post boundary read failed", exc_info=True)
             post_boundaries = None
         if pending_reads:
+            # Drain in-flight reads before building references, then cancel any
+            # still-stuck reads here so teardown in finally does not spend a
+            # second 2-second wait past a tight call deadline.
             drain_cap = 2.0
             if not math.isinf(call_deadline):
                 drain_cap = min(
-                    drain_cap, max(0.0, call_deadline - anyio.current_time() - 1.0)
+                    drain_cap, max(0.0, call_deadline - anyio.current_time() - 1.5)
                 )
             if drain_cap > 0:
                 done, _still = await asyncio.wait(pending_reads, timeout=drain_cap)
@@ -426,7 +429,19 @@ class FeedReader:
                             )
                     for task in done:
                         self._pending_read_started.pop(task, None)
-                pending_reads[:] = [t for t in pending_reads if not t.done()]
+            still_pending = [t for t in pending_reads if not t.done()]
+            if still_pending:
+                for task in still_pending:
+                    task.cancel()
+                with anyio.CancelScope(shield=True):
+                    await asyncio.wait(still_pending, timeout=1.0)
+                    for task in still_pending:
+                        if task.done() and not task.cancelled():
+                            task.exception()
+                        if task.done():
+                            self._pending_read_started.pop(task, None)
+                await anyio.lowlevel.checkpoint()
+            pending_reads[:] = [t for t in pending_reads if not t.done()]
         return ExtractedSection(
             text=cleaned,
             references=build_feed_references(
