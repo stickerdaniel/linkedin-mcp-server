@@ -2292,6 +2292,45 @@ class TestSearchPeople:
         assert partial["section_errors"]["search_results"]["resume_page"] == 2
         assert "pagination" not in partial
 
+    async def test_proxy_failure_preserves_earlier_pages_and_raises_on_first_page(
+        self, mock_page
+    ):
+        from linkedin_mcp_server.core.exceptions import ProxyConnectionError
+
+        reader = _reader(mock_page)
+        person1: Reference = {"kind": "person", "url": "/in/first/"}
+
+        async def fail_on_page_2(requested_url, _section, _plan):
+            if "page=2" in requested_url:
+                raise ProxyConnectionError("proxy tunnel refused")
+            mock_page.url = requested_url
+            return extracted("First page", [person1])
+
+        with (
+            patch.object(reader._capture, "capture", side_effect=fail_on_page_2),
+            patch.object(PageSession, "delay", new_callable=AsyncMock),
+        ):
+            partial = await reader.search_people("engineer", max_pages=2)
+
+        assert partial["sections"] == {"search_results": "First page"}
+        assert partial["references"] == {"search_results": [person1]}
+        assert partial["section_errors"]["search_results"] == {
+            "error_type": "ProxyConnectionError",
+            "error_message": "proxy tunnel refused",
+            "resume_page": 2,
+        }
+        assert "pagination" not in partial
+
+        with (
+            patch.object(
+                reader._capture,
+                "capture",
+                side_effect=ProxyConnectionError("proxy tunnel refused"),
+            ),
+            pytest.raises(ProxyConnectionError),
+        ):
+            await reader.search_people("engineer", max_pages=2)
+
     async def test_page_100_omits_next_page_beyond_schema_bound(self, mock_page):
         reader = _reader(mock_page)
 

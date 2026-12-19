@@ -27,6 +27,7 @@ from linkedin_mcp_server.core.destination import (
 )
 from linkedin_mcp_server.core.exceptions import (
     LinkedInOperationError,
+    NetworkError,
     OffLinkedInLandingError,
     RateLimitError,
 )
@@ -1007,6 +1008,15 @@ async def walk_search_pages(
                 raise
             section_error = {
                 **rate_limited_section_error(),
+                "resume_page": current_page,
+            }
+            break
+        except NetworkError as exc:
+            if not page_texts:
+                raise
+            section_error = {
+                "error_type": type(exc).__name__,
+                "error_message": str(exc),
                 "resume_page": current_page,
             }
             break
