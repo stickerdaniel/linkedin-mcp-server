@@ -468,6 +468,40 @@ class TestFeedScrollRecovery:
         assert all(still == 0 for still in wait_still_counts)
         page.assert_clean()
 
+    async def test_slow_response_finishing_after_scroll_loop_reaches_references(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        recorder = TraceRecorder(
+            "feed-slow-body-final-drain",
+            _COMMON_ALLOWED | {"response.body.start", "response.body.finish"},
+        )
+        clock = FakeClock(recorder)
+        release_slow = asyncio.Event()
+        slow = self._response(recorder, "slow-ugcPost-1-example", release=release_slow)
+        page = _page(recorder).script("evaluate:root_content", _root("Feed content"))
+        page.script("evaluate:feed_post_boundaries", {"posts": []})
+        page.script("mouse.wheel", lambda: page.emit("response", slow))
+        monkeypatch.setattr(FeedReader, "_SLOW_READ_WAIT_CAP", 0.5)
+        real_wait = asyncio.wait
+
+        async def release_on_final_drain(fs, *args, **kwargs):
+            # When the final pre-reference drain starts, let the slow read finish.
+            if kwargs.get("timeout") == 2.0:
+                release_slow.set()
+            return await real_wait(fs, *args, **kwargs)
+
+        monkeypatch.setattr(asyncio, "wait", release_on_final_drain)
+        reader = _reader(page)
+
+        async with boundaries(recorder, clock):
+            with recorder.context("extract_feed", "feed"):
+                result = await reader.extract_feed(num_posts=5, max_scrolls=1)
+
+        assert [ref["url"] for ref in result.references] == [
+            "/posts/slow-ugcPost-1-example"
+        ]
+        page.assert_clean()
+
     async def test_an_unexpected_read_failure_warns_without_losing_valid_progress(
         self, caplog
     ):

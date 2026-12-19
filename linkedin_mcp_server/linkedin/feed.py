@@ -409,6 +409,24 @@ class FeedReader:
             # feed that already extracted cleanly.
             logger.debug("Feed post boundary read failed", exc_info=True)
             post_boundaries = None
+        if pending_reads:
+            drain_cap = 2.0
+            if not math.isinf(call_deadline):
+                drain_cap = min(
+                    drain_cap, max(0.0, call_deadline - anyio.current_time() - 1.0)
+                )
+            if drain_cap > 0:
+                done, _still = await asyncio.wait(pending_reads, timeout=drain_cap)
+                if done:
+                    for result in await asyncio.gather(*done, return_exceptions=True):
+                        if isinstance(result, BaseException):
+                            logger.warning(
+                                "Unhandled error in feed _read task: %r",
+                                result,
+                            )
+                    for task in done:
+                        self._pending_read_started.pop(task, None)
+                pending_reads[:] = [t for t in pending_reads if not t.done()]
         return ExtractedSection(
             text=cleaned,
             references=build_feed_references(
