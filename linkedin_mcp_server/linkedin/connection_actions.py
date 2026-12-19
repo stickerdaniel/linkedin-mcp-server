@@ -228,8 +228,12 @@ ACTION_SIGNALS_JS = (
         !matchesProfile(a, username)
     );
   // Some top cards (live 2026-12-17) give the Connect link a bare-origin
-  // href instead of the profile URL, so only its row can scope it.
+  // href instead of the profile URL, so only its place can scope it: it
+  // must sit in the top card, the first <section> of main (live 2026-12-19:
+  // suggestion cards sit in an <aside> outside it).
   const isBareOrigin = (a) => a.origin === location.origin && a.pathname === '/';
+  const topCard = main.querySelector('section') || main.firstElementChild || main;
+  const isTopCardBareOrigin = (a) => isBareOrigin(a) && topCard.contains(a);
 
   let hasComposeInActionRoot = false;
   let hasLabeledActionButton = false;
@@ -246,7 +250,7 @@ ACTION_SIGNALS_JS = (
     const rootIsOtherMember = linksToOtherMember(actionRoot);
     for (const a of actionRoot.querySelectorAll('a[href][aria-label]')) {
       const toProfile = matchesProfile(a, username);
-      if (isConnectLink(a) && (toProfile || (isBareOrigin(a) && !rootIsOtherMember))) {
+      if (isConnectLink(a) && (toProfile || (isTopCardBareOrigin(a) && !rootIsOtherMember))) {
         if (a.getAttribute('aria-disabled') !== 'true') hasInvite = true;
       } else if (toProfile) {
         hasLabeledActionAnchor = true;
@@ -256,10 +260,10 @@ ACTION_SIGNALS_JS = (
 
   // A top card with Connect but no Message link (Connect, Follow, More) gives
   // findActionRoot no compose anchor, so it settles on a card further down.
-  // The top card's Connect is the first Connect link in main: suggestion
-  // cards render Connect as a button and link to their own member.
+  // The top card's Connect is its first Connect link: suggestion cards
+  // render Connect as a button and link to their own member.
   if (!hasInvite) {
-    const first = [...main.querySelectorAll('a[href][componentkey]')].find(
+    const first = [...topCard.querySelectorAll('a[href][componentkey]')].find(
       isConnectLink
     );
     let row = first ? first.parentElement : null;

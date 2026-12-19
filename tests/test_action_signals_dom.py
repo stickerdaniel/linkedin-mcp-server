@@ -629,8 +629,15 @@ class TestConnectionStateIsStructural:
                 state,
             )
 
+    # The nested rows keep the card's profile link out of the action row, so
+    # only the top-card scope can tell the Connect link is somebody else's.
+    @pytest.mark.parametrize(
+        ("row_open", "row_close"),
+        [("", ""), ("<div>", "</div>"), ("<div><div>", "</div></div>")],
+        ids=["flat", "nested-row", "deep-row"],
+    )
     async def test_a_bare_origin_connect_for_another_user_is_not_connectable(
-        self, dom_page
+        self, dom_page, row_open, row_close
     ):
         # With no compose link in the top card, findActionRoot can settle on a
         # card further down main. A bare-origin Connect link there belongs to
@@ -640,12 +647,14 @@ class TestConnectionStateIsStructural:
 <section class="highlights">
   <div class="card">
     <a href="https://www.linkedin.com/in/rahul-g/">Rahul</a>
+    {row_open}
     <a href="/" aria-label="{labels.connect}" aria-disabled="false"
        componentkey="ConnectButtonstate:invitation:urn:li:member:456_connect">
       {labels.connect}
     </a>
     <a href="/messaging/compose/?profileUrn=urn%3Ali%3Afsd_profile%3ABBB">{labels.message}</a>
     <button type="button">{labels.show_all}</button>
+    {row_close}
   </div>
 </section>
 """
