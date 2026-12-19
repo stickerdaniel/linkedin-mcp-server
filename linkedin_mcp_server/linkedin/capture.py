@@ -220,7 +220,6 @@ class _PermalinkResponseListener:
     carries the first batch of permalinks.
     """
 
-    _BODY_READ_TIMEOUT = 5.0
     _READ_DRAIN_TIMEOUT = 2.0
     _CANCEL_DRAIN_TIMEOUT = 1.0
 
@@ -261,9 +260,7 @@ class _PermalinkResponseListener:
 
         async def _read() -> None:
             try:
-                body = await asyncio.wait_for(
-                    response.body(), timeout=self._BODY_READ_TIMEOUT
-                )
+                body = await response.body()
             except Exception:
                 return
             if not body:
