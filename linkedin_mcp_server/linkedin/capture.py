@@ -918,6 +918,12 @@ def _facet_retained(landed_values: list[str], requested_raw: str) -> bool:
     return landed_parsed == requested_parsed
 
 
+# Standard MCP clients time out after about 120 seconds. Limit multi-page
+# people and company searches to 90 seconds so they can return collected pages
+# with next_page before the client times out, even with a longer server timeout.
+_SEARCH_PAGES_MAX_BUDGET = 90.0
+
+
 async def walk_search_pages(
     session: PageSession,
     capture: SectionCapture,
@@ -946,7 +952,7 @@ async def walk_search_pages(
     }
 
     started = session.monotonic()
-    budget = tool_timeout * 0.85
+    budget = min(tool_timeout * 0.85, _SEARCH_PAGES_MAX_BUDGET)
     plan = CapturePlan(
         CaptureMode.SEARCH_RESULTS, deadline=started + budget, reference_cap=50
     )

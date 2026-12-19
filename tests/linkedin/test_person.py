@@ -2430,10 +2430,19 @@ class TestSearchPeople:
         }
         assert result["references"] == {"search_results": [p1, p2]}
 
-    async def test_budget_stops_before_pacing_for_another_page(self, mock_page):
+    @pytest.mark.parametrize(
+        ("tool_timeout", "page_duration", "expected_deadline"),
+        [(180.0, 44.5, 100.0), (300.0, 44.5, 100.0), (20.0, 8.0, 27.0)],
+    )
+    async def test_budget_stops_before_pacing_for_another_page(
+        self, mock_page, tool_timeout, page_duration, expected_deadline
+    ):
         reader = _reader(mock_page)
+        now = 10.0
 
         async def capture_page(url, _section, _plan):
+            nonlocal now
+            now += page_duration
             mock_page.url = url
             return extracted("First page")
 
@@ -2442,14 +2451,17 @@ class TestSearchPeople:
                 reader._capture, "capture", side_effect=capture_page
             ) as capture,
             patch.object(PageSession, "delay", new_callable=AsyncMock) as delay,
-            patch.object(PageSession, "monotonic", side_effect=[10, 10, 14, 14]),
+            patch.object(PageSession, "monotonic", side_effect=lambda: now),
         ):
             result = await reader.search_people(
-                "engineer", max_pages=2, tool_timeout=10
+                "engineer", max_pages=2, tool_timeout=tool_timeout
             )
 
         capture.assert_awaited_once()
+        assert capture.await_args is not None
+        assert capture.await_args.args[2].deadline == expected_deadline
         delay.assert_not_awaited()
+        assert result["sections"] == {"search_results": "First page"}
         assert result["pagination"] == {
             "pages_fetched": 1,
             "next_page": 2,
