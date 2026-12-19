@@ -79,7 +79,10 @@ FEED_POST_BOUNDARIES_JS = r"""() => {
 class FeedReader:
     """Read the home feed and the post permalinks its SDUI payloads carry."""
 
-    _BODY_READ_TIMEOUT = 5.0
+    # Stop waiting on a stalled response body inside the scroll loop after
+    # 5 seconds so later scroll polls do not block, while keeping the task alive
+    # until teardown so slow valid downloads still deliver their post links.
+    _SLOW_READ_WAIT_CAP = 5.0
     # Like search_jobs, stop scrolling within 60 seconds. Stop sooner if the
     # call needs that time to return the posts already loaded.
     _FEED_SCROLL_BUDGET = 60.0
@@ -94,6 +97,7 @@ class FeedReader:
         self._session = session
         self._navigator = navigator
         self._content = content
+        self._pending_read_started: dict[asyncio.Task[None], float] = {}
 
     @staticmethod
     async def _drain_listener_tasks(pending: list[asyncio.Task[None]]) -> None:
@@ -193,6 +197,7 @@ class FeedReader:
         captured_urls: list[str] = []
         seen_urls: set[str] = set()
         pending_reads: list[asyncio.Task[None]] = []
+        self._pending_read_started.clear()
 
         def _handle_response(resp: Any) -> None:
             if not is_feed_payload_response(resp.url):
@@ -200,9 +205,7 @@ class FeedReader:
 
             async def _read() -> None:
                 try:
-                    body = await asyncio.wait_for(
-                        resp.body(), timeout=self._BODY_READ_TIMEOUT
-                    )
+                    body = await resp.body()
                 except Exception:
                     return
                 if not body:
@@ -214,12 +217,18 @@ class FeedReader:
                         seen_urls.add(post_url)
                         captured_urls.append(post_url)
 
-            pending_reads.append(asyncio.create_task(_read()))
+            task = asyncio.create_task(_read())
+            pending_reads.append(task)
+            self._pending_read_started[task] = self._session.monotonic()
 
         page.on("response", _handle_response)
         try:
             return await self._extract_feed_body(
-                url, num_posts, captured_urls, pending_reads, max_scrolls
+                url,
+                num_posts,
+                captured_urls,
+                pending_reads,
+                max_scrolls,
             )
         finally:
             try:
@@ -235,7 +244,10 @@ class FeedReader:
                     "Failed to remove feed response listener",
                     exc_info=True,
                 )
-            await self._drain_listener_tasks(pending_reads)
+            try:
+                await self._drain_listener_tasks(pending_reads)
+            finally:
+                self._pending_read_started.clear()
 
     async def _extract_feed_body(
         self,
@@ -318,23 +330,34 @@ class FeedReader:
                 # producing false-stale verdicts.
                 remaining = scroll_deadline - self._session.monotonic()
                 if pending_reads and remaining > 0:
-                    done, _still = await asyncio.wait(
-                        pending_reads, timeout=min(_IN_LOOP_DRAIN_TIMEOUT, remaining)
-                    )
-                    if done:
-                        # Surface unexpected exceptions. _read() catches
-                        # expected playwright errors, but a parser bug
-                        # would otherwise vanish into the loop. Log them
-                        # rather than raising so a single bad response
-                        # doesn't abort the whole scroll session.
-                        for result in await asyncio.gather(
-                            *done, return_exceptions=True
-                        ):
-                            if isinstance(result, BaseException):
-                                logger.warning(
-                                    "Unhandled error in feed _read task: %r",
-                                    result,
-                                )
+                    now = self._session.monotonic()
+                    eligible = [
+                        task
+                        for task in pending_reads
+                        if task.done()
+                        or now - self._pending_read_started.get(task, now)
+                        < self._SLOW_READ_WAIT_CAP
+                    ]
+                    if eligible:
+                        done, _still = await asyncio.wait(
+                            eligible, timeout=min(_IN_LOOP_DRAIN_TIMEOUT, remaining)
+                        )
+                        if done:
+                            # Surface unexpected exceptions. _read() catches
+                            # expected playwright errors, but a parser bug
+                            # would otherwise vanish into the loop. Log them
+                            # rather than raising so a single bad response
+                            # doesn't abort the whole scroll session.
+                            for result in await asyncio.gather(
+                                *done, return_exceptions=True
+                            ):
+                                if isinstance(result, BaseException):
+                                    logger.warning(
+                                        "Unhandled error in feed _read task: %r",
+                                        result,
+                                    )
+                            for task in done:
+                                self._pending_read_started.pop(task, None)
                     pending_reads[:] = [t for t in pending_reads if not t.done()]
                 if self._session.monotonic() >= scroll_deadline:
                     break

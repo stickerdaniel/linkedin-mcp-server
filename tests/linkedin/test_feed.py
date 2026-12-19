@@ -418,53 +418,54 @@ class TestFeedScrollRecovery:
         )
         page.assert_clean()
 
-    async def test_hung_response_body_is_dropped_before_the_next_scroll(
+    async def test_slow_response_still_delivers_links_without_stalling_later_polls(
         self, monkeypatch: pytest.MonkeyPatch
     ):
         recorder = TraceRecorder(
-            "feed-hung-body",
+            "feed-slow-body",
             _COMMON_ALLOWED | {"response.body.start", "response.body.finish"},
         )
         clock = FakeClock(recorder)
-        release = asyncio.Event()
-        hung = self._response(recorder, "hung-ugcPost-1-example", release=release)
+        release_slow = asyncio.Event()
+        slow = self._response(recorder, "slow-ugcPost-1-example", release=release_slow)
         first = self._response(recorder, "first-ugcPost-2-example")
         later = self._response(recorder, "later-ugcPost-3-example")
         page = _page(recorder).script("evaluate:root_content", _root("Feed content"))
         page.script("evaluate:feed_post_boundaries", {"posts": []})
-        reads_left: list[int] = []
+        wait_still_counts: list[int] = []
+        real_wait = asyncio.wait
+
+        async def recording_wait(fs, *args, **kwargs):
+            done, still = await real_wait(fs, *args, **kwargs)
+            wait_still_counts.append(len(still))
+            return done, still
 
         def second_wheel() -> None:
-            reads_left.append(recorder.pending_response_reads)
-            release.set()
+            release_slow.set()
             page.emit("response", later)
 
         page.script(
             "mouse.wheel",
-            lambda: (page.emit("response", hung), page.emit("response", first)),
+            lambda: (page.emit("response", slow), page.emit("response", first)),
             second_wheel,
         )
-        monkeypatch.setattr(FeedReader, "_BODY_READ_TIMEOUT", 0.05)
+        monkeypatch.setattr(FeedReader, "_SLOW_READ_WAIT_CAP", 0.5)
+        monkeypatch.setattr(asyncio, "wait", recording_wait)
         reader = _reader(page)
-        real_monotonic = time.monotonic
 
         async with boundaries(recorder, clock):
-            with (
-                patch.object(session_module.time, "monotonic", real_monotonic),
-                recorder.context("extract_feed", "feed"),
-            ):
-                result = await reader.extract_feed(num_posts=2, max_scrolls=2)
+            with recorder.context("extract_feed", "feed"):
+                result = await reader.extract_feed(num_posts=3, max_scrolls=2)
 
-        assert reads_left == [0]
+        # After 1s of FakeClock delay, `slow` exceeds the 0.5s wait cap so the
+        # first scroll poll never blocks on it; once `slow` finishes during
+        # scroll 2, its post link is still collected instead of dropped.
         assert [ref["url"] for ref in result.references] == [
             "/posts/first-ugcPost-2-example",
+            "/posts/slow-ugcPost-1-example",
             "/posts/later-ugcPost-3-example",
         ]
-        assert [
-            event["pending"]
-            for event in recorder.events
-            if event["kind"] == "boundary.drain"
-        ] == [0]
+        assert all(still == 0 for still in wait_still_counts)
         page.assert_clean()
 
     async def test_an_unexpected_read_failure_warns_without_losing_valid_progress(
