@@ -6,7 +6,7 @@ Uses innerText extraction for resilient job data capture.
 
 import logging
 import time
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastmcp import Context, FastMCP
 from pydantic import Field
@@ -14,7 +14,12 @@ from pydantic import Field
 from linkedin_mcp_server.config.schema import DEFAULT_TOOL_TIMEOUT_SECONDS
 from linkedin_mcp_server.dependencies import get_ready_extractor, tool_errors
 from linkedin_mcp_server.linkedin.identifiers import normalize_job_id
-from linkedin_mcp_server.linkedin.job_policy import JobsTrackerStage
+from linkedin_mcp_server.linkedin.job_policy import (
+    JobsTrackerStage,
+    normalize_dismiss_ids,
+)
+from linkedin_mcp_server.tools import WRITES_WHEN_META_KEY
+from linkedin_mcp_server.tools.person import StrList
 
 logger = logging.getLogger(__name__)
 
@@ -238,7 +243,15 @@ def register_job_tools(
     @mcp.tool(
         timeout=tool_timeout,
         title="Search Jobs",
-        annotations={"readOnlyHint": True, "openWorldHint": True},
+        # Not read-only: `dismiss_ids` dismisses jobs from the account's
+        # searches, which LinkedIn offers no way to undo. A call without it
+        # only reads, which the meta entry tells a replay after a sign-in.
+        annotations={
+            "readOnlyHint": False,
+            "destructiveHint": True,
+            "openWorldHint": True,
+        },
+        meta={WRITES_WHEN_META_KEY: ["dismiss_ids"]},
         tags={"job", "search"},
     )
     @tool_errors
@@ -254,6 +267,7 @@ def register_job_tools(
         easy_apply: bool = False,
         sort_by: str | None = None,
         start: Annotated[int, Field(ge=0)] = 0,
+        dismiss_ids: StrList | None = None,
     ) -> dict[str, Any]:
         """
         Search for jobs on LinkedIn.
@@ -283,6 +297,15 @@ def register_job_tools(
                 call's pagination.next_offset, with the same search
                 arguments, to continue where it stopped. Results can shift
                 between calls, so a continuation may repeat a job id.
+            dismiss_ids: Job ids to dismiss from LinkedIn job search wherever
+                this search meets them, so they stop taking result slots.
+                IRREVERSIBLE: a dismissed job never shows in any later search.
+                Only for jobs the caller is done with (applied, rejected,
+                already tracked). Each card is dismissed on the page it was
+                read from, and job_ids still lists it. LinkedIn drops it from
+                later loads, so pagination.next_offset is one lower for each.
+                At most 10 are dismissed per call; a job never met needs no
+                dismissing.
 
         Returns:
             Dict with url, sections (name -> raw text), job_ids (list of
@@ -299,6 +322,13 @@ def register_job_tools(
             (the tool timeout was near, so more results may exist) or
             no_new_ids (a page repeated earlier results). It is absent when a
             failure stopped the search, which section_errors then explains.
+            dismissed, present when dismiss_ids was passed, maps each of
+            them the search met to dismissed, already_dismissed, no_button
+            (no dismiss control found on its card), not_dismissed (clicked,
+            the card never showed its undo state), skipped_cap (over the 10
+            per call) or skipped_time_budget (the tool timeout was near).
+            Anything but dismissed or already_dismissed is met again, and can
+            be dismissed, by a later search.
         """
         # Before the browser, because FastMCP is already timing this call
         # and the extractor's budget is a fraction of the same figure. A
@@ -306,6 +336,8 @@ def register_job_tools(
         # against eight it no longer had, and the call was cancelled with
         # every page it had gathered.
         started = time.monotonic()
+        if dismiss_ids is not None:
+            dismiss_ids = normalize_dismiss_ids(dismiss_ids)
         extractor = await get_ready_extractor(ctx, tool_name="search_jobs")
         logger.info(
             "Searching jobs: keywords='%s', location='%s', max_pages=%d",
@@ -327,6 +359,7 @@ def register_job_tools(
             easy_apply=easy_apply,
             sort_by=sort_by,
             start=start,
+            dismiss_ids=dismiss_ids,
             # What is left of the figure FastMCP cancels this call on.
             tool_timeout=max(0.0, tool_timeout - (time.monotonic() - started)),
         )
@@ -414,6 +447,97 @@ def register_job_tools(
         await ctx.report_progress(progress=0, total=100, message="Opening job posting")
 
         result = await extractor.save_job(job_id)
+
+        await ctx.report_progress(progress=100, total=100, message="Complete")
+
+        return result
+
+    @mcp.tool(
+        timeout=tool_timeout,
+        title="Unsave Job",
+        annotations={
+            "readOnlyHint": False,
+            "destructiveHint": True,
+            "idempotentHint": True,
+            "openWorldHint": True,
+        },
+        tags={"job"},
+    )
+    @tool_errors
+    async def unsave_job(
+        job_id: str,
+        ctx: Context,
+    ) -> dict[str, Any]:
+        """
+        Remove a job from the authenticated user's saved jobs.
+
+        Works through LinkedIn's job tracker, so it also unsaves closed
+        postings, which no longer show a Save button. The tab's pages are
+        walked with its pager, ten jobs at a time. A job that is not saved,
+        including every
+        job already applied to, returns already_unsaved: true; use archive_job
+        for those. A closed posting cannot be saved again once unsaved.
+
+        Args:
+            job_id: LinkedIn job ID (e.g., "4252026496", "3856789012")
+            ctx: FastMCP context for progress reporting
+
+        Returns:
+            Dict with url, job_id, saved (false) and already_unsaved.
+        """
+        job_id = normalize_job_id(job_id)
+        extractor = await get_ready_extractor(ctx, tool_name="unsave_job")
+        logger.info("Unsaving job: %s", job_id)
+
+        await ctx.report_progress(progress=0, total=100, message="Opening saved jobs")
+
+        result = await extractor.unsave_job(job_id)
+
+        await ctx.report_progress(progress=100, total=100, message="Complete")
+
+        return result
+
+    @mcp.tool(
+        timeout=tool_timeout,
+        title="Archive Job",
+        annotations={
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": True,
+        },
+        tags={"job"},
+    )
+    @tool_errors
+    async def archive_job(
+        job_id: str,
+        ctx: Context,
+        stage: Literal["saved", "in_progress", "applied"] = "applied",
+    ) -> dict[str, Any]:
+        """
+        Move a job to the archived tab of LinkedIn's job tracker.
+
+        For applications that ended: an applied job cannot be unsaved, only
+        archived. Reversible from the archived tab on LinkedIn. The source
+        tab's pages are walked with its pager, ten jobs at a time.
+
+        Args:
+            job_id: LinkedIn job ID (e.g., "4252026496", "3856789012")
+            ctx: FastMCP context for progress reporting
+            stage: Tracker tab the job is in now: applied (default), saved or
+                in_progress.
+
+        Returns:
+            Dict with url, job_id, stage, archived (true) and already_archived,
+            which is true when the job was already in the archived tab.
+        """
+        job_id = normalize_job_id(job_id)
+        extractor = await get_ready_extractor(ctx, tool_name="archive_job")
+        logger.info("Archiving %s job: %s", stage, job_id)
+
+        await ctx.report_progress(progress=0, total=100, message="Opening job tracker")
+
+        result = await extractor.archive_job(job_id, stage=stage)
 
         await ctx.report_progress(progress=100, total=100, message="Complete")
 

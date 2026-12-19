@@ -60,6 +60,8 @@ TOOL_DELEGATES = {
     "get_person_profile": "read_person",
     "get_saved_jobs": "get_saved_jobs",
     "save_job": "save_job",
+    "unsave_job": "unsave_job",
+    "archive_job": "archive_job",
     "dismiss_job": "dismiss_job",
     "get_sidebar_profiles": "get_sidebar_profiles",
     "search_companies": "search_companies",
@@ -396,6 +398,7 @@ async def test_facade_search_jobs_forwards_every_filter_in_order(mock_page):
             "recent",
             17.5,
             25,
+            ["111"],
         )
 
     assert result is expected
@@ -411,6 +414,7 @@ async def test_facade_search_jobs_forwards_every_filter_in_order(mock_page):
         "recent",
         17.5,
         25,
+        ["111"],
     )
 
 

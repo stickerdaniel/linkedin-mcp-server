@@ -52,7 +52,7 @@ class App {
 globalThis.linkedinLoginSdk = { App };
 """
 
-GUIDE = "https://github.com/stickerdaniel/linkedin-mcp-server#sign-in-outside-the-chat"
+GUIDE = "https://github.com/stickerdaniel/linkedin-mcp-server#setup-with-docker"
 MAYBE_SENT = "That input may not have reached the page; check it before typing again."
 SIGNED_IN = "Signed in to LinkedIn. You can close this."
 

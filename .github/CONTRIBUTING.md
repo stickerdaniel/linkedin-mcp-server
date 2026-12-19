@@ -21,7 +21,7 @@ A server you start by hand uses your real profile under `~/.linkedin-mcp`. Witho
 USER_DATA_DIR="$(mktemp -d)/profile" uv run -m linkedin_mcp_server --no-auto-import
 ```
 
-That directory gets its own Chromium download, about 380 MB. A tool that reads LinkedIn still opens a login window there.
+That directory gets its own Chromium download, about 170 MiB and 344 MiB once extracted, measured on macOS arm64. A tool that reads LinkedIn still opens a login window there.
 
 ## How the server reads LinkedIn
 

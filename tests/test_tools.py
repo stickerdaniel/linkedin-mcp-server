@@ -48,6 +48,8 @@ def _make_mock_extractor(result: dict) -> MagicMock:
     mock.get_saved_jobs = AsyncMock(return_value=result)
     mock.get_job_apply_url = AsyncMock(return_value=result)
     mock.save_job = AsyncMock(return_value=result)
+    mock.unsave_job = AsyncMock(return_value=result)
+    mock.archive_job = AsyncMock(return_value=result)
     mock.dismiss_job = AsyncMock(return_value=result)
     mock.get_easy_apply_form = AsyncMock(return_value=result)
     mock.submit_easy_apply = AsyncMock(return_value=result)
@@ -106,6 +108,18 @@ def serve_extractor(monkeypatch: pytest.MonkeyPatch) -> Callable[[Any], AsyncMoc
             "connect_with_person",
             {"linkedin_username": "/feed/"},
             "not a personal profile",
+        ),
+        (
+            "person",
+            "connect_with_person",
+            {"linkedin_username": "alice", "note": "   "},
+            "Note must contain non-whitespace characters",
+        ),
+        (
+            "person",
+            "connect_with_person",
+            {"linkedin_username": "alice", "note": "Hi\x00there"},
+            "Note must not contain control characters",
         ),
         (
             "person",
@@ -175,6 +189,18 @@ def serve_extractor(monkeypatch: pytest.MonkeyPatch) -> Callable[[Any], AsyncMoc
         ),
         (
             "job",
+            "unsave_job",
+            {"job_id": "/feed/"},
+            "job_id is not a LinkedIn id",
+        ),
+        (
+            "job",
+            "archive_job",
+            {"job_id": "/feed/"},
+            "job_id is not a LinkedIn id",
+        ),
+        (
+            "job",
             "dismiss_job",
             {"job_id": "/feed/"},
             "job_id is not a LinkedIn id",
@@ -214,6 +240,12 @@ def serve_extractor(monkeypatch: pytest.MonkeyPatch) -> Callable[[Any], AsyncMoc
             "reply_to_conversation",
             {"thread_id": "2+abc", "message": "Hello", "confirm_send": False},
             "thread_id is not a LinkedIn id",
+        ),
+        (
+            "job",
+            "search_jobs",
+            {"keywords": "python", "dismiss_ids": ["111", "/feed/"]},
+            "dismiss_ids holds '/feed/'",
         ),
         (
             "messaging",
@@ -337,6 +369,8 @@ _A_VALID_CALL = [
     ("job", "search_jobs", {"keywords": "python"}),
     ("job", "get_saved_jobs", {}),
     ("job", "save_job", {"job_id": "4252026496"}),
+    ("job", "unsave_job", {"job_id": "4252026496"}),
+    ("job", "archive_job", {"job_id": "4252026496"}),
     ("job", "dismiss_job", {"job_id": "4252026496"}),
     ("job", "get_easy_apply_form", {"job_id": "4252026496"}),
     ("job", "submit_easy_apply", {"job_id": "4252026496"}),
@@ -1479,6 +1513,39 @@ class TestCompanyTools:
 
         assert mock_extractor.extract_page.call_args.kwargs["max_scrolls"] == 25
 
+    async def test_get_company_profile_passes_max_scrolls(
+        self, mock_context, serve_extractor
+    ):
+        mock_extractor = _make_mock_extractor({})
+
+        from linkedin_mcp_server.tools.company import register_company_tools
+
+        mcp = FastMCP("test")
+        register_company_tools(mcp)
+
+        serve_extractor(mock_extractor)
+        tool_fn = await get_tool_fn(mcp, "get_company_profile")
+        await tool_fn("testcorp", mock_context, sections="posts", max_scrolls=25)
+
+        assert mock_extractor.read_company.call_args.kwargs["max_scrolls"] == 25
+
+    @pytest.mark.parametrize("max_scrolls", [0, 51])
+    async def test_get_company_profile_rejects_out_of_range_max_scrolls(
+        self, max_scrolls
+    ):
+        from fastmcp.exceptions import ValidationError
+
+        from linkedin_mcp_server.tools.company import register_company_tools
+
+        mcp = FastMCP("test")
+        register_company_tools(mcp)
+
+        with pytest.raises(ValidationError, match="max_scrolls"):
+            await mcp.call_tool(
+                "get_company_profile",
+                {"company_name": "testcorp", "max_scrolls": max_scrolls},
+            )
+
     async def test_get_company_posts_omits_rate_limited_sentinel(
         self, mock_context, serve_extractor
     ):
@@ -1651,6 +1718,74 @@ class TestJobTools:
 
         assert mock_extractor.search_jobs.await_args.kwargs["start"] == 37
 
+    async def test_search_jobs_passes_on_the_normalized_ids_to_dismiss(
+        self, mock_context, serve_extractor
+    ):
+        mock_extractor = _make_mock_extractor(
+            {"url": "https://www.linkedin.com/jobs/search/?keywords=python"}
+        )
+
+        from linkedin_mcp_server.tools.job import register_job_tools
+
+        mcp = FastMCP("test")
+        register_job_tools(mcp)
+
+        serve_extractor(mock_extractor)
+        tool_fn = await get_tool_fn(mcp, "search_jobs")
+        await tool_fn(
+            "python",
+            mock_context,
+            dismiss_ids=["/jobs/view/111/", "222", "111"],
+        )
+
+        kwargs = mock_extractor.search_jobs.await_args.kwargs
+        assert kwargs["dismiss_ids"] == ["111", "222"]
+
+    async def test_search_jobs_is_not_read_only(self):
+        """dismiss_ids writes to the account, so a replay is not free."""
+        from linkedin_mcp_server.tools.job import register_job_tools
+
+        mcp = FastMCP("test")
+        register_job_tools(mcp)
+
+        tool = await mcp.get_tool("search_jobs")
+        assert tool is not None and tool.annotations is not None
+        assert tool.annotations.read_only_hint is False
+        assert tool.annotations.destructive_hint is True
+
+    @pytest.mark.parametrize(
+        ("tool_name", "arguments", "could_change"),
+        [
+            ("search_jobs", {"keywords": "python"}, False),
+            ("search_jobs", {"keywords": "python", "dismiss_ids": None}, False),
+            ("search_jobs", {"keywords": "python", "dismiss_ids": []}, False),
+            ("search_jobs", {"keywords": "python", "dismiss_ids": ["111"]}, True),
+            ("search_jobs", {"keywords": "python", "dismiss_ids": "111"}, True),
+            # A writing tool that declares no such argument stays unsafe.
+            ("dismiss_job", {"job_id": "111"}, True),
+        ],
+    )
+    async def test_only_a_search_that_dismisses_is_kept_from_a_replay(
+        self, tool_name: str, arguments: dict[str, Any], could_change: bool
+    ):
+        """After a sign-in, a plain search runs again and one dismissing does not."""
+        import mcp.types as mt
+        from fastmcp.server.middleware import MiddlewareContext
+
+        from linkedin_mcp_server.daemon.auth_repair import (
+            a_repeat_could_change_something,
+        )
+        from linkedin_mcp_server.tools.job import register_job_tools
+
+        mcp = FastMCP("test")
+        register_job_tools(mcp)
+        context = MiddlewareContext(
+            message=mt.CallToolRequestParams(name=tool_name, arguments=arguments),
+            fastmcp_context=MagicMock(fastmcp=mcp),
+        )
+
+        assert await a_repeat_could_change_something(context) is could_change
+
     async def test_search_jobs_is_bounded_by_the_registered_timeout(
         self, mock_context, serve_extractor
     ):
@@ -1812,6 +1947,49 @@ class TestJobTools:
         assert tool is not None and tool.annotations is not None
         assert tool.annotations.read_only_hint is False
         assert tool.annotations.destructive_hint is True
+
+    async def test_unsave_job(self, mock_context, serve_extractor):
+        expected = {
+            "url": "https://www.linkedin.com/jobs-tracker/?stage=saved",
+            "job_id": "12345",
+            "saved": False,
+            "already_unsaved": False,
+        }
+        mock_extractor = _make_mock_extractor(expected)
+
+        from linkedin_mcp_server.tools.job import register_job_tools
+
+        mcp = FastMCP("test")
+        register_job_tools(mcp)
+
+        serve_extractor(mock_extractor)
+        tool_fn = await get_tool_fn(mcp, "unsave_job")
+        result = await tool_fn("12345", mock_context)
+        assert result == expected
+        mock_extractor.unsave_job.assert_awaited_once_with("12345")
+
+    async def test_archive_job_defaults_to_the_applied_tab(
+        self, mock_context, serve_extractor
+    ):
+        expected = {
+            "url": "https://www.linkedin.com/jobs-tracker/?stage=archived",
+            "job_id": "12345",
+            "stage": "applied",
+            "archived": True,
+            "already_archived": False,
+        }
+        mock_extractor = _make_mock_extractor(expected)
+
+        from linkedin_mcp_server.tools.job import register_job_tools
+
+        mcp = FastMCP("test")
+        register_job_tools(mcp)
+
+        serve_extractor(mock_extractor)
+        tool_fn = await get_tool_fn(mcp, "archive_job")
+        result = await tool_fn("12345", mock_context)
+        assert result == expected
+        mock_extractor.archive_job.assert_awaited_once_with("12345", stage="applied")
 
 
 class TestGetSidebarProfilesTool:
@@ -2824,7 +3002,9 @@ class TestGetCompanyEmployeesTool:
         )
         assert "employees" in result["sections"]
         mock_extractor.get_company_employees.assert_awaited_once_with(
-            "https://www.linkedin.com/company/anthropic/", keywords=None
+            "https://www.linkedin.com/company/anthropic/",
+            keywords=None,
+            max_scrolls=None,
         )
 
     async def test_get_company_employees_with_keywords(
@@ -2846,8 +3026,60 @@ class TestGetCompanyEmployeesTool:
         result = await tool_fn("anthropic", mock_context, keywords="engineer")
         assert "employees" in result["sections"]
         mock_extractor.get_company_employees.assert_awaited_once_with(
-            "anthropic", keywords="engineer"
+            "anthropic", keywords="engineer", max_scrolls=None
         )
+
+    async def test_get_company_employees_passes_max_scrolls(
+        self, mock_context, serve_extractor
+    ):
+        mock_extractor = _make_mock_extractor({})
+
+        from linkedin_mcp_server.tools.company import register_company_tools
+
+        mcp = FastMCP("test")
+        register_company_tools(mcp)
+
+        serve_extractor(mock_extractor)
+        tool_fn = await get_tool_fn(mcp, "get_company_employees")
+        await tool_fn("anthropic", mock_context, max_scrolls=25)
+
+        assert (
+            mock_extractor.get_company_employees.call_args.kwargs["max_scrolls"] == 25
+        )
+
+    @pytest.mark.parametrize("max_scrolls", [0, 21])
+    async def test_get_company_employees_rejects_out_of_range_max_scrolls(
+        self, max_scrolls
+    ):
+        from fastmcp.exceptions import ValidationError
+
+        from linkedin_mcp_server.tools.company import register_company_tools
+
+        mcp = FastMCP("test")
+        register_company_tools(mcp)
+
+        with pytest.raises(ValidationError, match="max_scrolls"):
+            await mcp.call_tool(
+                "get_company_employees",
+                {"company_name": "anthropic", "max_scrolls": max_scrolls},
+            )
+
+    async def test_get_company_employees_logs_max_scrolls(
+        self, mock_context, serve_extractor, caplog
+    ):
+        mock_extractor = _make_mock_extractor({})
+
+        from linkedin_mcp_server.tools.company import register_company_tools
+
+        mcp = FastMCP("test")
+        register_company_tools(mcp)
+
+        serve_extractor(mock_extractor)
+        tool_fn = await get_tool_fn(mcp, "get_company_employees")
+        with caplog.at_level(logging.INFO, logger="linkedin_mcp_server.tools.company"):
+            await tool_fn("anthropic", mock_context, max_scrolls=7)
+
+        assert "max_scrolls=7" in caplog.text
 
     async def test_get_company_employees_error(self, mock_context, serve_extractor):
         from fastmcp.exceptions import ToolError
@@ -3384,7 +3616,12 @@ def test_a_list_argument_reads_the_same_as_its_json_string(
         search = AsyncMock(side_effect=_PageTouched(tool_name))
         with patch.object(tool_boundary.extractor, tool_name, search):
             outcome = await tool_boundary.call(tool_name, arguments)
-        return outcome, search.await_args
+        if search.await_args is None:
+            return outcome, None
+        # What is left of the tool timeout differs between any two calls.
+        args, kwargs = search.await_args
+        kwargs.pop("tool_timeout", None)
+        return outcome, args, kwargs
 
     async def check() -> None:
         for tool_name, valid, field in tool_boundary.cells("array"):

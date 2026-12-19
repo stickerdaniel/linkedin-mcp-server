@@ -25,6 +25,7 @@ _AUDIT_WORKFLOW = _REPO_ROOT / ".github" / "workflows" / "dependency-audit.yml"
 _RELEASE_WORKFLOW = _REPO_ROOT / ".github" / "workflows" / "release.yml"
 _EVIDENCE_WORKFLOW = _REPO_ROOT / ".github" / "workflows" / "differential-evidence.yml"
 _FORWARDER_WORKFLOW = _REPO_ROOT / ".github" / "workflows" / "forwarder-compat.yml"
+_MCP_REGISTRY_WORKFLOW = _REPO_ROOT / ".github" / "workflows" / "mcp-registry.yml"
 _DEPENDENCY_REVIEW = (
     "actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1"
 )
@@ -323,9 +324,14 @@ def test_new_workflow_actions_are_sha_pinned() -> None:
         _RELEASE_WORKFLOW,
         _EVIDENCE_WORKFLOW,
         _FORWARDER_WORKFLOW,
+        _MCP_REGISTRY_WORKFLOW,
     ):
         workflow = path.read_text(encoding="utf-8")
-        uses = [line for line in workflow.splitlines() if "uses:" in line]
+        uses = [
+            line
+            for line in workflow.splitlines()
+            if "uses:" in line and "uses: ./" not in line
+        ]
         assert uses
         assert all(_ACTION_PIN.search(line) for line in uses)
 

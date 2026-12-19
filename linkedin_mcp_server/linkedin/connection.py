@@ -38,18 +38,16 @@ ConnectionState = Literal[
 class ActionSignals:
     """Structural signals read from the top-card action area.
 
-    All fields are locale-independent: each is the result of either a URL
-    pattern match or the *presence* (not value) of an ARIA attribute.
+    All fields are locale-independent: they use URL patterns, component
+    keys, or the *presence* (not value) of ARIA attributes.
     Detection downstream never reads the contents of an aria-label —
     only whether it is set on a button — so the verb portion of labels
     like "Follow {Name}" or "Folgen {Name}" is irrelevant.
     """
 
     has_invite_anchor: bool
-    """``a[href*="/preload/custom-invite/?vanityName={user}"]`` exists in
-    ``document`` (covers both the in-DOM action area and portal-rendered
-    More-menu overlays). vanityName scoping prevents false positives from
-    Connect anchors targeting other profiles on the page."""
+    """A target-scoped custom-invite link, or a link to the target profile
+    with a Connect component key in the action root."""
 
     has_compose_anchor_in_action_root: bool
     """``a[href*="/messaging/compose/"]`` exists *inside* the action root
@@ -69,13 +67,8 @@ class ActionSignals:
     primary action ``<button>`` targeting this person."""
 
     has_labeled_action_anchor: bool
-    """At least one ``<a>`` with an ``aria-label`` attribute exists
-    inside the action root. LinkedIn renders the Pending state as an
-    ``<a>`` (linking to the profile URL) with an ``aria-label`` like
-    "Pending, click to withdraw invitation sent to {Name}", whereas the
-    Message anchor carries only ``aria-disabled``. The label *value* is
-    locale-dependent and not read; presence-on-an-``<a>`` is the
-    locale-independent Pending signal."""
+    """A labeled link back to the target profile in the action root,
+    excluding links whose component key identifies a Connect action."""
 
     has_incoming_action_row: bool
     """The top-card action row matches the incoming-request fingerprint:
@@ -97,7 +90,7 @@ def detect_connection_state(signals: ActionSignals) -> ConnectionState:
     Resolution order:
 
     1. ``self_profile`` — edit-intro anchor (URL).
-    2. ``connectable`` — vanityName invite anchor (URL).
+    2. ``connectable`` — target-scoped invitation control.
     3. ``incoming_request`` — structural action-row fingerprint. Must
        precede the pending check: incoming profiles have no Message
        button in the top card, so the compose-anchor action-root walk

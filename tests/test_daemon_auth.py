@@ -36,6 +36,7 @@ from linkedin_mcp_server.daemon.forwarder import OwnerForwarder
 from linkedin_mcp_server.daemon.proxy import FrontendCallMiddleware
 from linkedin_mcp_server.core.exceptions import AccountRestrictedError
 from linkedin_mcp_server.error_handler import ERROR_META_KEY, raise_tool_error
+from linkedin_mcp_server.tools import WRITES_WHEN_META_KEY
 from linkedin_mcp_server.exceptions import (
     AuthenticationStartedError,
     AuthMissingOnOwnerError,
@@ -868,6 +869,48 @@ class TestTheRepairRunsForReal:
 
         assert calls == [1], "an unannotated tool was replayed"
         assert result.is_error is True
+
+    @pytest.mark.parametrize(
+        ("arguments", "replayed"),
+        [({}, True), ({"items": None}, True), ({"items": []}, True)]
+        + [({"items": ["1"]}, False)],
+        ids=["absent", "null", "empty", "given"],
+    )
+    async def test_a_writing_argument_left_out_makes_the_call_a_read(
+        self, arguments: dict[str, Any], replayed: bool
+    ):
+        """A tool that writes only through one argument, read through its meta.
+
+        Annotated as the writer it can be, so the annotations alone keep every
+        call from a replay. The meta entry crosses the hop with the listing,
+        and a call that passed none of the arguments it names is run again
+        like any read; one that passed one is left to the caller.
+        """
+        owner = FastMCP("owner", mask_error_details=True)
+        calls: list[int] = []
+
+        @owner.tool(
+            annotations={"readOnlyHint": False, "destructiveHint": True},
+            meta={WRITES_WHEN_META_KEY: ["items"]},
+        )
+        async def search(items: list[str] | None = None) -> str:
+            calls.append(1)
+            if len(calls) == 1:
+                raise_tool_error(
+                    AuthMissingOnOwnerError("no session", nothing_ran_yet=True),
+                    "search",
+                )
+            return "read ok"
+
+        owner.add_middleware(OwnerAuthSignalMiddleware())
+        with self._profile_is_free(), self._a_login_that(takes=0.05):
+            async with Client(_proxy_to(owner, budget=5.0)) as client:
+                result = await client.call_tool(
+                    "search", arguments, raise_on_error=False
+                )
+
+        assert len(calls) == (2 if replayed else 1)
+        assert result.is_error is not replayed
 
 
 def _answer_in(body: bytes, media: str) -> dict[str, Any]:

@@ -24,6 +24,7 @@ from linkedin_mcp_server.common_utils import (
 )
 
 from linkedin_mcp_server.browser_downgrade import refuse_a_downgrade
+from linkedin_mcp_server.debug_utils import hold_message_send
 from linkedin_mcp_server.exceptions import (
     BrowserDowngradeError,
     BrowserShutdownUnconfirmedError,
@@ -558,6 +559,10 @@ class BrowserManager:
                     "windowless page needs a browser that survives losing its "
                     "last window, which is measured only on macOS."
                 )
+
+            # On the context, before any page opens: a hold on one page leaves
+            # every other page, and any page that replaces it, sending for real.
+            await hold_message_send(self._context, logger)
 
             startup = (
                 self._context.pages[0]

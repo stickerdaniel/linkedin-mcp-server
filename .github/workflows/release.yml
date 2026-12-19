@@ -343,6 +343,15 @@ jobs:
           overwrite: true
           retention-days: 7
 
+  mcp-registry:
+    needs: [check-version-bump, tag, docker]
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/mcp-registry.yml
+    with:
+      version: ${{ needs.check-version-bump.outputs.new-version }}
+
   # Waits for the tag, which follows PyPI, and for Docker, so the release never
   # announces a package or an image that failed to publish. Runs no repository
   # code, only the artifact download and the release.

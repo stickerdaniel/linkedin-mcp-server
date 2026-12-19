@@ -445,15 +445,18 @@ class TestAttach:
         login: StandInLogin,
         monkeypatch: pytest.MonkeyPatch,
     ):
+        now = 0.0
+        monkeypatch.setattr(login_app, "time", SimpleNamespace(monotonic=lambda: now))
         monkeypatch.setattr(login_app, "GRANT_LIFETIME_S", 1.0)
         shown = await _open_shown(client)
+        now = 0.4
         _, view = await _attach(client, shown)
         assert view is not None
-        await asyncio.sleep(0.6)
+        now = 0.8
         _, again = await _attach(client, shown)
         assert again == view
 
-        await asyncio.sleep(0.6)
+        now = 1.2
         late, late_view = await _attach(client, shown)
 
         assert _reply(await _frame(client, view)) == {"access": "expired"}

@@ -21,3 +21,10 @@ Architecture:
 - Singleton driver pattern for session persistence
 - Structured data return format for consistent MCP responses
 """
+
+#: A tool's ``meta`` key naming the arguments that make a call write to
+#: LinkedIn, for a tool that reads unless one of them is given. Its annotations
+#: stay those of a tool that can write, since clients see one set per tool;
+#: this is what tells a replay after a sign-in that a call which passed none of
+#: them only read. Read by ``daemon.auth_repair.a_repeat_could_change_something``.
+WRITES_WHEN_META_KEY = "linkedin.dev/writes-when"

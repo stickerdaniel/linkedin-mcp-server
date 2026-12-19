@@ -7,6 +7,7 @@ import pytest
 from linkedin_mcp_server.core.exceptions import InvalidReferenceError
 from linkedin_mcp_server.linkedin import LinkedInExtractor
 from linkedin_mcp_server.linkedin.capture import SectionCapture
+from linkedin_mcp_server.linkedin.company import CompanyReader
 from linkedin_mcp_server.linkedin.contracts import (
     RATE_LIMITED_SECTION_TEXT,
     ExtractedSection,
@@ -90,3 +91,28 @@ class TestFeedArguments:
             await extractor.extract_feed(num_posts=5, max_scrolls=3)
 
         extract_feed.assert_awaited_once_with(5, 3)
+
+
+class TestCompanyArguments:
+    async def test_max_scrolls_reaches_the_company_reader(self, mock_page):
+        extractor = LinkedInExtractor(mock_page)
+        with patch.object(
+            CompanyReader, "read_company", new_callable=AsyncMock, return_value={}
+        ) as read_company:
+            await extractor.read_company("testcorp", {"posts"}, max_scrolls=25)
+
+        read_company.assert_awaited_once_with("testcorp", {"posts"}, None, 25)
+
+    async def test_max_scrolls_reaches_the_employees_reader(self, mock_page):
+        extractor = LinkedInExtractor(mock_page)
+        with patch.object(
+            CompanyReader,
+            "get_company_employees",
+            new_callable=AsyncMock,
+            return_value={},
+        ) as get_company_employees:
+            await extractor.get_company_employees(
+                "testcorp", "engineer", max_scrolls=25
+            )
+
+        get_company_employees.assert_awaited_once_with("testcorp", "engineer", 25)

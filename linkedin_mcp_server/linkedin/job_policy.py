@@ -8,7 +8,8 @@ from typing import Any, Literal
 from urllib.parse import parse_qs, urlparse
 
 
-from linkedin_mcp_server.linkedin.identifiers import job_id_from_path
+from linkedin_mcp_server.core.exceptions import InvalidReferenceError
+from linkedin_mcp_server.linkedin.identifiers import job_id_from_path, normalize_job_id
 from linkedin_mcp_server.linkedin.link_metadata import (
     Reference,
     _SEARCH_RESULTS_REFERENCE_CAP,
@@ -90,6 +91,12 @@ def lost_keywords_section_error(asked: str, landed: str) -> dict[str, str]:
     }
 
 
+def tracker_tab_count(text: str, label: str) -> int | None:
+    """The job count the tracker's tab strip shows beside ``label``, if any."""
+    match = re.search(rf"^{re.escape(label)} · (\d+)$", text, re.MULTILINE)
+    return int(match.group(1)) if match else None
+
+
 def no_matching_jobs_section_error(keywords: str) -> dict[str, str]:
     """The ``section_errors`` entry for a search LinkedIn found nothing for.
 
@@ -103,6 +110,22 @@ def no_matching_jobs_section_error(keywords: str) -> dict[str, str]:
         "error_message": (
             f"LinkedIn found no jobs matching {keywords!r} and showed unrelated "
             "recommendations instead, so none are returned."
+        ),
+    }
+
+
+def tracker_page_unreachable_section_error(page_number: int) -> dict[str, str]:
+    """The ``section_errors`` entry for a tracker page the pager did not show.
+
+    The tracker has no address for its later pages, so the pager is the only
+    way to them and a pager that does not answer ends the list early. Said
+    out loud, because a short list otherwise reads as the whole tab.
+    """
+    return {
+        "error_type": "pagination_stopped",
+        "error_message": (
+            f"LinkedIn's job tracker did not show page {page_number}, so this "
+            "is only what its earlier pages hold."
         ),
     }
 
@@ -270,6 +293,27 @@ SCROLL_BUDGET_TOTAL = 60.0
 # server registered for the tool, including directly constructed servers.
 SEARCH_TIMEOUT_FRACTION = 0.8
 
+# How many cards one `search_jobs` call may click dismiss on. Each click is a
+# write to the account, and LinkedIn flags automated volume; a known job past
+# the cap is met again, and dismissed, by a later search.
+MAX_INLINE_DISMISSALS = 10
+
+
+def normalize_dismiss_ids(ids: list[str] | None) -> list[str]:
+    """``search_jobs``'s ``dismiss_ids`` as numeric job ids, first seen first.
+
+    Raises `InvalidReferenceError` on an id that is not a job's, so a typo is
+    refused before any browser work rather than silently never matched.
+    """
+    normalized: dict[str, None] = {}
+    for job_id in ids or ():
+        try:
+            normalized[normalize_job_id(job_id)] = None
+        except InvalidReferenceError as e:
+            raise InvalidReferenceError(f"dismiss_ids holds {job_id!r}: {e}") from e
+    return list(normalized)
+
+
 # The job tracker, which lists the account's jobs one stage at a time with
 # `?stage=`. The old `/my-items/saved-jobs/` redirects here and drops the
 # query on the way, so the tool navigates here directly.
@@ -280,6 +324,28 @@ SAVED_JOBS_PATHS = frozenset({"/my-items/saved-jobs", "/jobs-tracker"})
 # The tracker tabs, as LinkedIn spells them in `?stage=`. A page without the
 # parameter shows saved jobs.
 JobsTrackerStage = Literal["saved", "in_progress", "applied", "archived"]
+
+
+def tracker_stage_url(stage: JobsTrackerStage) -> str:
+    """The tracker tab listing the account's jobs at ``stage``."""
+    return f"{SAVED_JOBS_URL}?stage={stage}"
+
+
+def on_tracker_stage(url: str, stage: JobsTrackerStage) -> bool:
+    """Whether ``url`` is the tracker tab for ``stage``.
+
+    Host and parsed path rather than a substring, and the stage too: a tracker
+    that dropped it shows another tab, whose cards are not the ones asked for.
+    No parameter is the saved tab.
+    """
+    parsed = urlparse(url)
+    landed_stage = parse_qs(parsed.query).get("stage", ["saved"])[0]
+    return (
+        parsed.netloc == "www.linkedin.com"
+        and parsed.path.rstrip("/") in SAVED_JOBS_PATHS
+        and landed_stage == stage
+    )
+
 
 # The my-items lists page in 10s, unlike job search. Verified live: ?start=10
 # returns the 11th saved job, while ?start=25 lands past the end of a two-page

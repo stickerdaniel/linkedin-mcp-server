@@ -23,6 +23,7 @@ from linkedin_mcp_server.linkedin.content import PageContentReader
 from linkedin_mcp_server.linkedin.contracts import (
     RATE_LIMITED_SECTION_TEXT,
     ExtractedSection,
+    list_incomplete_section_error,
 )
 from linkedin_mcp_server.linkedin.fields import COMPANY_SECTIONS
 from linkedin_mcp_server.linkedin.link_metadata import Reference
@@ -182,6 +183,29 @@ class TestReadCompany:
         assert any("/posts/" in u for u in urls)
         assert any("/jobs/" in u for u in urls)
         assert set(result["sections"]) == {"about", "posts", "jobs"}
+
+    @pytest.mark.parametrize("max_scrolls", [None, 25])
+    async def test_max_scrolls_reaches_every_section_plan(self, mock_page, max_scrolls):
+        reader = _reader(mock_page)
+        with (
+            patch.object(
+                reader._capture,
+                "capture",
+                new_callable=AsyncMock,
+                return_value=extracted("text"),
+            ) as mock_extract,
+            patch(
+                "linkedin_mcp_server.linkedin.session.asyncio.sleep",
+                new_callable=AsyncMock,
+            ),
+        ):
+            await reader.read_company(
+                "testcorp", {"about", "posts", "jobs"}, max_scrolls=max_scrolls
+            )
+
+        plans = [call.args[2] for call in mock_extract.call_args_list]
+        assert len(plans) == 3
+        assert all(plan.max_scrolls == max_scrolls for plan in plans)
 
     async def test_the_walk_follows_the_section_table_not_the_caller(self, mock_page):
         """Order comes from ``COMPANY_SECTIONS``, and the caller cannot move it.
@@ -616,6 +640,37 @@ class TestGetCompanyEmployees:
             )
         ]
         assert result["url"] == "https://www.linkedin.com/company/testco/people/"
+
+    @pytest.mark.parametrize("max_scrolls", [None, 25])
+    async def test_max_scrolls_reaches_the_people_plan(self, mock_page, max_scrolls):
+        reader = _reader(mock_page)
+        with patch.object(
+            reader._capture,
+            "capture",
+            new_callable=AsyncMock,
+            return_value=extracted("employees"),
+        ) as mock_extract:
+            await reader.get_company_employees("testcorp", max_scrolls=max_scrolls)
+
+        assert mock_extract.call_args.args[2] == CapturePlan(
+            CaptureMode.COMPANY_PEOPLE, max_scrolls
+        )
+
+    async def test_an_incomplete_list_keeps_its_text_and_reports_why(self, mock_page):
+        """A list cut off by max_scrolls is partial, not failed: the people
+        that loaded are kept beside the error, as get_person_profile does."""
+        error = list_incomplete_section_error("Ran out of clicks.")
+        reader = _reader(mock_page)
+        with patch.object(
+            reader._capture,
+            "capture",
+            new_callable=AsyncMock,
+            return_value=extracted("employee text", error=error),
+        ):
+            result = await reader.get_company_employees("testcorp", max_scrolls=2)
+
+        assert result["sections"] == {"employees": "employee text"}
+        assert result["section_errors"] == {"employees": error}
 
     async def test_no_keywords_leaves_the_url_unqueried(self, mock_page):
         reader = _reader(mock_page)

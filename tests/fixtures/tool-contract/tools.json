@@ -39,6 +39,51 @@
     "_meta": {
       "fastmcp": {
         "tags": [
+          "job"
+        ]
+      }
+    },
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true,
+      "readOnlyHint": false
+    },
+    "description": "Move a job to the archived tab of LinkedIn's job tracker.\n\nFor applications that ended: an applied job cannot be unsaved, only\narchived. Reversible from the archived tab on LinkedIn. The source\ntab's pages are walked with its pager, ten jobs at a time.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "job_id": {
+          "description": "LinkedIn job ID (e.g., \"4252026496\", \"3856789012\")",
+          "type": "string"
+        },
+        "stage": {
+          "default": "applied",
+          "description": "Tracker tab the job is in now: applied (default), saved or\nin_progress.",
+          "enum": [
+            "saved",
+            "in_progress",
+            "applied"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "job_id"
+      ],
+      "type": "object"
+    },
+    "name": "archive_job",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "title": "Archive Job"
+  },
+  {
+    "_meta": {
+      "fastmcp": {
+        "tags": [
           "session"
         ]
       }
@@ -90,7 +135,7 @@
             }
           ],
           "default": null,
-          "description": "Optional note to include with the invitation"
+          "description": "Optional note to include with the invitation. A note of only\nwhitespace, or with control characters other than line breaks,\nis refused before the browser starts."
         }
       },
       "required": [
@@ -171,6 +216,20 @@
           ],
           "default": null,
           "description": "Optional filter by name, job title, or skill (e.g., \"engineer\", \"sales\")"
+        },
+        "max_scrolls": {
+          "anyOf": [
+            {
+              "maximum": 20,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Maximum \"Show more results\" clicks, and scroll-to-bottom\niterations, to load more of the employee list (1-20). Default\n(None) uses 5. Each click can take a few seconds, so the cap\nkeeps the call inside its timeout. When the cap ends the read\nfirst, section_errors[\"employees\"] says the list is incomplete."
         }
       },
       "required": [
@@ -251,6 +310,20 @@
         "company_name": {
           "description": "LinkedIn company name (e.g., \"docker\", \"anthropic\", \"microsoft\"). A full company URL is accepted too and is reduced to the slug.",
           "type": "string"
+        },
+        "max_scrolls": {
+          "anyOf": [
+            {
+              "maximum": 50,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Maximum scroll-to-bottom iterations per section to load\nmore content. Applies to every section in this call. Default\n(None) uses 10 for posts and 5 for the about and jobs pages.\nIncrease to read further back in the posts feed."
         },
         "sections": {
           "anyOf": [
@@ -886,11 +959,15 @@
           "job",
           "search"
         ]
-      }
+      },
+      "linkedin.dev/writes-when": [
+        "dismiss_ids"
+      ]
     },
     "annotations": {
+      "destructiveHint": true,
       "openWorldHint": true,
-      "readOnlyHint": true
+      "readOnlyHint": false
     },
     "description": "Search for jobs on LinkedIn.\n\nReturns job_ids that can be passed to get_job_details for full info.\n\nLinkedIn is moving accounts to a redesigned job search, which keeps\nthe keywords, date_posted, easy_apply, work_type, paging, and the\nexperience and job-type values not marked \"Classic search only\".\nIt drops the filters marked \"Classic search only\" and reports them\nin section_errors as filters_dropped. When it drops the location,\nsearch again with the place in the keywords (\"python developer in\nLyon\"). Quotes do not make a phrase exact on that search.",
     "inputSchema": {
@@ -907,6 +984,21 @@
           ],
           "default": null,
           "description": "Filter by posting date (past_hour, past_24_hours, past_week, past_month)"
+        },
+        "dismiss_ids": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Job ids to dismiss from LinkedIn job search wherever\nthis search meets them, so they stop taking result slots.\nIRREVERSIBLE: a dismissed job never shows in any later search.\nOnly for jobs the caller is done with (applied, rejected,\nalready tracked). Each card is dismissed on the page it was\nread from, and job_ids still lists it. LinkedIn drops it from\nlater loads, so pagination.next_offset is one lower for each.\nAt most 10 are dismissed per call; a job never met needs no\ndismissing."
         },
         "easy_apply": {
           "default": false,
@@ -1293,5 +1385,40 @@
       "type": "object"
     },
     "title": "Submit Easy Apply"
+  },
+  {
+    "_meta": {
+      "fastmcp": {
+        "tags": [
+          "job"
+        ]
+      }
+    },
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": true,
+      "readOnlyHint": false
+    },
+    "description": "Remove a job from the authenticated user's saved jobs.\n\nWorks through LinkedIn's job tracker, so it also unsaves closed\npostings, which no longer show a Save button. The tab's pages are\nwalked with its pager, ten jobs at a time. A job that is not saved,\nincluding every\njob already applied to, returns already_unsaved: true; use archive_job\nfor those. A closed posting cannot be saved again once unsaved.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "job_id": {
+          "description": "LinkedIn job ID (e.g., \"4252026496\", \"3856789012\")",
+          "type": "string"
+        }
+      },
+      "required": [
+        "job_id"
+      ],
+      "type": "object"
+    },
+    "name": "unsave_job",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "title": "Unsave Job"
   }
 ]

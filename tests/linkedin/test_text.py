@@ -98,6 +98,11 @@ class TestDetailCaptureText:
         assert pattern.search("Show more details")
         assert pattern.search("SHOW ALL 3 ITEMS")
         assert not pattern.search("See all 3 items")
+        # The company /people/ pager (issue #1077) matches its own label only.
+        people = DETAIL_CAPTURE_EN_US.people_pager_pattern
+        assert people.search("Show more results")
+        assert not people.search("Show all")
+        assert not people.search("Show more")
         assert (
             DETAIL_CAPTURE_EN_US.readiness_expression()
             == """() => {

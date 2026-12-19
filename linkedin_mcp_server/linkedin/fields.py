@@ -80,6 +80,7 @@ def _person_section_specs(
 
 def _company_section_specs(
     sections: dict[str, tuple[str, bool]] = COMPANY_SECTIONS,
+    max_scrolls: int | None = None,
 ) -> tuple[_SectionSpec, ...]:
     return tuple(
         _SectionSpec(
@@ -88,7 +89,8 @@ def _company_section_specs(
             CapturePlan(
                 CaptureMode.OVERLAY
                 if is_overlay
-                else _COMPANY_SECTION_MODES.get(name, CaptureMode.STANDARD)
+                else _COMPANY_SECTION_MODES.get(name, CaptureMode.STANDARD),
+                max_scrolls,
             ),
         )
         for name, (suffix, is_overlay) in sections.items()
