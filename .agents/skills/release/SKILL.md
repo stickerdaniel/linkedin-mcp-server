@@ -39,10 +39,10 @@ so the tag it moves to has to be a release where that works.
 
 `.github/mcp/server.json` is a different registry: the official one at
 `registry.modelcontextprotocol.io`, which is a service reached through
-`mcp-publisher` and has no PR flow. Use the explicit path for
-`mcp-publisher validate .github/mcp/server.json` or
-`mcp-publisher publish .github/mcp/server.json`. This server has never been listed there.
-Publishing is a maintainer decision rather than a release step, and it cannot
+`mcp-publisher` and has no PR flow. Each release publishes it through
+`.github/workflows/mcp-registry.yml`; dispatch that with a `version` for an
+older release. Validate locally with
+`mcp-publisher validate .github/mcp/server.json`. Publishing cannot
 succeed before a release that carries the `mcp-name` token in `README.md` and
 the `io.modelcontextprotocol.server.name` label in the `Dockerfile`: ownership
 is proved against the *published* PyPI description and image config, so the

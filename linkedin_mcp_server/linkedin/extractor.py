@@ -156,9 +156,12 @@ class LinkedInExtractor:
         self,
         company_name: str,
         keywords: str | None = None,
+        max_scrolls: int | None = None,
     ) -> dict[str, Any]:
         """List employees at a company from the people page."""
-        return await self._company.get_company_employees(company_name, keywords)
+        return await self._company.get_company_employees(
+            company_name, keywords, max_scrolls
+        )
 
     async def read_job(self, job_id: str) -> dict[str, Any]:
         """Read a single job posting."""

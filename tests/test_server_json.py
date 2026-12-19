@@ -8,9 +8,10 @@ updated by opening a PR there. The two are routinely confused, including once
 on the branch that added this file, so the distinction is written down rather
 than assumed.
 
-Nothing in the release publishes this file, so nothing in the release notices
-when it goes wrong either: it can sit in the repository for months naming
-something that was never released, and the first sign is a rejected publish.
+The release publishes this file after the tag and the Docker image exist, and
+a registry version cannot change once published. A wrong entry therefore
+surfaces as a failed ``mcp-registry`` job in the release run, after PyPI and
+Docker already carry the version.
 
 The registry's own checks are the reason most of these rules exist. Publishing
 proves that the publisher owns each package, and it proves it differently per
@@ -103,7 +104,7 @@ def test_description_fits_the_registry_limit(server: dict[str, Any]) -> None:
     """The schema caps ``description`` at 100 characters.
 
     A longer one is refused at publish time, which is the worst moment to find
-    out: the publish is the one step that is taken deliberately and rarely.
+    out: the publish runs after PyPI and Docker already carry the version.
     """
     assert len(server["description"]) <= 100
 
