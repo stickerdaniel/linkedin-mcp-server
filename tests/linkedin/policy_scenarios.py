@@ -1089,20 +1089,22 @@ async def _single_capture_facade_scenario(method: str) -> dict[str, Any]:
         "get_person_posts",
         "search_posts",
     }:
-        page.declare_locator("main", "main_region")
-        page.declare_derived("main_region", "first", "main_region.first")
-        page.script(
-            "main_region.first.bounding_box",
-            {"x": 0.0, "y": 0.0, "width": 1000.0, "height": 700.0},
-        )
         page.declare_locator("main button", "show_more")
         page.declare_derived(
             "show_more",
             "filter:^Show (more|all)\\b/re.IGNORECASE|re.UNICODE",
             "show_more.filtered",
         )
-        # 3 stale wheel rounds end deep scroll cleanly without hitting max_scrolls.
-        page.script("evaluate:wheel_load_text_length", 100, 100, 100, 100)
+        bottom = {
+            "length": 100,
+            "x": 500.0,
+            "y": 350.0,
+            "scrollTop": 0,
+            "scrollHeight": 700,
+            "clientHeight": 700,
+            "isContainer": False,
+        }
+        page.script("evaluate:deep_scroll_state", bottom, bottom, bottom, bottom)
         page.script("show_more.filtered.count", 0, 0, 0)
     if method == "get_company_employees":
         _script_absent_show_more(page)

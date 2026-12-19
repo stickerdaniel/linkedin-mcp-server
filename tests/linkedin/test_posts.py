@@ -39,6 +39,29 @@ def _search(page) -> PostSearch:
     )
 
 
+@pytest.mark.parametrize("method", ["search_posts", "get_person_posts"])
+@pytest.mark.parametrize(
+    ("tool_timeout", "expected_deadline"),
+    [(180.0, 190.0), (300.0, 190.0), (20.0, 117.0)],
+)
+async def test_post_reads_cap_the_capture_deadline(
+    mock_page, method, tool_timeout, expected_deadline
+):
+    search = _search(mock_page)
+    with (
+        patch.object(PageSession, "monotonic", return_value=100.0),
+        patch.object(
+            search._capture, "capture", return_value=extracted("Posts")
+        ) as capture,
+    ):
+        await getattr(search, method)("alice", tool_timeout=tool_timeout)
+
+    capture.assert_awaited_once()
+    capture_call = capture.await_args
+    assert capture_call is not None
+    assert capture_call.kwargs["plan"].deadline == expected_deadline
+
+
 def extracted(
     text: str,
     references: list[Reference] | None = None,

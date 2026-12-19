@@ -324,6 +324,64 @@ async def detect_rate_limit(page: Page) -> None:
         pass
 
 
+# Page text and URLs cannot identify which element around <main> scrolls.
+_FIND_MAIN_SCROLL_CONTAINER_JS = """
+    function clipToViewport(node) {
+        const rect = node.getBoundingClientRect();
+        return {
+            left: Math.max(rect.left, 0),
+            top: Math.max(rect.top, 0),
+            right: Math.min(rect.right, window.innerWidth),
+            bottom: Math.min(rect.bottom, window.innerHeight)
+        };
+    }
+
+    function isScrollable(node) {
+        const style = getComputedStyle(node);
+        if (style.visibility === 'hidden' || style.visibility === 'collapse') return false;
+        const overflow = style.overflowY;
+        return (overflow === 'auto' || overflow === 'scroll' || overflow === 'overlay') &&
+            node.scrollHeight > node.clientHeight + 1;
+    }
+
+    function findMainScrollContainer() {
+        const main = document.querySelector('main');
+        const {body, documentElement: root} = document;
+        for (let node = main; node && node !== body && node !== root;
+             node = node.parentElement) {
+            if (isScrollable(node)) return node;
+        }
+
+        const rootDoesNotScroll = root.scrollHeight <= window.innerHeight + 1 ||
+            getComputedStyle(root).overflowY === 'hidden';
+        if (rootDoesNotScroll && isScrollable(body) &&
+            body.clientHeight <= window.innerHeight + 1) return body;
+        if (!main || (!rootDoesNotScroll && getComputedStyle(body).overflowY !== 'hidden')) {
+            return null;
+        }
+
+        const minHeight = Math.min(200, window.innerHeight * 0.35);
+        const minWidth = Math.min(240, window.innerWidth * 0.35);
+        let best = null;
+        let bestArea = 0;
+        for (const node of main.querySelectorAll('*')) {
+            if (!isScrollable(node)) continue;
+            const {left, top, right, bottom} = clipToViewport(node);
+            const width = right - left;
+            const height = bottom - top;
+            if (width < minWidth || height < minHeight) continue;
+            const area = width * height;
+            if (!best || area > bestArea ||
+                (area === bestArea && node.scrollHeight > best.scrollHeight)) {
+                best = node;
+                bestArea = area;
+            }
+        }
+        return best;
+    }
+"""
+
+
 async def scroll_to_bottom(
     page: Page, pause_time: float = 1.0, max_scrolls: int = 10
 ) -> None:

@@ -1689,6 +1689,68 @@ class TestPostPermalinkCapture:
         assert "/feed/update/urn:li:ugcPost:7700000000000000000/" not in urls
         assert ops.count(("navigate", None)) == 2
 
+    async def test_ready_response_is_collected_while_other_bodies_stall(
+        self, mock_page
+    ):
+        listener = capture_module._PermalinkResponseListener(mock_page)
+        never_finishes = asyncio.Event()
+
+        async def blocked_body() -> bytes:
+            await never_finishes.wait()
+            return b""
+
+        listener.install()
+        try:
+            for _ in range(16):
+                slow = self._response(body=b"")
+                slow.body = AsyncMock(side_effect=blocked_body)
+                listener._handle_response(slow)
+            ready = self._response(body=b'{"urn":"urn:li:ugcPost:7505583248597512192"}')
+            listener._handle_response(ready)
+
+            await listener.drain_ready(timeout=0.1)
+
+            assert listener.snapshot_paths() == [
+                "/feed/update/urn:li:ugcPost:7505583248597512192/"
+            ]
+        finally:
+            listener.remove()
+            never_finishes.set()
+            await listener.drain()
+
+    async def test_timed_out_body_is_pruned_before_later_drains(
+        self, mock_page, monkeypatch
+    ):
+        listener = capture_module._PermalinkResponseListener(mock_page)
+        monkeypatch.setattr(listener, "_BODY_READ_TIMEOUT", 0.01)
+        never_finishes = asyncio.Event()
+        body_cancelled = asyncio.Event()
+
+        async def blocked_body() -> bytes:
+            try:
+                await never_finishes.wait()
+            except asyncio.CancelledError:
+                body_cancelled.set()
+                raise
+            return b""
+
+        response = self._response(body=b"")
+        response.body = AsyncMock(side_effect=blocked_body)
+        listener.install()
+        try:
+            listener._handle_response(response)
+
+            await listener.drain_ready(timeout=0.3)
+
+            assert body_cancelled.is_set()
+            assert listener._pending == []
+            for _ in range(2):
+                await asyncio.wait_for(listener.drain_ready(timeout=5.0), timeout=0.1)
+        finally:
+            listener.remove()
+            never_finishes.set()
+            await listener.drain()
+
     async def test_in_flight_reads_are_done_when_capture_returns(self, mock_page):
         _ops, listeners = self._page_with_listeners(mock_page, [])
         created: list[asyncio.Task[None]] = []
@@ -2790,8 +2852,8 @@ def _dated_post(date: str, *, slug: bool = False) -> str:
     return f"urn:li:activity:{post_id}"
 
 
-def _wheel_batches(page, lengths, batches: Iterable[Sequence[str]] = ()):
-    page.evaluate = AsyncMock(side_effect=lengths)
+def _wheel_batches(page, states, batches: Iterable[Sequence[str]] = ()):
+    page.evaluate = AsyncMock(side_effect=states)
     page.viewport_size = {"width": 1000, "height": 800}
     page.locator.return_value.bounding_box = AsyncMock(
         return_value={"x": 10, "y": 20, "width": 600, "height": 200}
@@ -2813,6 +2875,18 @@ def _wheel_batches(page, lengths, batches: Iterable[Sequence[str]] = ()):
 
     page.mouse = MagicMock(move=AsyncMock(), wheel=AsyncMock(side_effect=wheel))
     return _capture(page)
+
+
+def _scroll_state(scroll_top: int) -> dict[str, int | bool]:
+    return {
+        "length": 100,
+        "x": 310,
+        "y": 250,
+        "scrollTop": scroll_top,
+        "scrollHeight": 8500,
+        "clientHeight": 500,
+        "isContainer": True,
+    }
 
 
 class TestDeepScroll:
@@ -2993,6 +3067,48 @@ class TestDeepScroll:
         assert metadata["reason"] == "time_budget"
         assert metadata["scrolls_done"] == mock_page.mouse.wheel.await_count == 1
 
+    @pytest.mark.parametrize(
+        ("max_scrolls", "deadline", "scrolls_done"),
+        [(10, 111.5, 3), (1, 108.5, 1)],
+        ids=["third-stale-round", "final-allowed-round"],
+    )
+    async def test_expiry_during_round_keeps_captured_posts(
+        self, mock_page, monkeypatch, max_scrolls, deadline, scrolls_done
+    ):
+        capture = _wheel_batches(mock_page, [100] * (scrolls_done + 1))
+        now = 100.0
+
+        async def advance_clock(seconds):
+            nonlocal now
+            now += seconds
+
+        monkeypatch.setattr(PageSession, "monotonic", lambda self: now)
+        monkeypatch.setattr(PageSession, "delay", AsyncMock(side_effect=advance_clock))
+        listener = capture_module._PermalinkResponseListener(mock_page)
+        listener.install()
+        response = SimpleNamespace(
+            url="https://www.linkedin.com/in/ada/recent-activity/all/",
+            headers={"content-type": "text/html"},
+            body=AsyncMock(return_value=_dated_post("2025-01-01").encode()),
+        )
+        try:
+            for handler in mock_page.listeners["response"]:
+                handler(response)
+            metadata, error = await capture._deep_scroll(
+                CapturePlan(
+                    CaptureMode.DEEP_SCROLL, max_scrolls=max_scrolls, deadline=deadline
+                ),
+                listener,
+            )
+        finally:
+            listener.remove()
+            await listener.drain()
+
+        assert error is None
+        assert metadata["reason"] == "time_budget"
+        assert metadata["scrolls_done"] == scrolls_done
+        assert metadata["posts_found"] == 1
+
     async def test_tall_main_box_clips_wheel_target_into_viewport(self, mock_page):
         capture = _wheel_batches(mock_page, [100, 100, 100, 100])
         mock_page.viewport_size = {"width": 1000, "height": 700}
@@ -3004,8 +3120,207 @@ class TestDeepScroll:
 
         mock_page.mouse.move.assert_awaited_once_with(400.0, 350.0)
 
-    async def test_initial_payload_satisfying_max_posts_skips_wheeling(self, mock_page):
-        capture = _wheel_batches(mock_page, [100])
+    async def test_one_wheel_round_can_reach_the_bottom_of_tall_main(self, mock_page):
+        bottom = _scroll_state(8000)
+        capture = _wheel_batches(mock_page, [_scroll_state(0), bottom, bottom])
+
+        metadata, error = await capture._deep_scroll(
+            CapturePlan(CaptureMode.DEEP_SCROLL, max_scrolls=1), None
+        )
+
+        assert error is None
+        assert metadata["scrolls_done"] == mock_page.mouse.wheel.await_count == 1
+        wheel_call = mock_page.mouse.wheel.await_args
+        assert wheel_call is not None
+        delta_x, delta_y = wheel_call.args
+        assert delta_x == 0
+        assert delta_y >= 8500
+
+    async def test_recenters_mouse_on_round_after_show_more(self, mock_page):
+        capture = _wheel_batches(mock_page, [_scroll_state(8000)] * 3)
+        with patch.object(
+            capture, "_click_deep_scroll_more", side_effect=[True, False]
+        ) as click_more:
+            actions = MagicMock()
+            actions.attach_mock(mock_page.mouse, "mouse")
+            actions.attach_mock(click_more, "show_more")
+
+            await capture._deep_scroll(
+                CapturePlan(CaptureMode.DEEP_SCROLL, max_scrolls=2), None
+            )
+
+        assert actions.mock_calls == [
+            call.mouse.move(310, 250),
+            call.mouse.wheel(0, 2000),
+            call.show_more(deadline=None),
+            call.mouse.move(310, 250),
+            call.mouse.wheel(0, 2000),
+            call.show_more(deadline=None),
+        ]
+
+    async def test_clicks_footer_without_probing_earlier_post_buttons(self, mock_page):
+        card_buttons = [held_in(MagicMock()), held_in(MagicMock())]
+        footer = held_in(MagicMock())
+        matches = [*card_buttons, footer]
+        for candidate in matches:
+            candidate.is_visible = AsyncMock(return_value=True)
+            candidate.evaluate.side_effect = [mock_page.url, candidate is not footer]
+            candidate.scroll_into_view_if_needed = AsyncMock()
+            candidate.click = AsyncMock()
+        buttons = mock_page.locator.return_value.filter.return_value
+        buttons.count = AsyncMock(return_value=len(matches))
+        buttons.nth.side_effect = matches.__getitem__
+
+        assert await _capture(mock_page)._click_deep_scroll_more()
+
+        footer.click.assert_awaited_once()
+        for candidate in card_buttons:
+            candidate.is_visible.assert_not_awaited()
+            candidate.element_handle.assert_not_awaited()
+
+    @pytest.mark.parametrize(
+        "state",
+        [
+            None,
+            True,
+            "100",
+            [],
+            {"source": "root"},
+            {**_scroll_state(0), "length": None},
+            {**_scroll_state(0), "scrollTop": "bad"},
+            {**_scroll_state(0), "x": float("nan")},
+            {**_scroll_state(0), "y": False},
+        ],
+    )
+    async def test_invalid_initial_state_stops_before_wheeling(self, mock_page, state):
+        capture = _wheel_batches(mock_page, [state])
+
+        metadata, error = await self._run(capture, CapturePlan(CaptureMode.DEEP_SCROLL))
+
+        assert error is not None
+        assert error["error_type"] == "list_incomplete"
+        assert metadata["reason"] == "invalid_state"
+        assert metadata["scrolls_done"] == 0
+        mock_page.mouse.wheel.assert_not_awaited()
+
+    @pytest.mark.parametrize(
+        "state",
+        [
+            {"source": "root"},
+            None,
+            100,
+            {
+                key: value
+                for key, value in _scroll_state(0).items()
+                if key != "scrollTop"
+            },
+            {**_scroll_state(0), "scrollTop": None},
+            {**_scroll_state(0), "clientHeight": "bad"},
+            {**_scroll_state(0), "x": float("nan")},
+        ],
+    )
+    async def test_invalid_post_wheel_target_skips_advance(self, mock_page, state):
+        capture = _wheel_batches(
+            mock_page, [_scroll_state(0), state, _scroll_state(8000)]
+        )
+
+        metadata, error = await self._run(
+            capture, CapturePlan(CaptureMode.DEEP_SCROLL, max_scrolls=1)
+        )
+
+        assert error is None
+        assert metadata["scrolls_done"] == 1
+        programs = [args.args[0] for args in mock_page.evaluate.await_args_list]
+        assert len(programs) == 3
+        assert all("deepScrollState" in program for program in programs)
+
+    @pytest.mark.parametrize(
+        "state",
+        [
+            None,
+            {**_scroll_state(8000), "length": "bad"},
+            {
+                key: value
+                for key, value in _scroll_state(8000).items()
+                if key != "scrollHeight"
+            },
+            {**_scroll_state(8000), "scrollTop": float("inf")},
+            True,
+        ],
+    )
+    async def test_invalid_post_round_state_keeps_posts(self, mock_page, state):
+        date = "2020-01-01"
+        capture = _wheel_batches(
+            mock_page, [_scroll_state(8000), state], [(_dated_post(date),)]
+        )
+
+        metadata, error = await self._run(
+            capture, CapturePlan(CaptureMode.DEEP_SCROLL, max_posts=1)
+        )
+
+        assert error is not None
+        assert error["error_type"] == "list_incomplete"
+        assert metadata["reason"] == "invalid_state"
+        assert metadata["scrolls_done"] == 1
+        assert metadata["posts_found"] == 1
+        assert metadata["oldest_date"] == date
+
+    @pytest.mark.parametrize("after_wheel_top", [0, 2000])
+    async def test_advances_only_when_wheel_did_not_move_scroll_top(
+        self, mock_page, after_wheel_top
+    ):
+        after_wheel = _scroll_state(after_wheel_top)
+        bottom = _scroll_state(8000)
+        post_round = bottom if after_wheel_top == 0 else after_wheel
+        states = iter([_scroll_state(0), after_wheel, post_round])
+        advance = MagicMock(return_value=bottom)
+
+        def evaluate(program):
+            if "deepScrollAdvance" in program:
+                mock_page.mouse.wheel.assert_awaited_once()
+                return advance()
+            return next(states)
+
+        capture = _wheel_batches(mock_page, evaluate)
+        await capture._deep_scroll(
+            CapturePlan(CaptureMode.DEEP_SCROLL, max_scrolls=1), None
+        )
+
+        assert advance.call_count == (1 if after_wheel_top == 0 else 0)
+
+    async def test_staleness_starts_at_bottom_when_scroll_keeps_moving(self, mock_page):
+        positions = (0, 2000, 2000, 4000, 4000, 6000, 6000, 8000, 8000, 8000, 8000)
+        capture = _wheel_batches(mock_page, [_scroll_state(top) for top in positions])
+
+        metadata, error = await capture._deep_scroll(
+            CapturePlan(CaptureMode.DEEP_SCROLL), None
+        )
+
+        assert error is None
+        assert metadata["reason"] == "complete"
+        assert metadata["scrolls_done"] == mock_page.mouse.wheel.await_count == 6
+
+    @pytest.mark.parametrize(
+        ("state", "throttled", "reason"),
+        [
+            (100, False, "max_posts"),
+            (None, False, "invalid_state"),
+            (None, True, "rate_limited"),
+        ],
+    )
+    async def test_initial_payload_satisfying_max_posts_skips_wheeling(
+        self, mock_page, monkeypatch, state, throttled, reason
+    ):
+        capture = _wheel_batches(mock_page, [state])
+        if throttled:
+            monkeypatch.setattr(
+                capture_module,
+                "throttled_count",
+                lambda: mock_page.evaluate.await_count,
+            )
+            monkeypatch.setattr(
+                capture_module, "throttle_evidence", lambda: "HTTP 429."
+            )
         listener = capture_module._PermalinkResponseListener(
             mock_page, preserve_order=True
         )
@@ -3025,8 +3340,14 @@ class TestDeepScroll:
             listener.remove()
             await listener.drain()
 
-        assert error is None
-        assert metadata["reason"] == "max_posts"
+        if state is None:
+            assert error is not None
+            assert error["error_type"] == "list_incomplete"
+            if throttled:
+                assert "HTTP 429" in error["error_message"]
+        else:
+            assert error is None
+        assert metadata["reason"] == reason
         assert metadata["scrolls_done"] == 0
         assert metadata["posts_found"] == 1
         mock_page.mouse.wheel.assert_not_awaited()
@@ -3139,10 +3460,11 @@ class TestDeepScroll:
             "throttled": False,
         }
 
-    async def test_throttle_keeps_partial_results(self, mock_page, monkeypatch):
+    @pytest.mark.parametrize("state", [200, None])
+    async def test_throttle_keeps_partial_results(self, mock_page, monkeypatch, state):
         post = _dated_post("2020-01-01")
         batches = [(post, _dated_post("2020-02-01"))]
-        capture = _wheel_batches(mock_page, [100, 200], batches)
+        capture = _wheel_batches(mock_page, [100, state], batches)
         monkeypatch.setattr(
             capture_module, "throttled_count", lambda: mock_page.mouse.wheel.await_count
         )

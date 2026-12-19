@@ -12,6 +12,7 @@ from linkedin_mcp_server.linkedin.capture import (
     CaptureMode,
     CapturePlan,
     SectionCapture,
+    deep_scroll_budget,
 )
 from linkedin_mcp_server.linkedin.contracts import (
     RATE_LIMITED_SECTION_TEXT,
@@ -137,7 +138,7 @@ class PostSearch:
                 since_date=since,
                 until_date=until,
                 stop_on_since_date=bool(sort_by and sort_by.strip() == "date"),
-                deadline=self._session.monotonic() + tool_timeout * 0.85,
+                deadline=self._session.monotonic() + deep_scroll_budget(tool_timeout),
             ),
         )
 
@@ -210,7 +211,7 @@ class PostSearch:
                 since_date=since,
                 until_date=until,
                 stop_on_since_date=segment == "shares",
-                deadline=self._session.monotonic() + tool_timeout * 0.85,
+                deadline=self._session.monotonic() + deep_scroll_budget(tool_timeout),
             ),
         )
         return _post_result(url, "posts", extracted, until)

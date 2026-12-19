@@ -14,6 +14,7 @@ from linkedin_mcp_server.linkedin.capture import (
     CaptureMode,
     CapturePlan,
     SectionCapture,
+    deep_scroll_budget,
 )
 from linkedin_mcp_server.linkedin.contracts import (
     RATE_LIMITED_SECTION_TEXT,
@@ -227,7 +228,7 @@ class CompanyReader:
                 since_date=since,
                 until_date=until,
                 stop_on_since_date=True,
-                deadline=self._session.monotonic() + tool_timeout * 0.85,
+                deadline=self._session.monotonic() + deep_scroll_budget(tool_timeout),
             ),
         )
 

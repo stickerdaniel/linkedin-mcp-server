@@ -89,28 +89,8 @@
     {
       "call": "get_person_posts",
       "kind": "evaluate",
-      "operation": "wheel_load_text_length",
-      "program_digest": "095957826b5e"
-    },
-    {
-      "call": "get_person_posts",
-      "kind": "locator.create",
-      "locator": "main_region",
-      "parent": null,
-      "selector": "main"
-    },
-    {
-      "call": "get_person_posts",
-      "kind": "locator.derive",
-      "locator": "main_region.first",
-      "operation": "first",
-      "parent": "main_region"
-    },
-    {
-      "call": "get_person_posts",
-      "kind": "locator.bounding_box",
-      "locator": "main_region.first",
-      "timeout_ms": 2000
+      "operation": "deep_scroll_state",
+      "program_digest": "d9f476592c1f"
     },
     {
       "call": "get_person_posts",
@@ -152,8 +132,14 @@
     {
       "call": "get_person_posts",
       "kind": "evaluate",
-      "operation": "wheel_load_text_length",
-      "program_digest": "095957826b5e"
+      "operation": "deep_scroll_state",
+      "program_digest": "d9f476592c1f"
+    },
+    {
+      "call": "get_person_posts",
+      "kind": "mouse.move",
+      "x": 500.0,
+      "y": 350.0
     },
     {
       "call": "get_person_posts",
@@ -189,8 +175,14 @@
     {
       "call": "get_person_posts",
       "kind": "evaluate",
-      "operation": "wheel_load_text_length",
-      "program_digest": "095957826b5e"
+      "operation": "deep_scroll_state",
+      "program_digest": "d9f476592c1f"
+    },
+    {
+      "call": "get_person_posts",
+      "kind": "mouse.move",
+      "x": 500.0,
+      "y": 350.0
     },
     {
       "call": "get_person_posts",
@@ -226,8 +218,8 @@
     {
       "call": "get_person_posts",
       "kind": "evaluate",
-      "operation": "wheel_load_text_length",
-      "program_digest": "095957826b5e"
+      "operation": "deep_scroll_state",
+      "program_digest": "d9f476592c1f"
     },
     {
       "arg": {

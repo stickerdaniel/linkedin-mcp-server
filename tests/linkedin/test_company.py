@@ -802,8 +802,12 @@ class TestSearchCompanies:
 
 
 class TestGetCompanyPosts:
+    @pytest.mark.parametrize(
+        ("tool_timeout", "expected_deadline"),
+        [(180.0, 100.0), (300.0, 100.0), (20.0, 27.0)],
+    )
     async def test_date_bounds_control_capture_and_filter_dated_post_links(
-        self, mock_page
+        self, mock_page, tool_timeout, expected_deadline
     ):
         reader = _reader(mock_page)
         newer: Reference = {
@@ -842,7 +846,7 @@ class TestGetCompanyPosts:
                 max_posts=40,
                 since_date="2024-12-01",
                 until_date="2024-12-31",
-                tool_timeout=20.0,
+                tool_timeout=tool_timeout,
             )
 
         url = "https://www.linkedin.com/company/testco/posts/"
@@ -860,7 +864,7 @@ class TestGetCompanyPosts:
                 since_date="2024-12-01",
                 until_date="2024-12-31",
                 stop_on_since_date=True,
-                deadline=27.0,
+                deadline=expected_deadline,
             ),
         )
         assert result == {
