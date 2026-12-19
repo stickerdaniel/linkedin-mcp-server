@@ -1514,6 +1514,38 @@ class TestPostPermalinkCapture:
             await listener.drain()
         assert listener._pending == []
 
+    async def test_hung_body_times_out_and_is_pruned_on_collect(
+        self, mock_page, monkeypatch
+    ):
+        listener = capture_module._PermalinkResponseListener(mock_page)
+        monkeypatch.setattr(listener, "_BODY_READ_TIMEOUT", 0.05)
+        monkeypatch.setattr(listener, "_READ_DRAIN_TIMEOUT", 0.5)
+        listener.install()
+        never_finishes = asyncio.Event()
+        body_stopped = asyncio.Event()
+
+        async def blocked_body():
+            try:
+                await never_finishes.wait()
+            finally:
+                body_stopped.set()
+
+        blocked = self._response(body=b"")
+        blocked.body = blocked_body
+        ready = self._response(body=b'{"urn":"urn:li:ugcPost:7505583248597512192"}')
+        listener._handle_response(blocked)
+        listener._handle_response(ready)
+
+        try:
+            assert await listener.collect() == [
+                "/feed/update/urn:li:ugcPost:7505583248597512192/",
+            ]
+            assert body_stopped.is_set()
+            assert listener._pending == []
+        finally:
+            listener.remove()
+            await listener.drain()
+
     async def test_in_flight_reads_are_done_when_capture_returns(self, mock_page):
         _ops, listeners = self._page_with_listeners(mock_page, [])
         created: list[asyncio.Task[None]] = []
