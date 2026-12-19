@@ -68,7 +68,7 @@
       "operation": "main",
       "selector": "main",
       "state": "visible",
-      "timeout_ms": null
+      "timeout_ms": 30000
     },
     {
       "call": "search_people",
@@ -103,6 +103,11 @@
     }
   ],
   "result": {
+    "pagination": {
+      "next_page": 2,
+      "pages_fetched": 1,
+      "reason": "max_pages"
+    },
     "section_names": [
       "search_results"
     ],

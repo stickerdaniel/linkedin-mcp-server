@@ -74,7 +74,7 @@
     },
     {
       "name": "search_companies",
-      "description": "Search for companies on LinkedIn by keywords"
+      "description": "Search for companies on LinkedIn by keywords with optional company_size filter and multi-page pagination"
     },
     {
       "name": "get_company_employees",
@@ -122,7 +122,7 @@
     },
     {
       "name": "search_people",
-      "description": "Search for people on LinkedIn by keywords, location, connection degree (1st/2nd/3rd), current company, and mutual connections"
+      "description": "Search for people on LinkedIn by keywords, location, connection degree (1st/2nd/3rd), current or past company, and mutual connections, with multi-page pagination"
     },
     {
       "name": "get_inbox",

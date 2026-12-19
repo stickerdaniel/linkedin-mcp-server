@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import partial
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
@@ -10,13 +11,14 @@ import re
 
 from patchright.async_api import TimeoutError as PlaywrightTimeoutError
 
+from linkedin_mcp_server.config.schema import DEFAULT_TOOL_TIMEOUT_SECONDS
 from linkedin_mcp_server.core.destination import is_linkedin_landing
 from linkedin_mcp_server.core.exceptions import LinkedInOperationError
 from linkedin_mcp_server.error_diagnostics import build_issue_diagnostics
 from linkedin_mcp_server.linkedin.capture import (
     CaptureMode,
-    CapturePlan,
     SectionCapture,
+    walk_search_pages,
 )
 from linkedin_mcp_server.linkedin.contracts import (
     RATE_LIMITED_SECTION_TEXT,
@@ -482,76 +484,31 @@ class PersonReader:
     async def search_people(
         self,
         keywords: str,
-        location: str | None = None,
+        location: str | list[str] | None = None,
         network: list[str] | None = None,
-        current_company: str | None = None,
+        current_company: str | list[str] | None = None,
         connection_of: str | None = None,
+        past_company: str | list[str] | None = None,
+        page: int = 1,
+        max_pages: int = 1,
+        tool_timeout: float = DEFAULT_TOOL_TIMEOUT_SECONDS,
     ) -> dict[str, Any]:
-        """Search for people and extract the results page.
-
-        Args:
-            keywords: Free-text query ("software engineer", "recruiter at Google").
-            location: Optional location filter. LinkedIn's ``geoUrn`` facet
-                only filters on the numeric geo URN id (e.g. ``"103644278"``
-                for the United States); plain-text place names are accepted by
-                the URL but ignored by LinkedIn and return the unfiltered
-                result set, so they raise ``FilterValidationError`` here.
-            network: Optional connection-degree filter. Each element is one of
-                ``"F"`` (1st-degree), ``"S"`` (2nd-degree), ``"O"`` (3rd-degree
-                and beyond). Example: ``["F"]`` to only return 1st-degree
-                connections. Invalid tokens raise ``ValueError``. The container
-                shape is repaired at the MCP tool boundary, so the list arrives
-                here already normalized.
-            current_company: Optional current-employer filter. LinkedIn's
-                ``currentCompany`` facet only filters on the numeric company
-                URN id (e.g. ``"1115"`` for SAP); plain company names are
-                accepted by the URL but ignored by LinkedIn and return the
-                unfiltered result set. Look up a company's URN via
-                ``get_company_profile`` -- it is exposed under
-                ``references["about"]``.
-            connection_of: Optional profile id (``"ACoAAB..."``, as
-                ``get_person_profile`` returns it in ``profile_urn``). Limits
-                results to that member's connections; with ``network=["F"]``
-                that is the mutual connections. LinkedIn drops the facet
-                silently when the member is 3rd-degree or beyond, returning
-                the unfiltered network rather than an empty list.
-
-        Returns:
-            {url, sections: {name: text}}
-        """
-        # Builds before it navigates, and the builder refuses a filter
-        # LinkedIn would swallow, so an invalid token costs no page load.
-        url = build_people_search_url(
+        """Search for people and collect consecutive results pages."""
+        build_url = partial(
+            build_people_search_url,
             keywords,
-            location=location,
-            network=network,
-            current_company=current_company,
-            connection_of=connection_of,
+            location,
+            network,
+            current_company,
+            connection_of,
+            past_company,
         )
-        extracted = await self._capture.capture(
-            url,
-            section_name="search_results",
-            plan=CapturePlan(CaptureMode.SEARCH_RESULTS),
+        return await walk_search_pages(
+            self._session,
+            self._capture,
+            build_url,
+            reference_prefix="/in/",
+            page=page,
+            max_pages=max_pages,
+            tool_timeout=tool_timeout,
         )
-
-        sections: dict[str, str] = {}
-        references: dict[str, list[Reference]] = {}
-        section_errors: dict[str, dict[str, Any]] = {}
-        if extracted.text and extracted.text != RATE_LIMITED_SECTION_TEXT:
-            sections["search_results"] = extracted.text
-            if extracted.references:
-                references["search_results"] = extracted.references
-        elif extracted.text == RATE_LIMITED_SECTION_TEXT:
-            section_errors["search_results"] = rate_limited_section_error()
-        elif extracted.error:
-            section_errors["search_results"] = extracted.error
-
-        result: dict[str, Any] = {
-            "url": url,
-            "sections": sections,
-        }
-        if references:
-            result["references"] = references
-        if section_errors:
-            result["section_errors"] = section_errors
-        return result

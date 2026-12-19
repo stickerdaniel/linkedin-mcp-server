@@ -6,8 +6,10 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import asyncio
 import importlib.util
 
 import pytest
@@ -18,6 +20,7 @@ from linkedin_mcp_server.core.exceptions import (
     InvalidReferenceError,
     LinkedInOperationError,
     ProxyConnectionError,
+    RateLimitError,
 )
 from linkedin_mcp_server.linkedin import person as person_module
 from linkedin_mcp_server.linkedin import text as text_module
@@ -26,6 +29,7 @@ from linkedin_mcp_server.linkedin.content import PageContentReader
 from linkedin_mcp_server.linkedin.contracts import (
     RATE_LIMITED_SECTION_TEXT,
     ExtractedSection,
+    FilterValidationError,
     list_incomplete_section_error,
     unsettled_page_section_error,
 )
@@ -33,7 +37,7 @@ from linkedin_mcp_server.linkedin.link_metadata import Reference
 from linkedin_mcp_server.linkedin.navigation import PageNavigator
 from linkedin_mcp_server.linkedin.person import PersonReader
 from linkedin_mcp_server.linkedin.profile_page import ProfilePageReader
-from linkedin_mcp_server.linkedin.session import PageSession
+from linkedin_mcp_server.linkedin.session import NAV_DELAY, PageSession
 
 
 def _reader(page, *, message_target: Any = None) -> PersonReader:
@@ -1944,7 +1948,7 @@ class TestSearchPeople:
         ) as capture:
             result = await reader.search_people("python")
 
-        assert capture.call_args.kwargs["plan"].mode is CaptureMode.SEARCH_RESULTS
+        assert capture.call_args.args[2].mode is CaptureMode.SEARCH_RESULTS
         assert result["sections"] == {}
         assert "references" not in result
 
@@ -2044,20 +2048,554 @@ class TestSearchPeople:
 
     async def test_search_people_combines_all_filters(self, mock_page):
         reader = _reader(mock_page)
-        with patch.object(
-            reader._capture,
-            "capture",
-            new_callable=AsyncMock,
-            return_value=extracted("Jane Doe"),
-        ):
+
+        async def capture_page(url, _section, _plan):
+            mock_page.url = url
+            return extracted("Jane Doe")
+
+        with patch.object(reader._capture, "capture", side_effect=capture_page):
             result = await reader.search_people(
                 "engineer",
-                location="103644278",
+                location=["103644278", "101174742"],
                 network=["F"],
-                current_company="1115",
+                current_company=["1115", "1234"],
+                past_company=["5678", "9012"],
             )
 
-        assert "keywords=engineer" in result["url"]
-        assert "geoUrn=%5B%22103644278%22%5D" in result["url"]
-        assert "network=%5B%22F%22%5D" in result["url"]
-        assert "currentCompany=%5B%221115%22%5D" in result["url"]
+        assert parse_qs(urlsplit(result["url"]).query) == {
+            "keywords": ["engineer"],
+            "geoUrn": ['["103644278","101174742"]'],
+            "network": ['["F"]'],
+            "currentCompany": ['["1115","1234"]'],
+            "pastCompany": ['["5678","9012"]'],
+        }
+        assert result["pagination"] == {
+            "pages_fetched": 1,
+            "next_page": 2,
+            "reason": "max_pages",
+        }
+
+    @pytest.mark.parametrize(
+        ("criteria", "message"),
+        [({"past_company": ["42", "Name"]}, "past_company"), ({"page": 0}, "page")],
+    )
+    async def test_invalid_filters_and_pages_skip_capture(
+        self, mock_page, criteria, message
+    ):
+        reader = _reader(mock_page)
+        with patch.object(
+            reader._capture, "capture", new_callable=AsyncMock
+        ) as capture:
+            with pytest.raises(FilterValidationError, match=message):
+                await reader.search_people("engineer", **criteria)
+
+        capture.assert_not_awaited()
+
+    async def test_resumed_search_paces_pages_and_caps_combined_references(
+        self, mock_page
+    ):
+        reader = _reader(mock_page)
+        people: list[Reference] = [
+            {"kind": "person", "url": f"/in/person-{i}/"} for i in range(35)
+        ]
+        pages = iter(
+            [
+                extracted("Third page", people[:20]),
+                extracted("Fourth page", people[20:]),
+            ]
+        )
+
+        async def capture_page(url, _section, _plan):
+            mock_page.url = url
+            return next(pages)
+
+        with (
+            patch.object(
+                reader._capture, "capture", side_effect=capture_page
+            ) as capture,
+            patch.object(PageSession, "delay", new_callable=AsyncMock) as delay,
+            patch.object(PageSession, "monotonic", return_value=10.0),
+        ):
+            result = await reader.search_people(
+                "engineer", page=3, max_pages=2, tool_timeout=20.0
+            )
+
+        requests = capture.await_args_list
+        url = "https://www.linkedin.com/search/results/people/?keywords=engineer"
+        assert [request.args[0] for request in requests] == [
+            f"{url}&page=3",
+            f"{url}&page=4",
+        ]
+        assert [request.args[2].deadline for request in requests] == [27.0, 27.0]
+        delay.assert_awaited_once_with(NAV_DELAY)
+        assert result == {
+            "url": f"{url}&page=3",
+            "sections": {"search_results": "Third page\n\n---\n\nFourth page"},
+            "references": {"search_results": [*people[:15], *people[20:]]},
+            "pagination": {"pages_fetched": 2, "next_page": 5, "reason": "max_pages"},
+        }
+
+    async def test_dropped_facet_note_is_preserved_when_a_later_page_is_rate_limited(
+        self, mock_page
+    ):
+        reader = _reader(mock_page)
+        attempts = 0
+
+        async def capture_page(url, _section, _plan):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                mock_page.url = (
+                    "https://www.linkedin.com/search/results/people/?keywords=engineer"
+                )
+                return extracted(
+                    "First page", [{"kind": "person", "url": "/in/alice/"}]
+                )
+            return extracted(RATE_LIMITED_SECTION_TEXT)
+
+        with (
+            patch.object(reader._capture, "capture", side_effect=capture_page),
+            patch.object(PageSession, "delay", new_callable=AsyncMock),
+        ):
+            result = await reader.search_people(
+                "engineer", current_company="1115", max_pages=2
+            )
+
+        error = result["section_errors"]["search_results"]
+        assert error["error_type"] == "rate_limit"
+        assert error["resume_page"] == 2
+        assert "LinkedIn did not keep currentCompany (" in error["error_message"]
+        assert result["sections"] == {"search_results": "First page"}
+        assert "pagination" not in result
+
+    async def test_dropped_past_company_warns_and_keeps_pagination(self, mock_page):
+        reader = _reader(mock_page)
+        mock_page.url = (
+            "https://www.linkedin.com/search/results/people/"
+            "?keywords=engineer&network=%5B%22F%22%5D"
+        )
+        with patch.object(reader._capture, "capture", return_value=extracted("People")):
+            result = await reader.search_people(
+                "engineer", network=["F"], past_company=["1115"]
+            )
+
+        warning = result["section_errors"]["search_results"]
+        assert warning["error_type"] == "filters_dropped"
+        assert "LinkedIn did not keep pastCompany (" in warning["error_message"]
+        assert result["sections"]["search_results"] == "People"
+        assert result["pagination"]["reason"] == "max_pages"
+
+    @pytest.mark.parametrize("landed_page", ["", "&page=4"])
+    async def test_dropped_or_changed_page_preserves_earlier_people(
+        self, mock_page, landed_page
+    ):
+        reader = _reader(mock_page)
+        url = "https://www.linkedin.com/search/results/people/?keywords=engineer"
+        captures = iter([extracted("First page"), extracted("Wrong page")])
+
+        async def capture_page(requested_url, _section, _plan):
+            mock_page.url = f"{url}{landed_page}" if requested_url != url else url
+            return next(captures)
+
+        with (
+            patch.object(reader._capture, "capture", side_effect=capture_page),
+            patch.object(PageSession, "delay", new_callable=AsyncMock),
+        ):
+            result = await reader.search_people("engineer", max_pages=3)
+
+        assert result["sections"] == {"search_results": "First page"}
+        error = result["section_errors"]["search_results"]
+        assert error["error_type"] == "offset_dropped"
+        assert error["resume_page"] == 2
+        assert "resume from page=2" in error["error_message"]
+        assert "pagination" not in result
+
+    async def test_first_page_offset_drop_and_route_change_reject_results(
+        self, mock_page
+    ):
+        reader = _reader(mock_page)
+        mock_page.url = (
+            "https://www.linkedin.com/search/results/people/?keywords=engineer"
+        )
+        with patch.object(
+            reader._capture, "capture", return_value=extracted("Page 1 masquerading")
+        ):
+            result = await reader.search_people("engineer", page=5, max_pages=1)
+
+        assert result["sections"] == {}
+        assert (
+            result["section_errors"]["search_results"]["error_type"] == "offset_dropped"
+        )
+        assert result["section_errors"]["search_results"]["resume_page"] == 5
+        assert "pagination" not in result
+
+        mock_page.url = "https://www.linkedin.com/feed/"
+        with patch.object(
+            reader._capture, "capture", return_value=extracted("Home feed")
+        ):
+            redirected = await reader.search_people("engineer", page=1, max_pages=1)
+
+        assert redirected["sections"] == {}
+        assert (
+            redirected["section_errors"]["search_results"]["error_type"]
+            == "route_changed"
+        )
+        assert "pagination" not in redirected
+
+    async def test_page_two_facet_drop_and_raised_rate_limit_preserve_page_one(
+        self, mock_page
+    ):
+        reader = _reader(mock_page)
+        person1: Reference = {"kind": "person", "url": "/in/first/"}
+        person2: Reference = {"kind": "person", "url": "/in/second/"}
+        base = "https://www.linkedin.com/search/results/people/?keywords=engineer"
+
+        async def drop_facet_on_page_2(requested_url, _section, _plan):
+            if "page=2" in requested_url:
+                mock_page.url = f"{base}&page=2"
+                return extracted("Second page", [person2])
+            mock_page.url = requested_url
+            return extracted("First page", [person1])
+
+        with (
+            patch.object(reader._capture, "capture", side_effect=drop_facet_on_page_2),
+            patch.object(PageSession, "delay", new_callable=AsyncMock),
+        ):
+            warned = await reader.search_people(
+                "engineer", current_company=["1115"], max_pages=2
+            )
+
+        assert (
+            warned["section_errors"]["search_results"]["error_type"]
+            == "filters_dropped"
+        )
+        assert (
+            "currentCompany"
+            in warned["section_errors"]["search_results"]["error_message"]
+        )
+
+        async def raise_on_page_2(requested_url, _section, _plan):
+            if "page=2" in requested_url:
+                raise RateLimitError("throttled")
+            mock_page.url = requested_url
+            return extracted("First page", [person1])
+
+        with (
+            patch.object(reader._capture, "capture", side_effect=raise_on_page_2),
+            patch.object(PageSession, "delay", new_callable=AsyncMock),
+        ):
+            partial = await reader.search_people("engineer", max_pages=2)
+
+        assert partial["sections"] == {"search_results": "First page"}
+        assert partial["references"] == {"search_results": [person1]}
+        assert partial["section_errors"]["search_results"]["error_type"] == "rate_limit"
+        assert partial["section_errors"]["search_results"]["resume_page"] == 2
+        assert "pagination" not in partial
+
+    async def test_proxy_failure_preserves_earlier_pages_and_raises_on_first_page(
+        self, mock_page
+    ):
+        from linkedin_mcp_server.core.exceptions import ProxyConnectionError
+
+        reader = _reader(mock_page)
+        person1: Reference = {"kind": "person", "url": "/in/first/"}
+
+        async def fail_on_page_2(requested_url, _section, _plan):
+            if "page=2" in requested_url:
+                raise ProxyConnectionError("proxy tunnel refused")
+            mock_page.url = requested_url
+            return extracted("First page", [person1])
+
+        with (
+            patch.object(reader._capture, "capture", side_effect=fail_on_page_2),
+            patch.object(PageSession, "delay", new_callable=AsyncMock),
+        ):
+            partial = await reader.search_people("engineer", max_pages=2)
+
+        assert partial["sections"] == {"search_results": "First page"}
+        assert partial["references"] == {"search_results": [person1]}
+        assert partial["section_errors"]["search_results"] == {
+            "error_type": "ProxyConnectionError",
+            "error_message": "proxy tunnel refused",
+            "resume_page": 2,
+        }
+        assert "pagination" not in partial
+
+        with (
+            patch.object(
+                reader._capture,
+                "capture",
+                side_effect=ProxyConnectionError("proxy tunnel refused"),
+            ),
+            pytest.raises(ProxyConnectionError),
+        ):
+            await reader.search_people("engineer", max_pages=2)
+
+    async def test_page_100_omits_next_page_beyond_schema_bound(self, mock_page):
+        reader = _reader(mock_page)
+
+        async def capture_page(url, _section, _plan):
+            mock_page.url = url
+            return extracted("Last page", [{"kind": "person", "url": "/in/last/"}])
+
+        with patch.object(reader._capture, "capture", side_effect=capture_page):
+            result = await reader.search_people("engineer", page=100, max_pages=1)
+
+        assert result["pagination"] == {"pages_fetched": 1, "reason": "complete"}
+        assert "next_page" not in result["pagination"]
+
+    @pytest.mark.parametrize(
+        ("failure", "error_type"),
+        [
+            (extracted(RATE_LIMITED_SECTION_TEXT), "rate_limit"),
+            (
+                extracted(
+                    "",
+                    error={
+                        "error_type": "navigation_error",
+                        "error_message": "timeout",
+                    },
+                ),
+                "navigation_error",
+            ),
+            (
+                extracted(
+                    "Partial page 2",
+                    error={
+                        "error_type": "list_incomplete",
+                        "error_message": "partial error",
+                    },
+                ),
+                "list_incomplete",
+            ),
+        ],
+    )
+    async def test_failed_page_returns_people_and_resume_page(
+        self, mock_page, failure, error_type
+    ):
+        reader = _reader(mock_page)
+        person: Reference = {"kind": "person", "url": "/in/first/"}
+        responses = iter([extracted("First page", [person]), failure])
+
+        async def capture_page(url, _section, _plan):
+            mock_page.url = url
+            return next(responses)
+
+        with (
+            patch.object(
+                reader._capture,
+                "capture",
+                side_effect=capture_page,
+            ) as capture,
+            patch.object(PageSession, "delay", new_callable=AsyncMock),
+        ):
+            result = await reader.search_people("engineer", page=5, max_pages=3)
+
+        assert capture.await_count == 2
+        assert result["sections"] == {"search_results": "First page"}
+        assert result["references"] == {"search_results": [person]}
+        error = result["section_errors"]["search_results"]
+        assert error["error_type"] == error_type
+        assert error["resume_page"] == 6
+        if failure.error:
+            assert error == {**failure.error, "resume_page": 6}
+        assert "pagination" not in result
+
+    @pytest.mark.parametrize(
+        ("text", "person_refs", "reason"),
+        [
+            ("", [{"kind": "person", "url": "/in/second/"}], "complete"),
+            (
+                "Repeated person",
+                [{"kind": "person", "url": "/in/first/"}],
+                "no_new_ids",
+            ),
+            ("No matching entity links", [], "no_new_ids"),
+        ],
+    )
+    async def test_stops_on_empty_or_repeated_page(
+        self, mock_page, text, person_refs, reason
+    ):
+        reader = _reader(mock_page)
+        person: Reference = {"kind": "person", "url": "/in/first/"}
+        pages = iter(
+            [
+                extracted("First page", [person]),
+                extracted(text, person_refs),
+            ]
+        )
+
+        async def capture_page(url, _section, _plan):
+            mock_page.url = url
+            return next(pages)
+
+        with (
+            patch.object(
+                reader._capture, "capture", side_effect=capture_page
+            ) as capture,
+            patch.object(PageSession, "delay", new_callable=AsyncMock),
+        ):
+            result = await reader.search_people("engineer", max_pages=3)
+
+        assert capture.await_count == 2
+        assert result["sections"] == {"search_results": "First page"}
+        assert result["references"] == {"search_results": [person]}
+        assert result["pagination"] == {
+            "pages_fetched": 1,
+            "next_page": 2,
+            "reason": reason,
+        }
+
+    async def test_repeated_text_with_new_ids_continues_paging(self, mock_page):
+        reader = _reader(mock_page)
+        p1: Reference = {"kind": "person", "url": "/in/first/"}
+        p2: Reference = {"kind": "person", "url": "/in/second/"}
+        pages = iter([extracted("Same text", [p1]), extracted("Same text", [p2])])
+
+        async def capture_page(url, _section, _plan):
+            mock_page.url = url
+            return next(pages)
+
+        with (
+            patch.object(reader._capture, "capture", side_effect=capture_page),
+            patch.object(PageSession, "delay", new_callable=AsyncMock),
+        ):
+            result = await reader.search_people("engineer", max_pages=2)
+
+        assert result["pagination"] == {
+            "pages_fetched": 2,
+            "next_page": 3,
+            "reason": "max_pages",
+        }
+        assert result["references"] == {"search_results": [p1, p2]}
+
+    @pytest.mark.parametrize(
+        ("tool_timeout", "page_duration", "expected_deadline"),
+        [(180.0, 44.5, 100.0), (300.0, 44.5, 100.0), (20.0, 8.0, 27.0)],
+    )
+    async def test_budget_stops_before_pacing_for_another_page(
+        self, mock_page, tool_timeout, page_duration, expected_deadline
+    ):
+        reader = _reader(mock_page)
+        now = 10.0
+
+        async def capture_page(url, _section, _plan):
+            nonlocal now
+            now += page_duration
+            mock_page.url = url
+            return extracted("First page")
+
+        with (
+            patch.object(
+                reader._capture, "capture", side_effect=capture_page
+            ) as capture,
+            patch.object(PageSession, "delay", new_callable=AsyncMock) as delay,
+            patch.object(PageSession, "monotonic", side_effect=lambda: now),
+        ):
+            result = await reader.search_people(
+                "engineer", max_pages=2, tool_timeout=tool_timeout
+            )
+
+        capture.assert_awaited_once()
+        assert capture.await_args is not None
+        assert capture.await_args.args[2].deadline == expected_deadline
+        delay.assert_not_awaited()
+        assert result["sections"] == {"search_results": "First page"}
+        assert result["pagination"] == {
+            "pages_fetched": 1,
+            "next_page": 2,
+            "reason": "time_budget",
+        }
+
+    async def test_page_one_offset_drop_and_page_hundred_cap(self, mock_page):
+        reader = _reader(mock_page)
+        mock_page.url = (
+            "https://www.linkedin.com/search/results/people/?keywords=engineer&page=2"
+        )
+        with patch.object(reader._capture, "capture", return_value=extracted("Page 2")):
+            wrong = await reader.search_people("engineer", page=1, max_pages=1)
+
+        assert wrong["sections"] == {}
+        assert (
+            wrong["section_errors"]["search_results"]["error_type"] == "offset_dropped"
+        )
+        assert wrong["section_errors"]["search_results"]["resume_page"] == 1
+        assert "pagination" not in wrong
+
+        async def capture_hundred(url, _section, _plan):
+            mock_page.url = url
+            return extracted("Page 100")
+
+        with (
+            patch.object(
+                reader._capture, "capture", side_effect=capture_hundred
+            ) as capture,
+            patch.object(PageSession, "delay", new_callable=AsyncMock),
+        ):
+            capped = await reader.search_people("engineer", page=100, max_pages=2)
+
+        capture.assert_awaited_once()
+        assert capped["pagination"] == {"pages_fetched": 1, "reason": "complete"}
+
+    async def test_slow_later_page_returns_earlier_results_when_deadline_expires(
+        self, mock_page
+    ):
+        reader = _reader(mock_page)
+        nav_count = 0
+
+        async def navigate(url, *, deadline=None):
+            nonlocal nav_count
+            nav_count += 1
+            mock_page.url = url
+
+        async def wait_for_function(*args, **kwargs):
+            if nav_count >= 2:
+                await asyncio.sleep(5.0)
+
+        mock_page.wait_for_selector = AsyncMock()
+        mock_page.wait_for_function = AsyncMock(side_effect=wait_for_function)
+        mock_page.evaluate = AsyncMock(
+            return_value={
+                "source": "root",
+                "text": "First page",
+                "references": [
+                    {"href": "https://www.linkedin.com/in/first/", "text": "First"}
+                ],
+            }
+        )
+
+        with (
+            patch("linkedin_mcp_server.linkedin.capture.NAV_DELAY", 0.0),
+            patch.object(
+                reader._capture._navigator,
+                "_navigate_to_page",
+                side_effect=navigate,
+            ),
+            patch.object(PageSession, "delay", new_callable=AsyncMock),
+            patch(
+                "linkedin_mcp_server.linkedin.session.scroll_to_bottom",
+                new_callable=AsyncMock,
+            ),
+            patch(
+                "linkedin_mcp_server.linkedin.session.detect_rate_limit",
+                new_callable=AsyncMock,
+            ),
+            patch(
+                "linkedin_mcp_server.linkedin.session.handle_modal_close",
+                new_callable=AsyncMock,
+                return_value=False,
+            ),
+        ):
+            result = await reader.search_people(
+                "engineer", max_pages=2, tool_timeout=0.2
+            )
+
+        assert nav_count == 2
+        assert result["sections"] == {"search_results": "First page"}
+        assert result["references"]["search_results"][0]["url"] == "/in/first/"
+        assert "section_errors" not in result
+        assert result["pagination"] == {
+            "pages_fetched": 1,
+            "next_page": 2,
+            "reason": "time_budget",
+        }

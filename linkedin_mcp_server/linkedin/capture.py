@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Flag, auto
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse, urlsplit
 
+import json
 import logging
+import re
 
 import asyncio
 from typing import Any
@@ -16,13 +20,16 @@ import anyio.lowlevel
 from patchright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from linkedin_mcp_server.core.destination import (
+    LINKEDIN_HOST_PATTERN,
     is_another_site,
     linkedin_element,
     raise_if_off_linkedin,
 )
 from linkedin_mcp_server.core.exceptions import (
     LinkedInOperationError,
+    NetworkError,
     OffLinkedInLandingError,
+    RateLimitError,
 )
 from linkedin_mcp_server.core.throttle import throttle_evidence, throttled_count
 from linkedin_mcp_server.error_diagnostics import build_issue_diagnostics
@@ -31,6 +38,8 @@ from linkedin_mcp_server.linkedin.contracts import (
     list_incomplete_section_error,
     RATE_LIMITED_SECTION_TEXT,
     ExtractedSection,
+    FilterValidationError,
+    rate_limited_section_error,
     unsettled_page_section_error,
 )
 from linkedin_mcp_server.linkedin.feed_payload import (
@@ -38,9 +47,13 @@ from linkedin_mcp_server.linkedin.feed_payload import (
     is_permalink_payload_response,
     permalink_paths_from_payload,
 )
-from linkedin_mcp_server.linkedin.link_metadata import build_references
+from linkedin_mcp_server.linkedin.link_metadata import (
+    Reference,
+    build_references,
+    dedupe_references,
+)
 from linkedin_mcp_server.linkedin.navigation import PageNavigator
-from linkedin_mcp_server.linkedin.session import PageSession
+from linkedin_mcp_server.linkedin.session import NAV_DELAY, PageSession
 from linkedin_mcp_server.linkedin.text import (
     DETAIL_CAPTURE_EN_US,
     JOB_POSTING_EN_US,
@@ -100,6 +113,8 @@ class CapturePlan:
 
     mode: CaptureMode = CaptureMode.STANDARD
     max_scrolls: int | None = None
+    deadline: float | None = None
+    reference_cap: int | None = None
 
 
 def capture_plan_for_url(url: str, max_scrolls: int | None = None) -> CapturePlan:
@@ -369,41 +384,55 @@ class SectionCapture:
         if CaptureMode.SETTLE in plan.mode:
             tracker = _HydrationTracker(self._session.page)
             tracker.install()
+
+        async def _attempt() -> ExtractedSection:
+            result = await self._capture_once(
+                url, section_name, plan, listener, tracker
+            )
+            if result.text != RATE_LIMITED_SECTION_TEXT:
+                return result
+            if (
+                plan.deadline is not None
+                and self._session.monotonic() + RATE_LIMIT_RETRY_DELAY > plan.deadline
+            ):
+                return result
+
+            if CaptureMode.OVERLAY in plan.mode:
+                logger.info(
+                    "Retrying overlay %s after %.0fs backoff",
+                    url,
+                    RATE_LIMIT_RETRY_DELAY,
+                )
+            else:
+                logger.info(
+                    "Retrying %s after %.0fs backoff",
+                    url,
+                    RATE_LIMIT_RETRY_DELAY,
+                )
+            if listener is not None:
+                # The noise-only first attempt never collected, but the
+                # listener already stored whatever payloads arrived. Drop
+                # those paths, ignore first-document traffic during the
+                # backoff, then arm again before the retry navigates.
+                listener.remove()
+                await listener.discard_attempt()
+            await self._session.delay(RATE_LIMIT_RETRY_DELAY)
+            if listener is not None:
+                listener.install()
+            if tracker is not None:
+                tracker.reset()
+            return await self._capture_once(url, section_name, plan, listener, tracker)
+
         try:
             try:
-                result = await self._capture_once(
-                    url, section_name, plan, listener, tracker
-                )
-                if result.text != RATE_LIMITED_SECTION_TEXT:
-                    return result
-
-                if CaptureMode.OVERLAY in plan.mode:
-                    logger.info(
-                        "Retrying overlay %s after %.0fs backoff",
-                        url,
-                        RATE_LIMIT_RETRY_DELAY,
+                if plan.deadline is None:
+                    return await _attempt()
+                remaining = plan.deadline - self._session.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError(
+                        f"Capture deadline exceeded before reading {url}"
                     )
-                else:
-                    logger.info(
-                        "Retrying %s after %.0fs backoff",
-                        url,
-                        RATE_LIMIT_RETRY_DELAY,
-                    )
-                if listener is not None:
-                    # The noise-only first attempt never collected, but the
-                    # listener already stored whatever payloads arrived. Drop
-                    # those paths, ignore first-document traffic during the
-                    # backoff, then arm again before the retry navigates.
-                    listener.remove()
-                    await listener.discard_attempt()
-                await self._session.delay(RATE_LIMIT_RETRY_DELAY)
-                if listener is not None:
-                    listener.install()
-                if tracker is not None:
-                    tracker.reset()
-                return await self._capture_once(
-                    url, section_name, plan, listener, tracker
-                )
+                return await asyncio.wait_for(_attempt(), timeout=remaining)
 
             except LinkedInOperationError:
                 raise
@@ -418,6 +447,14 @@ class SectionCapture:
                     },
                 )
             except Exception as e:
+                if plan.deadline is not None and (
+                    isinstance(e, TimeoutError)
+                    or (
+                        isinstance(e, PlaywrightTimeoutError)
+                        and self._session.monotonic() >= plan.deadline
+                    )
+                ):
+                    raise TimeoutError(f"Capture deadline exceeded on {url}") from e
                 # A redirect landing mid-read destroys the context under
                 # whichever read was running, and that read's error would be
                 # recorded instead of where the page went.
@@ -458,7 +495,10 @@ class SectionCapture:
         hydration: _HydrationTracker | None = None,
     ) -> ExtractedSection:
         """Single attempt to navigate and capture a section."""
-        await self._navigator._navigate_to_page(url)
+        if plan.deadline is None:
+            await self._navigator._navigate_to_page(url)
+        else:
+            await self._navigator._navigate_to_page(url, deadline=plan.deadline)
         if CaptureMode.OVERLAY in plan.mode:
             return await self._extract_overlay_content(url, section_name)
         return await self._extract_loaded_section(
@@ -515,10 +555,24 @@ class SectionCapture:
         hydration: _HydrationTracker | None = None,
     ) -> ExtractedSection:
         """Run an explicit post-navigation extraction plan on the current page."""
+
+        def _wait_timeout_ms(default_ms: int) -> int:
+            if plan.deadline is None:
+                return default_ms
+            left = plan.deadline - self._session.monotonic()
+            if left <= 0:
+                raise TimeoutError(f"Capture deadline exceeded while reading {url}")
+            return max(1, min(default_ms, int(left * 1000)))
+
         await self._session.check_rate_limit()
 
         try:
-            await self._session.page.wait_for_selector("main")
+            if plan.deadline is None:
+                await self._session.page.wait_for_selector("main")
+            else:
+                await self._session.page.wait_for_selector(
+                    "main", timeout=_wait_timeout_ms(30000)
+                )
         except PlaywrightTimeoutError:
             logger.debug("No <main> element found on %s", url)
 
@@ -536,7 +590,7 @@ class SectionCapture:
                         if (!main) return false;
                         return main.innerText.length > 200;
                     }""",
-                    timeout=10000,
+                    timeout=_wait_timeout_ms(10000),
                 )
             except PlaywrightTimeoutError:
                 logger.debug("Activity feed content did not appear on %s", url)
@@ -549,7 +603,7 @@ class SectionCapture:
                         if (!main) return false;
                         return main.innerText.length > 100;
                     }""",
-                    timeout=10000,
+                    timeout=_wait_timeout_ms(10000),
                 )
             except PlaywrightTimeoutError:
                 logger.debug("Search results content did not appear on %s", url)
@@ -646,6 +700,9 @@ class SectionCapture:
             except PlaywrightTimeoutError:
                 logger.debug("Job description did not appear on %s", url)
 
+        if plan.deadline is not None and self._session.monotonic() >= plan.deadline:
+            raise TimeoutError(f"Capture deadline exceeded before scrolling {url}")
+
         if CaptureMode.ACTIVITY in plan.mode:
             scrolls = plan.max_scrolls if plan.max_scrolls is not None else 10
             await self._session.scroll_body(pause_time=1.0, max_scrolls=scrolls)
@@ -670,7 +727,9 @@ class SectionCapture:
             )
             return ExtractedSection(text=RATE_LIMITED_SECTION_TEXT, references=[])
         cleaned = filter_linkedin_noise_lines(truncated)
-        references = build_references(raw_result["references"], section_name)
+        references = build_references(
+            raw_result["references"], section_name, cap=plan.reference_cap
+        )
         if permalink_capture is not None:
             captured = await permalink_capture.collect()
             references = append_permalink_references(
@@ -843,3 +902,256 @@ class SectionCapture:
             text=cleaned,
             references=build_references(raw_result["references"], section_name),
         )
+
+
+def _facet_retained(landed_values: list[str], requested_raw: str) -> bool:
+    if len(landed_values) != 1:
+        return False
+    try:
+        landed_parsed = json.loads(landed_values[0])
+        requested_parsed = json.loads(requested_raw)
+    except ValueError:
+        return landed_values[0] == requested_raw
+    if isinstance(landed_parsed, list) and isinstance(requested_parsed, list):
+        return Counter(
+            json.dumps(item, sort_keys=True) for item in landed_parsed
+        ) == Counter(json.dumps(item, sort_keys=True) for item in requested_parsed)
+    return landed_parsed == requested_parsed
+
+
+# Standard MCP clients time out after about 120 seconds. Limit multi-page
+# people and company searches to 90 seconds so they can return collected pages
+# with next_page before the client times out, even with a longer server timeout.
+_SEARCH_PAGES_MAX_BUDGET = 90.0
+
+
+async def walk_search_pages(
+    session: PageSession,
+    capture: SectionCapture,
+    build_url: Callable[[int], str],
+    *,
+    reference_prefix: str,
+    page: int,
+    max_pages: int,
+    tool_timeout: float,
+) -> dict[str, Any]:
+    """Collect numbered LinkedIn people or company search pages."""
+    if not 1 <= max_pages <= 10:
+        raise FilterValidationError(
+            f"max_pages must be between 1 and 10, got {max_pages!r}."
+        )
+
+    url = build_url(page)
+    requested = urlsplit(url)
+    requested_path = requested.path.rstrip("/")
+    requested_query = parse_qs(requested.query, keep_blank_values=True)
+    requested_keywords = requested_query.get("keywords", [""])[0]
+    requested_facets = {
+        key: values[0]
+        for key, values in requested_query.items()
+        if key not in {"keywords", "page"} and values
+    }
+
+    started = session.monotonic()
+    budget = min(tool_timeout * 0.85, _SEARCH_PAGES_MAX_BUDGET)
+    plan = CapturePlan(
+        CaptureMode.SEARCH_RESULTS, deadline=started + budget, reference_cap=50
+    )
+    slowest_page = 0.0
+    page_texts: list[str] = []
+    all_refs: list[Reference] = []
+    seen_urls: set[str] = set()
+    stop_reason: str | None = None
+    section_error: dict[str, Any] | None = None
+    dropped_facets: set[str] = set()
+    dropped_landed_url: str | None = None
+
+    for page_idx in range(max_pages):
+        current_page = page + page_idx
+        if current_page > 100:
+            stop_reason = "complete"
+            break
+        if page_idx > 0:
+            elapsed = session.monotonic() - started
+            if elapsed + NAV_DELAY + slowest_page > budget:
+                stop_reason = "time_budget"
+                break
+            await session.delay(NAV_DELAY)
+
+        page_url = build_url(current_page) if page_idx > 0 else url
+        page_started = session.monotonic()
+        remaining = (started + budget) - page_started
+        try:
+            if remaining <= 0:
+                raise TimeoutError(
+                    f"Search page {current_page} exceeded the {budget:.1f}s time budget."
+                )
+            extracted = await asyncio.wait_for(
+                capture.capture(page_url, "search_results", plan),
+                timeout=remaining,
+            )
+        except TimeoutError as exc:
+            if page_texts:
+                stop_reason = "time_budget"
+                break
+            section_error = build_issue_diagnostics(
+                exc,
+                context="extract_page",
+                target_url=page_url,
+                section_name="search_results",
+            )
+            if current_page > 1:
+                section_error = {**section_error, "resume_page": current_page}
+            break
+        except RateLimitError:
+            if not page_texts:
+                raise
+            section_error = {
+                **rate_limited_section_error(),
+                "resume_page": current_page,
+            }
+            break
+        except NetworkError as exc:
+            if not page_texts:
+                raise
+            section_error = {
+                "error_type": type(exc).__name__,
+                "error_message": str(exc),
+                "resume_page": current_page,
+            }
+            break
+        slowest_page = max(slowest_page, session.monotonic() - page_started)
+
+        if extracted.text == RATE_LIMITED_SECTION_TEXT:
+            section_error = {
+                **rate_limited_section_error(),
+                "resume_page": current_page,
+            }
+            break
+        if extracted.error:
+            section_error = extracted.error
+            if page_texts or current_page > 1:
+                section_error = {**section_error, "resume_page": current_page}
+            break
+
+        landed = session.page.url
+        if isinstance(landed, str) and landed.startswith(("http://", "https://")):
+            parsed = urlsplit(landed)
+            host = (parsed.hostname or "").removesuffix(".")
+            landed_query = parse_qs(parsed.query, keep_blank_values=True)
+            if (
+                not re.fullmatch(LINKEDIN_HOST_PATTERN, host)
+                or parsed.path.rstrip("/") != requested_path
+            ):
+                section_error = {
+                    "error_type": "route_changed",
+                    "error_message": (
+                        f"LinkedIn redirected search page {current_page} away from "
+                        f"{requested_path} (landed on {landed}); resume from "
+                        f"page={current_page}."
+                    ),
+                    "resume_page": current_page,
+                }
+                break
+            landed_keywords = landed_query.get("keywords", [""])[0]
+            if "keywords" in requested_query and landed_keywords != requested_keywords:
+                section_error = {
+                    "error_type": "keywords_lost",
+                    "error_message": (
+                        f"LinkedIn did not keep keywords={requested_keywords!r} "
+                        f"(landed on {landed}); resume from page={current_page}."
+                    ),
+                    "resume_page": current_page,
+                }
+                break
+            landed_page = landed_query.get("page", ["1"])[0]
+            if landed_page != str(current_page):
+                section_error = {
+                    "error_type": "offset_dropped",
+                    "error_message": (
+                        f"LinkedIn did not keep page={current_page} "
+                        f"(landed on {landed}); resume from page={current_page}."
+                    ),
+                    "resume_page": current_page,
+                }
+                break
+            page_dropped = [
+                key
+                for key, expected_raw in requested_facets.items()
+                if not _facet_retained(landed_query.get(key, []), expected_raw)
+            ]
+            if page_dropped:
+                dropped_facets.update(page_dropped)
+                dropped_landed_url = landed
+
+        if not extracted.text:
+            stop_reason = "complete"
+            break
+
+        result_urls = {
+            ref["url"]
+            for ref in extracted.references
+            if ref["url"].startswith(reference_prefix)
+        }
+        if page_texts:
+            if result_urls:
+                if result_urls <= seen_urls:
+                    stop_reason = "no_new_ids"
+                    break
+            elif seen_urls or extracted.text == page_texts[-1]:
+                stop_reason = "no_new_ids"
+                break
+
+        page_texts.append(extracted.text)
+        all_refs.extend(extracted.references[:15])
+        seen_urls.update(result_urls)
+    else:
+        stop_reason = "max_pages"
+
+    pages_fetched = len(page_texts)
+    result: dict[str, Any] = {
+        "url": url,
+        "sections": {"search_results": "\n\n---\n\n".join(page_texts)}
+        if page_texts
+        else {},
+    }
+    if all_refs:
+        result["references"] = {
+            "search_results": dedupe_references(
+                all_refs, cap=15 * max(1, pages_fetched)
+            )
+        }
+    filters_warning: dict[str, Any] | None = None
+    if dropped_facets:
+        filters_warning = {
+            "error_type": "filters_dropped",
+            "error_message": (
+                f"LinkedIn did not keep {', '.join(sorted(dropped_facets))} "
+                f"(landed on {dropped_landed_url})."
+            ),
+        }
+    if section_error is not None and filters_warning is not None:
+        error = {
+            **section_error,
+            "error_message": (
+                f"{section_error['error_message']} {filters_warning['error_message']}"
+            ),
+        }
+    else:
+        error = section_error or filters_warning
+    if error:
+        result["section_errors"] = {"search_results": error}
+    if stop_reason is not None and pages_fetched:
+        next_page = page + pages_fetched
+        pagination: dict[str, Any] = {
+            "pages_fetched": pages_fetched,
+            "reason": (
+                "complete"
+                if next_page > 100 and stop_reason == "max_pages"
+                else stop_reason
+            ),
+        }
+        if next_page <= 100:
+            pagination["next_page"] = next_page
+        result["pagination"] = pagination
+    return result
