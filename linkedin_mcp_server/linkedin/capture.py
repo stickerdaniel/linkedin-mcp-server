@@ -8,6 +8,7 @@ from urllib.parse import parse_qs, urlparse, urlsplit
 
 import logging
 import math
+import time
 
 import asyncio
 from typing import Any
@@ -37,10 +38,13 @@ from linkedin_mcp_server.linkedin.contracts import (
 )
 from linkedin_mcp_server.linkedin.feed_payload import (
     append_permalink_references,
+    canonical_post_id,
     decode_post_urn_timestamp,
     extract_post_urn_id,
     is_permalink_payload_response,
+    merge_post_id_aliases,
     permalink_paths_from_payload,
+    post_id_aliases_from_payload,
     post_reference_stats,
 )
 from linkedin_mcp_server.linkedin.link_metadata import build_references
@@ -51,6 +55,7 @@ from linkedin_mcp_server.linkedin.text import (
     JOB_POSTING_EN_US,
     DetailCaptureTextTable,
     JobPostingTextTable,
+    detail_capture_text_for_language,
     filter_linkedin_noise_lines,
     truncate_linkedin_noise,
 )
@@ -329,7 +334,10 @@ class _PermalinkResponseListener:
     carries the first batch of permalinks.
     """
 
-    _BODY_READ_TIMEOUT = 5.0
+    # Stop waiting on a slow body read inside mid-scroll drains after 5 seconds
+    # so later rounds do not stall, while keeping the task alive until capture
+    # ends so slow valid downloads still deliver their post links.
+    _SLOW_READ_WAIT_CAP = 5.0
     _READ_DRAIN_TIMEOUT = 2.0
     _CANCEL_DRAIN_TIMEOUT = 1.0
 
@@ -337,7 +345,9 @@ class _PermalinkResponseListener:
         self._page = page
         self._urls: list[str] = []
         self._seen: set[str] = set()
+        self._post_id_aliases: dict[int, int] = {}
         self._pending: list[asyncio.Task[None]] = []
+        self._pending_started: dict[asyncio.Task[None], float] = {}
         self._armed = False
         self._preserve_order = preserve_order
 
@@ -371,37 +381,56 @@ class _PermalinkResponseListener:
 
         async def _read() -> None:
             try:
-                body = await asyncio.wait_for(
-                    response.body(), timeout=self._BODY_READ_TIMEOUT
-                )
+                body = await response.body()
             except Exception:
                 return
             if not body:
                 return
+            text = body.decode("utf-8", errors="replace")
+            del body
+            merge_post_id_aliases(
+                self._post_id_aliases, post_id_aliases_from_payload(text)
+            )
             paths = permalink_paths_from_payload(
-                body.decode("utf-8", errors="replace"),
+                text,
                 preserve_order=self._preserve_order,
             )
-            del body
             for path in paths:
                 if path not in self._seen:
                     self._seen.add(path)
                     self._urls.append(path)
 
-        self._pending.append(asyncio.create_task(_read()))
+        task = asyncio.create_task(_read())
+        self._pending.append(task)
+        self._pending_started[task] = time.monotonic()
 
     def _prune_pending(self) -> None:
         for task in self._pending:
-            if task.done() and not task.cancelled():
-                task.exception()
+            if task.done():
+                if not task.cancelled():
+                    task.exception()
+                self._pending_started.pop(task, None)
         self._pending = [task for task in self._pending if not task.done()]
 
-    async def drain_ready(self, timeout: float = 1.0) -> None:
+    async def drain_ready(
+        self, timeout: float = 1.0, *, include_slow: bool = False
+    ) -> None:
         """Give current reads time to finish and release completed tasks."""
         self._prune_pending()
-        if self._pending:
+        if not self._pending:
+            return
+        if include_slow:
+            targets = list(self._pending)
+        else:
+            now = time.monotonic()
+            targets = [
+                task
+                for task in self._pending
+                if now - self._pending_started.get(task, now) < self._SLOW_READ_WAIT_CAP
+            ]
+        if targets:
             try:
-                await asyncio.wait(self._pending, timeout=timeout)
+                await asyncio.wait(targets, timeout=timeout)
             finally:
                 self._prune_pending()
 
@@ -413,9 +442,13 @@ class _PermalinkResponseListener:
         """Return the paths captured so far in first-seen order."""
         return list(self._urls)
 
+    def post_id_aliases(self) -> dict[int, int]:
+        """Return paired post-ID aliases discovered across captured payloads."""
+        return dict(self._post_id_aliases)
+
     async def collect(self) -> list[str]:
         """Await in-flight response reads, then snapshot the captured paths."""
-        await self.drain_ready(timeout=self._READ_DRAIN_TIMEOUT)
+        await self.drain_ready(timeout=self._READ_DRAIN_TIMEOUT, include_slow=True)
         return self.snapshot_paths()
 
     async def discard_attempt(self) -> None:
@@ -424,6 +457,8 @@ class _PermalinkResponseListener:
         await self.drain()
         self._urls.clear()
         self._seen.clear()
+        self._post_id_aliases.clear()
+        self._pending_started.clear()
 
     async def drain(self) -> None:
         """Bounded teardown for fire-and-forget response listener tasks.
@@ -459,6 +494,9 @@ class _PermalinkResponseListener:
                         )
             await anyio.lowlevel.checkpoint()
         self._pending = [task for task in pending if not task.done()]
+        for task in pending:
+            if task.done():
+                self._pending_started.pop(task, None)
 
 
 class SectionCapture:
@@ -830,8 +868,10 @@ class SectionCapture:
             apply_cap=plan.until_date is None or permalink_capture is None,
             cap=plan.reference_cap,
         )
+        post_id_aliases: dict[int, int] | None = None
         if permalink_capture is not None:
             captured = await permalink_capture.collect()
+            post_id_aliases = permalink_capture.post_id_aliases()
             references = append_permalink_references(
                 references,
                 captured,
@@ -839,6 +879,7 @@ class SectionCapture:
                 cap=plan.permalink_cap,
                 include_published_at=plan.include_published_at,
                 dedupe_by_urn=plan.include_published_at,
+                post_id_aliases=post_id_aliases,
                 until_date=plan.until_date,
                 dom_cap=(
                     plan.reference_cap
@@ -851,7 +892,9 @@ class SectionCapture:
                 ),
             )
         if deep_metadata is not None:
-            deep_metadata.update(post_reference_stats(references))
+            deep_metadata.update(
+                post_reference_stats(references, post_id_aliases=post_id_aliases)
+            )
         error = deep_error or wheel_error or pager_error
         if error is None and not settled:
             error = unsettled_page_section_error(_SETTLE_CAP)
@@ -902,15 +945,20 @@ class SectionCapture:
         post_ids: set[int | str] = set()
         eligible_post_ids: set[int | str] = set()
         dates: list[str] = []
-        paths_checked = 0
 
         def remember_posts() -> None:
-            nonlocal paths_checked
             if permalink_capture is None:
                 return
             paths = permalink_capture.snapshot_paths()
-            for path in paths[paths_checked:]:
-                post_id = extract_post_urn_id(path) or path
+            aliases = permalink_capture.post_id_aliases()
+            post_ids.clear()
+            eligible_post_ids.clear()
+            dates.clear()
+            for path in paths:
+                raw_id = extract_post_urn_id(path)
+                post_id: int | str = (
+                    canonical_post_id(raw_id, aliases) if raw_id is not None else path
+                )
                 if post_id not in post_ids:
                     post_ids.add(post_id)
                     published = decode_post_urn_timestamp(path)
@@ -923,7 +971,6 @@ class SectionCapture:
                         or date_str <= plan.until_date
                     ):
                         eligible_post_ids.add(post_id)
-            paths_checked = len(paths)
 
         def remaining_scroll_budget() -> float | None:
             if plan.deadline is None:
@@ -937,8 +984,7 @@ class SectionCapture:
             if plan.max_scrolls is not None
             else _DEEP_SCROLL_DEFAULT_ROUNDS
         )
-        dates_checked = 2  # The first two dated posts may be pinned or featured.
-        stale = older_streak = scrolls_done = 0
+        stale = scrolls_done = 0
         reason = "max_scrolls"
         error = None
 
@@ -953,14 +999,14 @@ class SectionCapture:
             can_stop_on_since_date = any("date_posted" in v for v in sort_values)
 
         def check_since_date() -> bool:
-            nonlocal older_streak, dates_checked
             if plan.since_date is None or not can_stop_on_since_date:
                 return False
-            for date in dates[dates_checked:]:
-                older_streak = older_streak + 1 if date < plan.since_date else 0
-                if older_streak == 3:
+            # The first two dated posts may be pinned or featured.
+            streak = 0
+            for date in dates[2:]:
+                streak = streak + 1 if date < plan.since_date else 0
+                if streak == 3:
                     return True
-            dates_checked = max(dates_checked, len(dates))
             return False
 
         # Inspect initial document payloads before wheeling or clicking.
@@ -1075,7 +1121,7 @@ class SectionCapture:
                 )
                 break
 
-            if count > paths_checked:
+            if permalink_capture is not None:
                 remember_posts()
             if parsed_next is None:
                 reason = "invalid_state"
@@ -1128,8 +1174,30 @@ class SectionCapture:
         """Look for a visible list expansion button from the bottom of the list."""
         page = self._session.page
         raise_if_off_linkedin(page.url)
+        try:
+            lang = await self._session.run_on_linkedin(
+                "() => document.documentElement.lang || ''"
+            )
+        except OffLinkedInLandingError:
+            raise
+        except Exception:
+            return False
+        if not isinstance(lang, str):
+            return False
+        normalized = lang.strip().lower()
+        if not normalized:
+            return False
+        detail_text = (
+            self._detail_text
+            if any(
+                code.lower() == normalized for code in self._detail_text.page_languages
+            )
+            else detail_capture_text_for_language(normalized)
+        )
+        if detail_text is None:
+            return False
         buttons = page.locator("main button").filter(
-            has_text=self._detail_text.expansion_button_pattern
+            has_text=detail_text.expansion_button_pattern
         )
 
         def step_timeout_ms() -> int | None:

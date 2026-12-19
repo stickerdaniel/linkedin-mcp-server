@@ -423,7 +423,7 @@ async def test_deep_scroll_advances_document_when_scrollable_main_is_offscreen(
     assert (await main_text(dom_page)).count("Offscreen batch") == 3
 
 
-def deep_scroll_expansion_page(*, include_list_button: bool) -> str:
+def deep_scroll_expansion_page(*, include_list_button: bool, lang: str = "en") -> str:
     list_button = (
         '<button id="list-more" onclick="this.dataset.clicks = '
         'String(Number(this.dataset.clicks || 0) + 1)">Show more</button>'
@@ -431,7 +431,7 @@ def deep_scroll_expansion_page(*, include_list_button: bool) -> str:
         else ""
     )
     return f"""<!DOCTYPE html>
-<html lang="en">
+<html lang="{lang}">
   <head><meta charset="utf-8"><title>Activity | LinkedIn</title></head>
   <body>
     <main>
@@ -483,3 +483,19 @@ class TestDeepScrollMoreInABrowser:
             })"""
         )
         assert clicks == {"article": 0, "listitem": 0}
+
+    async def test_skips_expansion_button_when_page_language_is_unsupported(
+        self, dom_page
+    ):
+        await serve(
+            dom_page, deep_scroll_expansion_page(include_list_button=True, lang="de")
+        )
+        await dom_page.goto(SKILLS_URL)
+
+        clicked = await capture(dom_page)._click_deep_scroll_more()
+
+        assert clicked is False
+        clicks = await dom_page.evaluate(
+            "() => Number(document.getElementById('list-more').dataset.clicks || 0)"
+        )
+        assert clicks == 0

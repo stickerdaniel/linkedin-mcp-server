@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable, Mapping
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import urlparse
@@ -37,6 +38,26 @@ _POST_ENTITY_URN_RE = re.compile(
 _POST_SLUG_PATH_RE = re.compile(
     r"/posts/[A-Za-z0-9_-]+?-(?:ugcPost|activity|share)-"
     r"(?P<id>[0-9]{10,})-[A-Za-z0-9_-]+/?"
+)
+# LinkedIn RSC payloads frequently pair an activity URN with a separate ugcPost
+# slug URL for the same post (for example, `activityId` alongside `postSlugUrl`
+# or `updateUrnLegacy` alongside `url`). Matching both fields within the same
+# object links their numeric IDs so one post is not counted or returned twice.
+_ACTIVITY_TO_POST_SLUG_RE = re.compile(
+    r'activityId\\?"\s*:\s*\\?"(?P<urn_id>\d{10,})\\?"'
+    r"(?:(?!activityId|postSlugUrl|updateUrnLegacy).){0,200}?"
+    r'postSlugUrl\\?"\s*:\s*\\?"https?:(?:\\u002[fF]|/){2}[^"\\]*?'
+    r"linkedin\.com(?:\\u002[fF]|/)posts(?:\\u002[fF]|/)"
+    r"[A-Za-z0-9_-]+?-(?:ugcPost|activity|share)-(?P<slug_id>\d{10,})-[A-Za-z0-9_-]+",
+    re.DOTALL,
+)
+_LEGACY_URN_TO_POST_URL_RE = re.compile(
+    r'updateUrnLegacy\\?"\s*:\s*\\?"[^"\\]*?'
+    r'urn:li:(?:activity|ugcPost|share):(?P<urn_id>\d{10,})[^"\\]*?\\?"'
+    r'\s*,\s*\\?"url\\?"\s*:\s*\\?"https?:(?:\\u002[fF]|/){2}[^"\\]*?'
+    r"linkedin\.com(?:\\u002[fF]|/)posts(?:\\u002[fF]|/)"
+    r"[A-Za-z0-9_-]+?-(?:ugcPost|activity|share)-(?P<slug_id>\d{10,})-[A-Za-z0-9_-]+",
+    re.DOTALL,
 )
 _PERMALINK_LINKEDIN_HOSTS = {"www.linkedin.com", "linkedin.com"}
 # Same json family PR #894 measured on posts-listing pages, plus the document
@@ -118,6 +139,49 @@ def permalink_paths_from_payload(
     return paths
 
 
+def post_id_aliases_from_payload(text: str) -> list[tuple[int, int]]:
+    """Extract paired `(activity_id, slug_post_id)` aliases for the same post."""
+    pairs: list[tuple[int, int]] = []
+    seen: set[tuple[int, int]] = set()
+    for pattern in (_ACTIVITY_TO_POST_SLUG_RE, _LEGACY_URN_TO_POST_URL_RE):
+        for match in pattern.finditer(text):
+            urn_id = int(match.group("urn_id"))
+            slug_id = int(match.group("slug_id"))
+            if urn_id == slug_id:
+                continue
+            pair = (urn_id, slug_id)
+            if pair not in seen:
+                seen.add(pair)
+                pairs.append(pair)
+    return pairs
+
+
+def canonical_post_id(post_id: int, aliases: Mapping[int, int] | None = None) -> int:
+    """Resolve *post_id* to its canonical numeric ID under *aliases*."""
+    if not aliases:
+        return post_id
+    current = post_id
+    visited: set[int] = set()
+    while current in aliases and current not in visited:
+        visited.add(current)
+        nxt = aliases[current]
+        if nxt == current:
+            break
+        current = nxt
+    return current
+
+
+def merge_post_id_aliases(
+    aliases: dict[int, int], pairs: Iterable[tuple[int, int]]
+) -> None:
+    """Merge paired post IDs in place into a single equivalence class."""
+    for left, right in pairs:
+        root_left = canonical_post_id(left, aliases)
+        root_right = canonical_post_id(right, aliases)
+        if root_left != root_right:
+            aliases[root_left] = root_right
+
+
 def extract_post_urn_id(path_or_urn: str) -> int | None:
     """Read a post ID from a LinkedIn permalink path or post entity URN."""
     if path_or_urn.startswith("/posts/"):
@@ -176,7 +240,11 @@ def filter_post_references(
     ]
 
 
-def post_reference_stats(references: list[Reference]) -> dict[str, int | str | None]:
+def post_reference_stats(
+    references: list[Reference],
+    *,
+    post_id_aliases: Mapping[int, int] | None = None,
+) -> dict[str, int | str | None]:
     """Count distinct returned posts and find their publication date range."""
     post_ids: set[int | str] = set()
     dates: list[str] = []
@@ -184,7 +252,11 @@ def post_reference_stats(references: list[Reference]) -> dict[str, int | str | N
         if ref["kind"] != "feed_post":
             continue
         url = ref["url"]
-        post_ids.add(extract_post_urn_id(url) or url)
+        raw_id = extract_post_urn_id(url)
+        post_id: int | str = (
+            canonical_post_id(raw_id, post_id_aliases) if raw_id is not None else url
+        )
+        post_ids.add(post_id)
         published_at = ref.get("published_at") or post_published_at(url)
         if published_at:
             dates.append(published_at[:10])
@@ -205,6 +277,7 @@ def append_permalink_references(
     until_date: str | None = None,
     dom_cap: int | None = None,
     dedupe_by_urn: bool = False,
+    post_id_aliases: Mapping[int, int] | None = None,
 ) -> list[Reference]:
     """Append captured permalinks after the DOM references of one section.
 
@@ -241,9 +314,10 @@ def append_permalink_references(
         if dedupe_by_urn and enriched["kind"] == "feed_post":
             urn_id = extract_post_urn_id(enriched["url"])
             if urn_id is not None:
-                if urn_id in seen_urn_ids:
+                canonical = canonical_post_id(urn_id, post_id_aliases)
+                if canonical in seen_urn_ids:
                     continue
-                seen_urn_ids.add(urn_id)
+                seen_urn_ids.add(canonical)
         existing.add(enriched["url"])
         base_references.append(enriched)
 
@@ -266,9 +340,10 @@ def append_permalink_references(
         if dedupe_by_urn:
             urn_id = extract_post_urn_id(path)
             if urn_id is not None:
-                if urn_id in seen_urn_ids:
+                canonical = canonical_post_id(urn_id, post_id_aliases)
+                if canonical in seen_urn_ids:
                     continue
-                seen_urn_ids.add(urn_id)
+                seen_urn_ids.add(canonical)
         appended_urls.add(path)
         reference: Reference = {"kind": "feed_post", "url": path, "context": context}
         if include_published_at and timestamp is not None:

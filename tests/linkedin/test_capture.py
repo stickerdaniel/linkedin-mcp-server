@@ -1718,37 +1718,38 @@ class TestPostPermalinkCapture:
             never_finishes.set()
             await listener.drain()
 
-    async def test_timed_out_body_is_pruned_before_later_drains(
+    async def test_slow_body_does_not_stall_later_drains_and_stays_eligible(
         self, mock_page, monkeypatch
     ):
         listener = capture_module._PermalinkResponseListener(mock_page)
-        monkeypatch.setattr(listener, "_BODY_READ_TIMEOUT", 0.01)
-        never_finishes = asyncio.Event()
-        body_cancelled = asyncio.Event()
+        monkeypatch.setattr(listener, "_SLOW_READ_WAIT_CAP", 0.02)
+        finish_slow = asyncio.Event()
 
-        async def blocked_body() -> bytes:
-            try:
-                await never_finishes.wait()
-            except asyncio.CancelledError:
-                body_cancelled.set()
-                raise
-            return b""
+        async def slow_body() -> bytes:
+            await finish_slow.wait()
+            return b'{"urn":"urn:li:ugcPost:7505583248597512192"}'
 
         response = self._response(body=b"")
-        response.body = AsyncMock(side_effect=blocked_body)
+        response.body = AsyncMock(side_effect=slow_body)
         listener.install()
         try:
             listener._handle_response(response)
+            await asyncio.sleep(0.04)
 
-            await listener.drain_ready(timeout=0.3)
-
-            assert body_cancelled.is_set()
-            assert listener._pending == []
+            # Past the wait cap, mid-scroll drain_ready must return immediately
+            # without cancelling the slow download.
             for _ in range(2):
                 await asyncio.wait_for(listener.drain_ready(timeout=5.0), timeout=0.1)
+            assert len(listener._pending) == 1
+
+            finish_slow.set()
+            assert await listener.collect() == [
+                "/feed/update/urn:li:ugcPost:7505583248597512192/",
+            ]
+            assert listener._pending == []
         finally:
             listener.remove()
-            never_finishes.set()
+            finish_slow.set()
             await listener.drain()
 
     async def test_in_flight_reads_are_done_when_capture_returns(self, mock_page):
@@ -2853,7 +2854,25 @@ def _dated_post(date: str, *, slug: bool = False) -> str:
 
 
 def _wheel_batches(page, states, batches: Iterable[Sequence[str]] = ()):
-    page.evaluate = AsyncMock(side_effect=states)
+    if callable(states):
+
+        async def evaluate(program, *args, **kwargs):
+            if isinstance(program, str) and "documentElement.lang" in program:
+                return "en-US"
+            result = states(program, *args, **kwargs)
+            if asyncio.iscoroutine(result):
+                return await result
+            return result
+
+    else:
+        state_iter = iter(states)
+
+        async def evaluate(program, *args, **kwargs):
+            if isinstance(program, str) and "documentElement.lang" in program:
+                return "en-US"
+            return next(state_iter)
+
+    page.evaluate = AsyncMock(side_effect=evaluate)
     page.viewport_size = {"width": 1000, "height": 800}
     page.locator.return_value.bounding_box = AsyncMock(
         return_value={"x": 10, "y": 20, "width": 600, "height": 200}
@@ -3159,6 +3178,7 @@ class TestDeepScroll:
         ]
 
     async def test_clicks_footer_without_probing_earlier_post_buttons(self, mock_page):
+        mock_page.evaluate = AsyncMock(return_value="en-US")
         card_buttons = [held_in(MagicMock()), held_in(MagicMock())]
         footer = held_in(MagicMock())
         matches = [*card_buttons, footer]
@@ -3177,6 +3197,66 @@ class TestDeepScroll:
         for candidate in card_buttons:
             candidate.is_visible.assert_not_awaited()
             candidate.element_handle.assert_not_awaited()
+
+    @pytest.mark.parametrize("lang", ["de-DE", "fr", ""])
+    async def test_skips_deep_scroll_more_when_page_language_is_not_in_table(
+        self, mock_page, lang
+    ):
+        mock_page.evaluate = AsyncMock(return_value=lang)
+        footer = held_in(MagicMock())
+        footer.is_visible = AsyncMock(return_value=True)
+        footer.click = AsyncMock()
+        buttons = mock_page.locator.return_value.filter.return_value
+        buttons.count = AsyncMock(return_value=1)
+        buttons.nth.return_value = footer
+
+        assert await _capture(mock_page)._click_deep_scroll_more() is False
+        footer.click.assert_not_awaited()
+        mock_page.locator.assert_not_called()
+
+    async def test_paired_activity_and_ugc_post_ids_do_not_double_count_max_posts(
+        self, mock_page
+    ):
+        from pathlib import Path
+
+        fixture_bytes = (
+            Path(__file__).resolve().parents[1]
+            / "fixtures"
+            / "linkedin"
+            / "content_search_document.html"
+        ).read_bytes()
+        listener = capture_module._PermalinkResponseListener(
+            mock_page, preserve_order=True
+        )
+        listener.install()
+        response = MagicMock()
+        response.url = (
+            "https://www.linkedin.com/search/results/content/?keywords=sample"
+        )
+        response.headers = {"content-type": "text/html; charset=utf-8"}
+        response.body = AsyncMock(return_value=fixture_bytes)
+        listener._handle_response(response)
+        await listener.drain_ready(timeout=1.0)
+
+        # Fixture has 3 real posts (6 URLs: 3 ugcPost slugs + 3 activity URNs).
+        # With max_posts=4, deep scroll must NOT stop immediately at 3 posts.
+        capture = _wheel_batches(
+            mock_page,
+            [_scroll_state(100), _scroll_state(100), None, _scroll_state(100)],
+        )
+        try:
+            metadata, error = await capture._deep_scroll(
+                CapturePlan(CaptureMode.DEEP_SCROLL, max_scrolls=1, max_posts=4),
+                listener,
+            )
+        finally:
+            listener.remove()
+            await listener.drain()
+
+        assert error is None
+        assert metadata["posts_found"] == 3
+        assert metadata["reason"] != "max_posts"
+        assert metadata["scrolls_done"] == 1
 
     @pytest.mark.parametrize(
         "state",
@@ -3230,9 +3310,13 @@ class TestDeepScroll:
 
         assert error is None
         assert metadata["scrolls_done"] == 1
-        programs = [args.args[0] for args in mock_page.evaluate.await_args_list]
-        assert len(programs) == 3
-        assert all("deepScrollState" in program for program in programs)
+        scroll_programs = [
+            args.args[0]
+            for args in mock_page.evaluate.await_args_list
+            if "documentElement.lang" not in args.args[0]
+        ]
+        assert len(scroll_programs) == 3
+        assert all("deepScrollState" in program for program in scroll_programs)
 
     @pytest.mark.parametrize(
         "state",

@@ -642,3 +642,25 @@ class TestContentSearchDocumentFixture:
     def test_no_member_identifiers_survive_in_permalinks(self):
         urls = permalink_paths_from_payload(self._fixture_text())
         assert all("member" not in url and "ACoA" not in url for url in urls)
+
+    def test_paired_activity_and_ugc_post_ids_collapse_to_three_distinct_posts(self):
+        from linkedin_mcp_server.linkedin.feed_payload import (
+            merge_post_id_aliases,
+            post_id_aliases_from_payload,
+            post_reference_stats,
+        )
+
+        text = self._fixture_text()
+        aliases: dict[int, int] = {}
+        merge_post_id_aliases(aliases, post_id_aliases_from_payload(text))
+        paths = permalink_paths_from_payload(text, preserve_order=True)
+        refs = append_permalink_references(
+            [],
+            paths,
+            context="search_results",
+            include_published_at=True,
+            dedupe_by_urn=True,
+            post_id_aliases=aliases,
+        )
+        assert len(refs) == 3
+        assert post_reference_stats(refs, post_id_aliases=aliases)["posts_found"] == 3

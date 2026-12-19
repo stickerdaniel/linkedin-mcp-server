@@ -687,6 +687,7 @@ def semantic_program_id(program: str) -> str:
         ("wheelLoadMain", "wheel_load_text_length"),
         ("deepScrollState", "deep_scroll_state"),
         ("deepScrollAdvance", "deep_scroll_advance"),
+        ("() => document.documentElement.lang || ''", "document_lang"),
         ("settleMain", "settle_text_length"),
         ("collectPostBoundaries", "feed_post_boundaries"),
         ("SIDEBAR_SECTIONS", "sidebar_profiles"),

@@ -113,6 +113,12 @@
     },
     {
       "call": "search_posts",
+      "kind": "evaluate",
+      "operation": "document_lang",
+      "program_digest": "0732e6c6cf32"
+    },
+    {
+      "call": "search_posts",
       "kind": "locator.create",
       "locator": "show_more",
       "parent": null,
@@ -156,6 +162,12 @@
     },
     {
       "call": "search_posts",
+      "kind": "evaluate",
+      "operation": "document_lang",
+      "program_digest": "0732e6c6cf32"
+    },
+    {
+      "call": "search_posts",
       "kind": "locator.create",
       "locator": "show_more",
       "parent": null,
@@ -196,6 +208,12 @@
       "kind": "sleep",
       "reason": "sleep",
       "seconds": 1.5
+    },
+    {
+      "call": "search_posts",
+      "kind": "evaluate",
+      "operation": "document_lang",
+      "program_digest": "0732e6c6cf32"
     },
     {
       "call": "search_posts",

@@ -1105,6 +1105,7 @@ async def _single_capture_facade_scenario(method: str) -> dict[str, Any]:
             "isContainer": False,
         }
         page.script("evaluate:deep_scroll_state", bottom, bottom, bottom, bottom)
+        page.script("evaluate:document_lang", "en-US", "en-US", "en-US")
         page.script("show_more.filtered.count", 0, 0, 0)
     if method == "get_company_employees":
         _script_absent_show_more(page)
