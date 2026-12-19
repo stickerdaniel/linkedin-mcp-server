@@ -9,6 +9,7 @@
   "result": {
     "compatibility_methods": [
       "click_button_by_text",
+      "extract_page",
       "get_page_text"
     ],
     "methods": {
@@ -44,6 +45,10 @@
         "coroutine": true,
         "signature": "(self, company_name: 'str', keywords: 'str | None' = None, max_scrolls: 'int | None' = None) -> 'dict[str, Any]'"
       },
+      "get_company_posts": {
+        "coroutine": true,
+        "signature": "(self, company_name: 'str', *, max_posts: 'int | None' = None, max_scrolls: 'int | None' = None, since_date: 'str | None' = None, until_date: 'str | None' = None, tool_timeout: 'float' = 180.0) -> 'dict[str, Any]'"
+      },
       "get_conversation": {
         "coroutine": true,
         "signature": "(self, linkedin_username: 'str | None' = None, thread_id: 'str | None' = None, index: 'int' = 0) -> 'dict[str, Any]'"
@@ -67,6 +72,10 @@
       "get_page_text": {
         "coroutine": true,
         "signature": "(self) -> 'str'"
+      },
+      "get_person_posts": {
+        "coroutine": true,
+        "signature": "(self, username: 'str', activity_type: 'str' = 'all', max_posts: 'int | None' = None, max_scrolls: 'int | None' = None, since_date: 'str | None' = None, until_date: 'str | None' = None, tool_timeout: 'float' = 180.0) -> 'dict[str, Any]'"
       },
       "get_saved_jobs": {
         "coroutine": true,
@@ -114,7 +123,7 @@
       },
       "search_posts": {
         "coroutine": true,
-        "signature": "(self, keywords: 'str', date_posted: 'str | None' = None, max_pages: 'int' = 3, content_type: 'str | None' = None, sort_by: 'str | None' = None) -> 'dict[str, Any]'"
+        "signature": "(self, keywords: 'str', date_posted: 'str | None' = None, max_pages: 'int' = 3, content_type: 'str | None' = None, sort_by: 'str | None' = None, from_member: 'str | list[str] | None' = None, since_date: 'str | None' = None, until_date: 'str | None' = None, max_posts: 'int | None' = None, tool_timeout: 'float' = 180.0) -> 'dict[str, Any]'"
       },
       "send_message": {
         "coroutine": true,
@@ -135,13 +144,14 @@
       "connect_with_person",
       "dismiss_job",
       "extract_feed",
-      "extract_page",
       "get_company_employees",
+      "get_company_posts",
       "get_conversation",
       "get_easy_apply_form",
       "get_inbox",
       "get_job_apply_url",
       "get_my_profile",
+      "get_person_posts",
       "get_saved_jobs",
       "get_sidebar_profiles",
       "read_company",
@@ -318,13 +328,13 @@
           "additionalProperties": false,
           "properties": {
             "company_name": {
-              "description": "LinkedIn company name (e.g., \"docker\", \"anthropic\", \"microsoft\"). A full company URL is accepted too and is reduced to the slug.",
+              "description": "LinkedIn company name (e.g., \"docker\", \"anthropic\",\n\"microsoft\"). A full company URL is accepted too and is reduced\nto the slug.",
               "type": "string"
             },
-            "max_scrolls": {
+            "max_posts": {
               "anyOf": [
                 {
-                  "maximum": 50,
+                  "maximum": 200,
                   "minimum": 1,
                   "type": "integer"
                 },
@@ -333,7 +343,45 @@
                 }
               ],
               "default": null,
-              "description": "Maximum scroll-to-bottom iterations to load more posts.\nDefault (None) uses 10. Increase to read further back in the feed."
+              "description": "Stop scrolling once this many eligible post links are found."
+            },
+            "max_scrolls": {
+              "anyOf": [
+                {
+                  "maximum": 200,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Maximum scrolls to load more posts. Defaults to 10,\nor 30 when since_date is set or max_posts exceeds 30."
+            },
+            "since_date": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Scroll back to this date (YYYY-MM-DD)."
+            },
+            "until_date": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Exclude post links dated after this date (YYYY-MM-DD)."
             }
           },
           "required": [
@@ -573,6 +621,88 @@
               "description": "Comma-separated list of extra sections to read.\nThe main profile page is always included.\nAvailable sections: experience, education, interests, honors, volunteering, languages, certifications, skills, projects, contact_info, posts\nExamples: \"experience,education\", \"contact_info\", \"skills,projects\"\nDefault (None) reads only the main profile page."
             }
           },
+          "type": "object"
+        },
+        "output": {
+          "additionalProperties": true,
+          "type": "object"
+        }
+      },
+      "get_person_posts": {
+        "input": {
+          "additionalProperties": false,
+          "properties": {
+            "activity_type": {
+              "default": "all",
+              "description": "Read all activity, posts, comments, or reactions.",
+              "enum": [
+                "all",
+                "posts",
+                "comments",
+                "reactions"
+              ],
+              "type": "string"
+            },
+            "linkedin_username": {
+              "description": "The public /in/ identifier or full profile URL.",
+              "type": "string"
+            },
+            "max_posts": {
+              "anyOf": [
+                {
+                  "maximum": 200,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Stop scrolling once this many eligible post permalinks\nare found."
+            },
+            "max_scrolls": {
+              "anyOf": [
+                {
+                  "maximum": 200,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Maximum number of scrolls."
+            },
+            "since_date": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Stop scrolling once consecutive posts older than this\nYYYY-MM-DD date appear (when activity_type=\"posts\")."
+            },
+            "until_date": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Omit dated post references newer than this YYYY-MM-DD\ndate. The raw text still covers the captured page."
+            }
+          },
+          "required": [
+            "linkedin_username"
+          ],
           "type": "object"
         },
         "output": {
@@ -1000,16 +1130,60 @@
               "default": null,
               "description": "Optional recency filter. One of \"past-24h\",\n\"past-week\", \"past-month\"; the \"past_24_hours\" / \"past_week\" /\n\"past_month\" spellings used by search_jobs are accepted too.\nOmit for any time."
             },
+            "from_member": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "LinkedIn profile IDs starting with \"ACoA\", or full\n\"urn:li:fsd_profile:\" URNs."
+            },
             "keywords": {
               "description": "Search keywords (e.g., \"Buscamos Unity\", \"AI automation hiring\")",
               "type": "string"
             },
             "max_pages": {
               "default": 3,
-              "description": "Scroll depth as result \"pages\" of ~5 scrolls each\n(1-10, default 3). Content search is an infinite scroll, so\nthis caps how far the page is scrolled rather than fetching\ndiscrete pages.",
-              "maximum": 10,
+              "description": "Scroll budget in groups of five scrolls (1-20, default 3).",
+              "maximum": 20,
               "minimum": 1,
               "type": "integer"
+            },
+            "max_posts": {
+              "anyOf": [
+                {
+                  "maximum": 200,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Stop scrolling once this many eligible post permalinks\nare found."
+            },
+            "since_date": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Stop scrolling once consecutive older posts appear\n(when sort_by=\"date\"). Use YYYY-MM-DD."
             },
             "sort_by": {
               "anyOf": [
@@ -1022,6 +1196,18 @@
               ],
               "default": null,
               "description": "Optional ``date`` for Latest,\n``relevance`` for Top match. Omit or leave blank to keep\nLinkedIn's default ordering."
+            },
+            "until_date": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Omit dated post references newer than this YYYY-MM-DD\ndate. The raw text still covers the captured page."
             }
           },
           "required": [

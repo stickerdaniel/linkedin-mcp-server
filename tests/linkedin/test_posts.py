@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 from typing import Any
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlencode, urlparse
 from unittest.mock import ANY, AsyncMock, call, patch
+
+import json
 
 import pytest
 
+from linkedin_mcp_server.core.exceptions import InvalidReferenceError
 from linkedin_mcp_server.linkedin import posts as posts_module
 from linkedin_mcp_server.linkedin.capture import (
     CaptureMode,
@@ -18,6 +21,7 @@ from linkedin_mcp_server.linkedin.content import PageContentReader
 from linkedin_mcp_server.linkedin.contracts import (
     RATE_LIMITED_SECTION_TEXT,
     ExtractedSection,
+    FilterValidationError,
     rate_limited_section_error,
 )
 from linkedin_mcp_server.linkedin.link_metadata import Reference
@@ -35,13 +39,67 @@ def _search(page) -> PostSearch:
     )
 
 
+@pytest.mark.parametrize("method", ["search_posts", "get_person_posts"])
+@pytest.mark.parametrize(
+    ("tool_timeout", "expected_deadline"),
+    [(180.0, 190.0), (300.0, 190.0), (20.0, 117.0)],
+)
+async def test_post_reads_cap_the_capture_deadline(
+    mock_page, method, tool_timeout, expected_deadline
+):
+    search = _search(mock_page)
+    with (
+        patch.object(PageSession, "monotonic", return_value=100.0),
+        patch.object(
+            search._capture, "capture", return_value=extracted("Posts")
+        ) as capture,
+    ):
+        await getattr(search, method)("alice", tool_timeout=tool_timeout)
+
+    capture.assert_awaited_once()
+    capture_call = capture.await_args
+    assert capture_call is not None
+    assert capture_call.kwargs["plan"].deadline == expected_deadline
+
+
 def extracted(
     text: str,
     references: list[Reference] | None = None,
     error: dict | None = None,
+    metadata: dict[str, Any] | None = None,
 ) -> ExtractedSection:
     """Create an ExtractedSection for tests."""
-    return ExtractedSection(text=text, references=references or [], error=error)
+    return ExtractedSection(
+        text=text, references=references or [], error=error, metadata=metadata
+    )
+
+
+_PAGINATION = {
+    "scrolls_done": 7,
+    "posts_found": 40,
+    "oldest_date": "2024-01-01",
+    "newest_date": "2025-02-01",
+    "reason": "max_posts",
+}
+
+
+@pytest.fixture
+def dated_references() -> tuple[list[Reference], list[Reference]]:
+    newer: Reference = {
+        "kind": "feed_post",
+        "url": "/posts/new",
+        "published_at": "2025-02-01T00:00:00Z",
+    }
+    kept: list[Reference] = [
+        {
+            "kind": "feed_post",
+            "url": "/posts/within-range",
+            "published_at": "2024-01-31T23:59:59Z",
+        },
+        {"kind": "feed_post", "url": "/posts/undated"},
+        {"kind": "person", "url": "/in/someone/"},
+    ]
+    return [newer, *kept], kept
 
 
 class TestSearchPosts:
@@ -180,7 +238,7 @@ class TestSearchPosts:
         assert "section_errors" not in result
 
     @pytest.mark.parametrize("sort_by", [None, "", " \t\n"])
-    async def test_omitted_sort_keeps_the_legacy_partial_result_contract(
+    async def test_omitted_sort_keeps_partial_results_and_reports_failure(
         self, mock_page, sort_by
     ):
         search = _search(mock_page)
@@ -199,7 +257,12 @@ class TestSearchPosts:
 
         assert result["sections"] == {"search_results": "Partial text"}
         assert result["references"] == {"search_results": [reference]}
-        assert "section_errors" not in result
+        assert result["section_errors"] == {
+            "search_results": {
+                "error_type": "navigation_error",
+                "error_message": "Interrupted",
+            }
+        }
 
     async def test_invalid_sort_is_refused_before_any_browser_read(self, mock_page):
         search = _search(mock_page)
@@ -209,6 +272,113 @@ class TestSearchPosts:
 
         read.assert_not_awaited()
         mock_page.goto.assert_not_awaited()
+
+    @pytest.mark.parametrize(
+        ("kwargs", "message"),
+        [
+            ({"from_member": ["ACoAvalid", "someone"]}, "from_member"),
+            ({"since_date": "2024-1-01"}, "since_date"),
+            ({"since_date": "2025-01-01", "until_date": "2024-01-01"}, "until_date"),
+        ],
+    )
+    async def test_invalid_member_or_date_is_refused_before_capture(
+        self, mock_page, kwargs, message
+    ):
+        search = _search(mock_page)
+        with patch.object(search._capture, "capture", new_callable=AsyncMock) as read:
+            with pytest.raises(FilterValidationError, match=message):
+                await search.search_posts("python", **kwargs)
+
+        read.assert_not_awaited()
+        mock_page.goto.assert_not_awaited()
+
+    @pytest.mark.parametrize(
+        ("settled_query", "dropped"),
+        [
+            (
+                {"sortBy": '["date_posted"]', "fromMember": '[ "ACoAone", "ACoAtwo" ]'},
+                (),
+            ),
+            ({"sortBy": '["date_posted"]'}, ("fromMember",)),
+            (
+                {"sortBy": '["date_posted"]', "fromMember": '["ACoAone"]'},
+                ("fromMember",),
+            ),
+            ({"fromMember": '["ACoAone","ACoAtwo"]'}, ("sortBy",)),
+            ({}, ("sortBy", "fromMember")),
+        ],
+    )
+    async def test_checks_both_facets_and_keeps_results_and_pagination(
+        self, mock_page, settled_query, dropped
+    ):
+        search = _search(mock_page)
+
+        async def capture(url, **kwargs):
+            mock_page.url = (
+                "https://www.linkedin.com/search/results/content/?"
+                + urlencode(settled_query)
+            )
+            return extracted("post", metadata={**_PAGINATION, "throttled": False})
+
+        with patch.object(search._capture, "capture", side_effect=capture):
+            result = await search.search_posts(
+                "python",
+                sort_by="date",
+                from_member=["urn:li:fsd_profile:ACoAone", "ACoAtwo"],
+            )
+
+        values = parse_qs(urlparse(result["url"]).query)
+        assert json.loads(values["fromMember"][0]) == ["ACoAone", "ACoAtwo"]
+        assert result["sections"] == {"search_results": "post"}
+        assert result["pagination"] == _PAGINATION
+        if dropped:
+            error = result["section_errors"]["search_results"]
+            assert error["error_type"] == "filters_dropped"
+            assert all(key in error["error_message"] for key in dropped)
+        else:
+            assert "section_errors" not in result
+
+    async def test_dated_search_passes_capture_limits_and_filters_newer_references(
+        self, mock_page, dated_references
+    ):
+        search = _search(mock_page)
+        references, kept = dated_references
+        with (
+            patch.object(PageSession, "monotonic", return_value=100.0),
+            patch.object(
+                search._capture,
+                "capture",
+                return_value=extracted("raw posts", references),
+            ) as read,
+        ):
+            result = await search.search_posts(
+                "python",
+                max_pages=9,
+                max_posts=40,
+                since_date=" 2024-01-01 ",
+                until_date="2024-01-31",
+                tool_timeout=40.0,
+            )
+
+        read.assert_awaited_once_with(
+            result["url"],
+            section_name="search_results",
+            plan=CapturePlan(
+                CaptureMode.SEARCH_RESULTS
+                | CaptureMode.POST_PERMALINKS
+                | CaptureMode.DEEP_SCROLL,
+                max_scrolls=45,
+                permalink_cap=200,
+                include_published_at=True,
+                max_posts=40,
+                since_date="2024-01-01",
+                until_date="2024-01-31",
+                deadline=134.0,
+            ),
+        )
+        assert result["sections"] == {"search_results": "raw posts"}
+        assert result["references"] == {"search_results": kept}
+        assert "pagination" not in result
 
     @pytest.mark.parametrize(
         ("text", "error"),
@@ -231,7 +401,7 @@ class TestSearchPosts:
             search._capture,
             "capture",
             new_callable=AsyncMock,
-            return_value=extracted(text, error=error),
+            return_value=extracted(text, error=error, metadata=_PAGINATION),
         ):
             result = await search.search_posts("python", sort_by="date")
 
@@ -245,6 +415,24 @@ class TestSearchPosts:
             if text and text != RATE_LIMITED_SECTION_TEXT
             else {}
         )
+        assert "pagination" not in result
+
+    async def test_throttled_scroll_omits_pagination_and_keeps_partial_results(
+        self, mock_page
+    ):
+        search = _search(mock_page)
+        with patch.object(
+            search._capture,
+            "capture",
+            return_value=extracted(
+                "partial posts", metadata={**_PAGINATION, "throttled": True}
+            ),
+        ):
+            result = await search.search_posts("python", from_member="ACoAone")
+
+        assert result["sections"] == {"search_results": "partial posts"}
+        assert "pagination" not in result
+        assert "section_errors" not in result
 
     async def test_the_results_page_is_returned_under_the_content_search_url(
         self, mock_page
@@ -267,8 +455,13 @@ class TestSearchPosts:
                 result["url"],
                 section_name="search_results",
                 plan=CapturePlan(
-                    CaptureMode.SEARCH_RESULTS | CaptureMode.POST_PERMALINKS,
+                    CaptureMode.SEARCH_RESULTS
+                    | CaptureMode.POST_PERMALINKS
+                    | CaptureMode.DEEP_SCROLL,
                     max_scrolls=15,
+                    permalink_cap=50,
+                    include_published_at=True,
+                    deadline=ANY,
                 ),
             )
         ]
@@ -299,15 +492,7 @@ class TestSearchPosts:
         assert "contentType=%5B%22documents%22%5D" in result["url"]
         assert mock_extract.call_args.args[0] == result["url"]
 
-    async def test_max_pages_buys_a_whole_page_of_scrolls_each(self, mock_page):
-        """Two nominal pages are ten scrolls, not two.
-
-        The multiplication is the whole of what ``max_pages`` means on an
-        infinite scroll: dropping it leaves a caller asking for three pages
-        with three scrolls, which reads as a page that simply had little on
-        it. Asserted at a value that is neither the argument nor the default
-        product, so neither half of the arithmetic can go missing quietly.
-        """
+    async def test_max_pages_scales_scroll_and_permalink_caps(self, mock_page):
         search = _search(mock_page)
         with patch.object(
             search._capture,
@@ -315,15 +500,20 @@ class TestSearchPosts:
             new_callable=AsyncMock,
             return_value=extracted("post"),
         ) as mock_extract:
-            await search.search_posts("python", max_pages=2)
+            await search.search_posts("python", max_pages=6)
 
         assert mock_extract.await_args_list == [
             call(
                 ANY,
                 section_name="search_results",
                 plan=CapturePlan(
-                    CaptureMode.SEARCH_RESULTS | CaptureMode.POST_PERMALINKS,
-                    max_scrolls=10,
+                    CaptureMode.SEARCH_RESULTS
+                    | CaptureMode.POST_PERMALINKS
+                    | CaptureMode.DEEP_SCROLL,
+                    max_scrolls=30,
+                    permalink_cap=90,
+                    include_published_at=True,
+                    deadline=ANY,
                 ),
             )
         ]
@@ -352,8 +542,13 @@ class TestSearchPosts:
                 ANY,
                 section_name="search_results",
                 plan=CapturePlan(
-                    CaptureMode.SEARCH_RESULTS | CaptureMode.POST_PERMALINKS,
-                    max_scrolls=posts_module._CONTENT_SCROLLS_PER_REQUESTED_PAGE,
+                    CaptureMode.SEARCH_RESULTS
+                    | CaptureMode.POST_PERMALINKS
+                    | CaptureMode.DEEP_SCROLL,
+                    max_scrolls=5,
+                    permalink_cap=50,
+                    include_published_at=True,
+                    deadline=ANY,
                 ),
             )
         ]
@@ -475,6 +670,230 @@ class TestSearchPosts:
 
         assert result["sections"] == {}
         assert result["section_errors"] == {"search_results": error}
+
+
+class TestGetPersonPosts:
+    @pytest.mark.parametrize(
+        ("activity_type", "segment"),
+        [
+            ("all", "all"),
+            (" POSTS ", "shares"),
+            ("comments", "comments"),
+            ("reactions", "reactions"),
+        ],
+    )
+    async def test_navigates_only_to_the_activity_tab(
+        self, mock_page, activity_type, segment
+    ):
+        search = _search(mock_page)
+        url = f"https://www.linkedin.com/in/alice/recent-activity/{segment}/"
+        with (
+            patch.object(search._capture._navigator, "_navigate_to_page") as navigate,
+            patch.object(
+                search._capture,
+                "_extract_loaded_section",
+                return_value=extracted("activity"),
+            ),
+        ):
+            result = await search.get_person_posts(
+                "https://www.linkedin.com/in/alice/", activity_type=activity_type
+            )
+
+        navigate.assert_awaited_once_with(url, deadline=ANY)
+        assert result == {"url": url, "sections": {"posts": "activity"}}
+
+    @pytest.mark.parametrize(
+        ("kwargs", "scrolls", "cap"),
+        [
+            ({}, 15, 50),
+            ({"max_posts": 30}, 15, 200),
+            ({"max_posts": 31}, 30, 200),
+            ({"since_date": "2024-01-01"}, 30, 200),
+            ({"since_date": "2024-01-01", "max_scrolls": 5, "max_posts": 10}, 5, 200),
+        ],
+    )
+    async def test_capture_plan_uses_explicit_or_date_aware_scroll_budget(
+        self, mock_page, kwargs, scrolls, cap
+    ):
+        search = _search(mock_page)
+        with (
+            patch.object(PageSession, "monotonic", return_value=100.0),
+            patch.object(
+                search._capture, "capture", return_value=extracted("activity")
+            ) as read,
+        ):
+            result = await search.get_person_posts(
+                "alice", until_date="2024-01-31", tool_timeout=20.0, **kwargs
+            )
+
+        read.assert_awaited_once_with(
+            result["url"],
+            section_name="posts",
+            plan=CapturePlan(
+                CaptureMode.ACTIVITY
+                | CaptureMode.POST_PERMALINKS
+                | CaptureMode.DEEP_SCROLL,
+                max_scrolls=scrolls,
+                permalink_cap=cap,
+                include_published_at=True,
+                max_posts=kwargs.get("max_posts"),
+                since_date=kwargs.get("since_date"),
+                until_date="2024-01-31",
+                deadline=117.0,
+            ),
+        )
+
+    async def test_recalculates_pagination_when_filtering_newer_references(
+        self, mock_page, dated_references
+    ):
+        search = _search(mock_page)
+        references, kept = dated_references
+        undated_dom_newer: Reference = {
+            "kind": "feed_post",
+            "url": "/feed/update/urn:li:activity:7334721028096000000/",
+        }
+        with patch.object(
+            search._capture,
+            "capture",
+            return_value=extracted(
+                "activity",
+                [*references, undated_dom_newer],
+                metadata={**_PAGINATION, "throttled": False},
+            ),
+        ):
+            result = await search.get_person_posts("alice", until_date="2024-01-31")
+
+        assert result["sections"] == {"posts": "activity"}
+        assert result["references"] == {"posts": kept}
+        assert result["pagination"] == {
+            **_PAGINATION,
+            "posts_found": 2,
+            "oldest_date": "2024-01-31",
+            "newest_date": "2024-01-31",
+        }
+        assert "section_errors" not in result
+
+    async def test_empty_text_omits_orphaned_references(self, mock_page):
+        search = _search(mock_page)
+        ref: Reference = {"kind": "feed_post", "url": "/posts/orphan"}
+        with patch.object(
+            search._capture,
+            "capture",
+            return_value=extracted("", [ref]),
+        ):
+            result = await search.get_person_posts("alice")
+
+        assert result["sections"] == {}
+        assert "references" not in result
+
+    @pytest.mark.parametrize(
+        ("text", "error_type", "throttled"),
+        [
+            ("", "navigation_error", False),
+            ("partial posts", "list_incomplete", True),
+            (RATE_LIMITED_SECTION_TEXT, "rate_limit", False),
+        ],
+    )
+    async def test_extraction_failure_reports_error_and_omits_pagination(
+        self, mock_page, text, error_type, throttled
+    ):
+        search = _search(mock_page)
+        error = {"error_type": error_type, "error_message": "Stopped"}
+        if text == RATE_LIMITED_SECTION_TEXT:
+            error["error_message"] = text
+        reference: Reference = {"kind": "feed_post", "url": "/posts/partial"}
+        with patch.object(
+            search._capture,
+            "capture",
+            return_value=extracted(
+                text,
+                [reference] if text == "partial posts" else None,
+                error=error if text != RATE_LIMITED_SECTION_TEXT else None,
+                metadata={**_PAGINATION, "throttled": throttled},
+            ),
+        ):
+            result = await search.get_person_posts("alice")
+
+        assert result["section_errors"] == {"posts": error}
+        assert "pagination" not in result
+        if text == "partial posts":
+            assert result["sections"] == {"posts": text}
+            assert result["references"] == {"posts": [reference]}
+        else:
+            assert result["sections"] == {}
+            assert "references" not in result
+
+    @pytest.mark.parametrize(
+        ("username", "kwargs", "error_type", "message"),
+        [
+            ("", {}, InvalidReferenceError, "linkedin_username"),
+            (
+                "alice",
+                {"activity_type": "likes"},
+                FilterValidationError,
+                "activity_type",
+            ),
+            (
+                "alice",
+                {"until_date": "2024-02-30"},
+                FilterValidationError,
+                "until_date",
+            ),
+        ],
+    )
+    async def test_invalid_arguments_are_refused_before_capture(
+        self, mock_page, username, kwargs, error_type, message
+    ):
+        search = _search(mock_page)
+        with patch.object(search._capture, "capture", new_callable=AsyncMock) as read:
+            with pytest.raises(error_type, match=message):
+                await search.get_person_posts(username, **kwargs)
+
+        read.assert_not_awaited()
+        mock_page.goto.assert_not_awaited()
+
+    @pytest.mark.parametrize(
+        ("activity_type", "expected_stop"),
+        [
+            ("posts", True),
+            ("all", False),
+            ("comments", False),
+            ("reactions", False),
+        ],
+    )
+    async def test_only_posts_tab_enables_since_date_early_stop(
+        self, mock_page, activity_type, expected_stop
+    ):
+        search = _search(mock_page)
+        with patch.object(
+            search._capture, "capture", return_value=extracted("activity")
+        ) as read:
+            await search.get_person_posts(
+                "alice", activity_type=activity_type, since_date="2024-01-01"
+            )
+
+        assert read.call_args.kwargs["plan"].stop_on_since_date is expected_stop
+
+    @pytest.mark.parametrize(
+        ("sort_by", "expected_stop"),
+        [
+            ("date", True),
+            ("relevance", False),
+            (None, False),
+        ],
+    )
+    async def test_only_date_sorted_search_enables_since_date_early_stop(
+        self, mock_page, sort_by, expected_stop
+    ):
+        search = _search(mock_page)
+        with patch.object(
+            search._capture, "capture", return_value=extracted("posts")
+        ) as read:
+            await search.search_posts(
+                "python", sort_by=sort_by, since_date="2024-01-01"
+            )
+
+        assert read.call_args.kwargs["plan"].stop_on_since_date is expected_stop
 
 
 def test_one_requested_page_is_five_scrolls():
