@@ -308,6 +308,45 @@ class TestFeedScrollCeiling:
         assert len(result.references) == max_scrolls
         page.assert_clean()
 
+    @pytest.mark.parametrize("enclosing_deadline", [False, True], ids=["feed", "call"])
+    async def test_scroll_budget_returns_the_posts_already_loaded(
+        self, monkeypatch: pytest.MonkeyPatch, enclosing_deadline: bool
+    ):
+        recorder = TraceRecorder(
+            "feed-scroll-budget",
+            _COMMON_ALLOWED | {"response.body.start", "response.body.finish"},
+        )
+        clock = FakeClock(recorder)
+        started = clock.now
+        page = _page(recorder).script("evaluate:root_content", _root("Feed content"))
+        page.script("evaluate:feed_post_boundaries", {"posts": []})
+        page.script(
+            "mouse.wheel",
+            *[self._one_batch_per_wheel(page, index) for index in range(3)],
+        )
+        if not enclosing_deadline:
+            monkeypatch.setattr(FeedReader, "_FEED_SCROLL_BUDGET", 2.5)
+        reader = _reader(page)
+
+        async with boundaries(recorder, clock):
+            with (
+                anyio.CancelScope() as scope,
+                recorder.context("extract_feed", "feed"),
+            ):
+                if enclosing_deadline:
+                    scope.deadline = anyio.current_time() + 10.5
+                result = await reader.extract_feed(num_posts=self._NUM_POSTS)
+                if enclosing_deadline:
+                    assert scope.deadline - anyio.current_time() == pytest.approx(8.0)
+
+        assert not scope.cancel_called
+        assert clock.now - started == pytest.approx(2.5)
+        assert result.text == "Feed content"
+        assert [ref["url"] for ref in result.references] == [
+            f"/posts/ceiling-ugcPost-{index}-example" for index in range(3)
+        ]
+        page.assert_clean()
+
 
 class TestFeedScrollRecovery:
     """Response-read progress contracts inside the feed scroll loop."""
@@ -377,6 +416,55 @@ class TestFeedScrollRecovery:
             len([event for event in recorder.events if event["kind"] == "mouse.wheel"])
             == 1
         )
+        page.assert_clean()
+
+    async def test_hung_response_body_is_dropped_before_the_next_scroll(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        recorder = TraceRecorder(
+            "feed-hung-body",
+            _COMMON_ALLOWED | {"response.body.start", "response.body.finish"},
+        )
+        clock = FakeClock(recorder)
+        release = asyncio.Event()
+        hung = self._response(recorder, "hung-ugcPost-1-example", release=release)
+        first = self._response(recorder, "first-ugcPost-2-example")
+        later = self._response(recorder, "later-ugcPost-3-example")
+        page = _page(recorder).script("evaluate:root_content", _root("Feed content"))
+        page.script("evaluate:feed_post_boundaries", {"posts": []})
+        reads_left: list[int] = []
+
+        def second_wheel() -> None:
+            reads_left.append(recorder.pending_response_reads)
+            release.set()
+            page.emit("response", later)
+
+        page.script(
+            "mouse.wheel",
+            lambda: (page.emit("response", hung), page.emit("response", first)),
+            second_wheel,
+        )
+        monkeypatch.setattr(FeedReader, "_BODY_READ_TIMEOUT", 0.05)
+        reader = _reader(page)
+        real_monotonic = time.monotonic
+
+        async with boundaries(recorder, clock):
+            with (
+                patch.object(session_module.time, "monotonic", real_monotonic),
+                recorder.context("extract_feed", "feed"),
+            ):
+                result = await reader.extract_feed(num_posts=2, max_scrolls=2)
+
+        assert reads_left == [0]
+        assert [ref["url"] for ref in result.references] == [
+            "/posts/first-ugcPost-2-example",
+            "/posts/later-ugcPost-3-example",
+        ]
+        assert [
+            event["pending"]
+            for event in recorder.events
+            if event["kind"] == "boundary.drain"
+        ] == [0]
         page.assert_clean()
 
     async def test_an_unexpected_read_failure_warns_without_losing_valid_progress(

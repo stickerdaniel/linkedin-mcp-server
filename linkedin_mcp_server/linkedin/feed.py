@@ -6,6 +6,7 @@ from typing import Any
 
 import asyncio
 import logging
+import math
 
 import anyio
 import anyio.lowlevel
@@ -77,6 +78,12 @@ FEED_POST_BOUNDARIES_JS = r"""() => {
 
 class FeedReader:
     """Read the home feed and the post permalinks its SDUI payloads carry."""
+
+    _BODY_READ_TIMEOUT = 5.0
+    # Like search_jobs, stop scrolling within 60 seconds. Stop sooner if the
+    # call needs that time to return the posts already loaded.
+    _FEED_SCROLL_BUDGET = 60.0
+    _FEED_EXTRACT_RESERVE = 8.0
 
     def __init__(
         self,
@@ -193,7 +200,9 @@ class FeedReader:
 
             async def _read() -> None:
                 try:
-                    body = await resp.body()
+                    body = await asyncio.wait_for(
+                        resp.body(), timeout=self._BODY_READ_TIMEOUT
+                    )
                 except Exception:
                     return
                 if not body:
@@ -272,8 +281,22 @@ class FeedReader:
         cx, cy = viewport["width"] // 2, viewport["height"] // 2
         await page.mouse.move(cx, cy)
 
+        scroll_budget = self._FEED_SCROLL_BUDGET
+        try:
+            call_deadline = anyio.current_effective_deadline()
+        except anyio.NoEventLoopError:
+            call_deadline = math.inf
+        if not math.isinf(call_deadline):
+            call_left = max(
+                0.0, call_deadline - anyio.current_time() - self._FEED_EXTRACT_RESERVE
+            )
+            scroll_budget = min(scroll_budget, call_left)
+        scroll_deadline = self._session.monotonic() + scroll_budget
+
         scroll_limit = max_scrolls if max_scrolls is not None else _MAX_SCROLLS
         for i in range(scroll_limit):
+            if self._session.monotonic() >= scroll_deadline:
+                break
             count = len(captured_urls)
             logger.debug("Feed scroll %d: %d permalinks captured", i, count)
             if count >= num_posts:
@@ -283,16 +306,20 @@ class FeedReader:
 
             new_count = count
             for _ in range(int(_BATCH_WAIT)):
-                await self._session.delay(1.0)
+                remaining = scroll_deadline - self._session.monotonic()
+                if remaining <= 0:
+                    break
+                await self._session.delay(min(1.0, remaining))
                 # Drain in-flight response reads so captured_urls reflects
                 # everything Playwright already delivered. Without this,
                 # the count comparison races: the wheel fires a network
                 # response, the listener creates a read task, and the loop
                 # sleeps and re-checks before _read() finishes appending —
                 # producing false-stale verdicts.
-                if pending_reads:
+                remaining = scroll_deadline - self._session.monotonic()
+                if pending_reads and remaining > 0:
                     done, _still = await asyncio.wait(
-                        pending_reads, timeout=_IN_LOOP_DRAIN_TIMEOUT
+                        pending_reads, timeout=min(_IN_LOOP_DRAIN_TIMEOUT, remaining)
                     )
                     if done:
                         # Surface unexpected exceptions. _read() catches
@@ -309,10 +336,14 @@ class FeedReader:
                                     result,
                                 )
                     pending_reads[:] = [t for t in pending_reads if not t.done()]
+                if self._session.monotonic() >= scroll_deadline:
+                    break
                 new_count = len(captured_urls)
                 if new_count > count:
                     break
 
+            if self._session.monotonic() >= scroll_deadline:
+                break
             if new_count > count:
                 stale_count = 0
             else:
@@ -328,7 +359,11 @@ class FeedReader:
                     break
 
         # Give any in-flight response reads a beat to finish recording URLs.
-        await self._session.delay(0.2)
+        remaining = scroll_deadline - self._session.monotonic()
+        if remaining > 0:
+            await self._session.delay(min(0.2, remaining))
+        else:
+            logger.debug("Feed scroll budget expired. Extracting loaded posts.")
 
         raw_result = await self._content._extract_root_content(["main"])
         raw = raw_result["text"]
