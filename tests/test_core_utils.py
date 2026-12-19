@@ -1,6 +1,6 @@
 """Tests for core utility functions (rate-limit detection, scrolling, modals)."""
 
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, call
 
 import pytest
 
@@ -11,6 +11,8 @@ from linkedin_mcp_server.core.exceptions import (
     RateLimitError,
 )
 from linkedin_mcp_server.core.utils import (
+    ADVANCE_MAIN_SCROLL_JS,
+    MAIN_SCROLL_TARGET_JS,
     detect_rate_limit,
     scroll_job_sidebar,
     scroll_to_bottom,
@@ -197,6 +199,218 @@ class TestScrollDeadline:
 
 
 class TestScrollToBottomContainer:
+    @pytest.mark.parametrize("height", [1200, 1200.5])
+    async def test_scrolls_main_when_body_is_taller_than_viewport(
+        self, mock_page, height
+    ):
+        page = mock_page
+        page.viewport_size = {"width": 1280, "height": 800}
+        page.mouse.move = AsyncMock()
+        page.mouse.wheel = AsyncMock()
+        responses = {
+            "document.body.scrollHeight": 801,
+            MAIN_SCROLL_TARGET_JS: {"x": 400, "y": 300, "height": height},
+        }
+        page.evaluate = AsyncMock(side_effect=responses.get)
+
+        await scroll_to_bottom(page, pause_time=0.0)
+
+        page.mouse.move.assert_awaited_once_with(400, 300)
+        page.mouse.wheel.assert_awaited_once_with(0, 1200)
+        assert page.mouse.wheel.await_args is not None
+        assert isinstance(page.mouse.wheel.await_args.args[1], int)
+
+    @pytest.mark.parametrize("wheel_top", [0, 100], ids=["stalled", "moved"])
+    async def test_fallback_depends_on_wheel_progress(self, mock_page, wheel_top):
+        page = mock_page
+        page.viewport_size = {"width": 1280, "height": 800}
+        page.mouse.move = AsyncMock()
+        scroll_top = 0
+        scroll_actions = []
+
+        async def wheel(_dx, _dy):
+            nonlocal scroll_top
+            scroll_actions.append("wheel")
+            scroll_top = wheel_top
+
+        async def evaluate(script):
+            nonlocal scroll_top
+            if script == ADVANCE_MAIN_SCROLL_JS:
+                scroll_actions.append("advance")
+                scroll_top = 600
+            return {
+                "x": 400,
+                "y": 300,
+                "height": 1200,
+                "scrollTop": scroll_top,
+                "clientHeight": 600,
+            }
+
+        page.mouse.wheel = AsyncMock(side_effect=wheel)
+        page.evaluate = AsyncMock(side_effect=evaluate)
+
+        await scroll_to_bottom(page, pause_time=0.0)
+
+        assert scroll_actions == (["wheel", "advance"] if wheel_top == 0 else ["wheel"])
+
+    async def test_fallback_rejects_redirect_during_wheel(self, mock_page):
+        page = mock_page
+        page.viewport_size = {"width": 1280, "height": 800}
+        page.mouse.move = AsyncMock()
+
+        async def wheel(_dx, _dy):
+            page.url = "https://example.invalid/phish"
+
+        page.mouse.wheel = AsyncMock(side_effect=wheel)
+        page.evaluate = AsyncMock(
+            return_value={
+                "x": 400,
+                "y": 300,
+                "height": 1200,
+                "scrollTop": 0,
+                "clientHeight": 600,
+            }
+        )
+
+        with pytest.raises(OffLinkedInLandingError):
+            await scroll_to_bottom(page, pause_time=0.0)
+
+        page.evaluate.assert_awaited_once_with(MAIN_SCROLL_TARGET_JS)
+
+    async def test_redirect_during_mouse_move_skips_wheel(self, mock_page):
+        page = mock_page
+        page.viewport_size = {"width": 1280, "height": 800}
+
+        async def move(_x, _y):
+            page.url = "https://example.invalid/phish"
+
+        page.mouse.move = AsyncMock(side_effect=move)
+        page.mouse.wheel = AsyncMock()
+        page.evaluate = AsyncMock(
+            return_value={
+                "x": 400,
+                "y": 300,
+                "height": 1200,
+                "scrollTop": 0,
+                "clientHeight": 600,
+            }
+        )
+
+        with pytest.raises(OffLinkedInLandingError):
+            await scroll_to_bottom(page, pause_time=0.0, max_scrolls=1)
+
+        page.mouse.wheel.assert_not_awaited()
+
+    @pytest.mark.parametrize(
+        "target",
+        [
+            {"x": 400, "y": 300, "height": 1200, "scrollTop": None},
+            {"x": 400, "y": 300, "height": 1200, "scrollTop": "10"},
+            {"x": 400, "y": 300, "height": "1200"},
+            {"x": 400, "y": 300, "height": 1200, "clientHeight": "600"},
+            {"x": 400, "y": 300, "height": 1200, "clientHeight": float("nan")},
+            {"x": 400, "y": 300, "height": 1200, "clientHeight": True},
+            {"x": None, "y": 300, "height": 1200},
+            {"x": 400, "y": 300, "height": float("nan")},
+            {"x": 400, "y": 300, "height": True},
+            {"source": "root", "text": "profile", "references": []},
+        ],
+    )
+    async def test_malformed_initial_target_falls_back_to_window_scroll(
+        self, mock_page, target
+    ):
+        page = mock_page
+        page.mouse.move = AsyncMock()
+        page.mouse.wheel = AsyncMock()
+        page.evaluate = AsyncMock(side_effect=[target, 800, None, 800])
+
+        await scroll_to_bottom(page, pause_time=0.0)
+
+        page.mouse.move.assert_not_awaited()
+        page.mouse.wheel.assert_not_awaited()
+        assert page.evaluate.await_args_list == [
+            call(MAIN_SCROLL_TARGET_JS),
+            call("document.body.scrollHeight"),
+            call("window.scrollTo(0, document.body.scrollHeight)"),
+            call("document.body.scrollHeight"),
+        ]
+
+    @pytest.mark.parametrize(
+        "after_wheel",
+        [
+            {"source": "root"},
+            {"height": 1200, "clientHeight": 600},
+            {"scrollTop": None, "height": 1200, "clientHeight": 600},
+            {"scrollTop": 0, "height": 1200, "clientHeight": "600"},
+            {"scrollTop": 0, "height": float("inf"), "clientHeight": 600},
+            {"scrollTop": 0, "height": 1200, "clientHeight": float("-inf")},
+            {"scrollTop": False, "height": 1200, "clientHeight": 600},
+        ],
+    )
+    async def test_malformed_post_wheel_probe_skips_advance(
+        self, mock_page, after_wheel
+    ):
+        page = mock_page
+        page.mouse.move = AsyncMock()
+        page.mouse.wheel = AsyncMock()
+        target = {
+            "x": 400,
+            "y": 300,
+            "height": 1200,
+            "scrollTop": 0,
+            "clientHeight": 600,
+        }
+        page.evaluate = AsyncMock(side_effect=[target, after_wheel, target])
+
+        await scroll_to_bottom(page, pause_time=0.0)
+
+        page.mouse.wheel.assert_awaited_once_with(0, 1200)
+        assert page.evaluate.await_args_list == [call(MAIN_SCROLL_TARGET_JS)] * 3
+
+    @pytest.mark.parametrize("height", ["bad", None, True, float("nan")])
+    async def test_malformed_post_pause_height_checks_document_height(
+        self, mock_page, height
+    ):
+        page = mock_page
+        page.viewport_size = None
+        page.mouse.move = AsyncMock()
+        page.mouse.wheel = AsyncMock()
+        page.evaluate = AsyncMock(
+            side_effect=[{"x": 400, "y": 300, "height": 1200}, {"height": height}, True]
+        )
+
+        await scroll_to_bottom(page, pause_time=0.0)
+
+        assert page.evaluate.await_args_list == [
+            call(MAIN_SCROLL_TARGET_JS),
+            call(MAIN_SCROLL_TARGET_JS),
+            call("document.body.scrollHeight"),
+        ]
+
+    async def test_document_scroll_rejects_redirect_before_reading_height(
+        self, mock_page
+    ):
+        page = mock_page
+
+        async def evaluate(script):
+            if script == MAIN_SCROLL_TARGET_JS:
+                return None
+            if script == "window.scrollTo(0, document.body.scrollHeight)":
+                page.url = "https://example.invalid/phish"
+                return None
+            return 1200
+
+        page.evaluate = AsyncMock(side_effect=evaluate)
+
+        with pytest.raises(OffLinkedInLandingError):
+            await scroll_to_bottom(page, pause_time=0.0)
+
+        assert page.evaluate.await_args_list == [
+            call(MAIN_SCROLL_TARGET_JS),
+            call("document.body.scrollHeight"),
+            call("window.scrollTo(0, document.body.scrollHeight)"),
+        ]
+
     async def test_container_scroll_rejects_off_linkedin_redirect_after_pause(self):
         page = MagicMock()
         page.url = "https://www.linkedin.com/search/results/content/?keywords=python"
@@ -226,8 +440,8 @@ class TestScrollToBottomContainer:
         page.mouse = MagicMock()
         page.mouse.move = AsyncMock()
         page.mouse.wheel = AsyncMock()
-        targets = [{"x": 400, "y": 300, "height": 1200}, None, None]
-        body_heights = [720, 1200, 1200, 1800, 1800, 1800]
+        targets = [{"x": 400, "y": 300, "height": 1200}, None, None, None]
+        body_heights = [1200, 1200, 1800, 1800, 1800]
         window_scrolls = 0
 
         async def evaluate_side_effect(script):
