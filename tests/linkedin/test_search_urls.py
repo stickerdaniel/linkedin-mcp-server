@@ -266,6 +266,12 @@ class TestBuildJobSearchUrl:
     def test_empty_keywords_still_produce_the_parameter(self):
         assert build_job_search_url("") == f"{JOBS}keywords="
 
+    def test_numeric_location_is_sent_as_geo_id(self):
+        # The redesigned search keeps geoId and drops a plain-text location.
+        assert build_job_search_url("python", location="90009626") == (
+            f"{JOBS}keywords=python&geoId=90009626"
+        )
+
     def test_location_is_percent_encoded(self):
         assert build_job_search_url("python", location="New York") == (
             f"{JOBS}keywords=python&location=New+York"
