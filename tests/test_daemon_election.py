@@ -3866,6 +3866,7 @@ class TestAtomicStartupCommit:
         profile = _profile(tmp_path)
         config = _config(profile)
         starts: list[bool] = []
+        clock = _elect_on_a_controlled_clock(monkeypatch)
         # This is the platform-neutral ABORTED branch. Windows exclusion gating
         # is orthogonal and would prevent the stub from reaching that branch.
         monkeypatch.setattr(spawn_module, "_IS_WINDOWS", False)
@@ -3877,22 +3878,26 @@ class TestAtomicStartupCommit:
                 Attempt.ABORTED,
             )[1],
         )
-        monkeypatch.setattr(
-            election_module,
-            "_live_lookup",
-            lambda *args, **kwargs: (OwnerLookup(OwnerState.ABSENT), False, True),
-        )
+
+        def nothing_published(
+            *args: object, wait_seconds: float = 0.0, **kwargs: object
+        ) -> tuple[OwnerLookup, bool, bool]:
+            election_module.time.sleep(wait_seconds)
+            return OwnerLookup(OwnerState.ABSENT), False, True
+
+        monkeypatch.setattr(election_module, "_live_lookup", nothing_published)
 
         outcome = obtain_owner(
             profile.parent,
             profile,
             config,
-            deadline_seconds=0.01,
+            deadline_seconds=10.0,
             settlement_seconds=0,
         )
 
         assert not outcome.worth_connecting
         assert starts == [True]
+        assert clock[0] < 1.0
 
     def test_commit_request_failure_leaves_a_live_child_to_settle_itself(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
