@@ -272,6 +272,11 @@ class TestBuildJobSearchUrl:
             f"{JOBS}keywords=python&geoId=90009626"
         )
 
+    def test_non_ascii_digits_stay_a_location(self):
+        assert build_job_search_url("python", location="²") == (
+            f"{JOBS}keywords=python&location=%C2%B2"
+        )
+
     def test_location_is_percent_encoded(self):
         assert build_job_search_url("python", location="New York") == (
             f"{JOBS}keywords=python&location=New+York"

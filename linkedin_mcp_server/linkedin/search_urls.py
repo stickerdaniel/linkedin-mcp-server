@@ -134,8 +134,9 @@ def build_job_search_url(
     if location:
         # A numeric location is a LinkedIn geo id. The redesigned search keeps
         # `geoId` but drops a plain-text `location`, so ids travel as `geoId`.
-        if location.strip().isdigit():
-            params += f"&geoId={location.strip()}"
+        geo_id = location.strip()
+        if geo_id.isascii() and geo_id.isdigit():
+            params += f"&geoId={geo_id}"
         else:
             params += f"&location={quote_plus(location)}"
 
