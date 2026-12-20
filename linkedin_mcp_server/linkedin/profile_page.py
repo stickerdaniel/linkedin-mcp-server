@@ -5,7 +5,23 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from typing import Protocol
 
+from linkedin_mcp_server.core.exceptions import InvalidReferenceError
+from linkedin_mcp_server.linkedin.identifiers import normalize_person_identifier
 from linkedin_mcp_server.linkedin.session import PageSession
+
+
+_SELF_PROFILE_URLS_JS = """() => {
+    const collect = (selector) => Array.from(document.querySelectorAll(selector))
+        .map(el => el.getAttribute('href') || '')
+        .filter(Boolean);
+    const canonical = document.querySelector('link[rel="canonical"]')?.getAttribute('href') || '';
+    return {
+        canonical,
+        edit: collect('main a[href*="/in/"][href*="/edit/"]'),
+        contact: collect('main a[href*="/in/"][href*="/overlay/contact-info"]'),
+        details: collect('main a[href*="/in/"][href*="/details/"]'),
+    };
+}"""
 
 
 class MessageTarget(Protocol):
@@ -72,3 +88,35 @@ class ProfilePageReader:
             return None
         display_name = display_name.strip()
         return display_name or None
+
+    async def _resolve_self_profile_username(self) -> str | None:
+        """Resolve the canonical ``/in/<username>/`` slug from the loaded ``/in/me/`` page.
+
+        Relies strictly on structural URLs (canonical link and self-profile anchors
+        inside ``<main>``), never visible text, and refuses ambiguous multi-slug groups.
+        """
+        raw = await self._session.run_on_linkedin(_SELF_PROFILE_URLS_JS)
+        if not isinstance(raw, dict):
+            return None
+
+        def _valid_slug(href: object) -> str | None:
+            if not isinstance(href, str) or not href.strip():
+                return None
+            try:
+                return normalize_person_identifier(href, allow_self_alias=False)
+            except InvalidReferenceError:
+                return None
+
+        canonical = _valid_slug(raw.get("canonical"))
+        if canonical:
+            return canonical
+
+        for key in ("edit", "contact", "details"):
+            hrefs = raw.get(key)
+            if not isinstance(hrefs, list):
+                continue
+            slugs = {slug for href in hrefs if (slug := _valid_slug(href)) is not None}
+            if len(slugs) == 1:
+                return next(iter(slugs))
+
+        return None
