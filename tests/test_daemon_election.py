@@ -8286,38 +8286,17 @@ class TestElectionSettlement:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
         profile = _profile(tmp_path)
-        clock = [0.0]
         reads = 0
 
-        class Inspector:
-            def __init__(self, *args: object, **kwargs: object) -> None:
-                return None
+        def inspect(*args: object) -> OwnerLookup:
+            nonlocal reads
+            reads += 1
+            if reads == 1:
+                return OwnerLookup(state=OwnerState.ABSENT, reason="observed absent")
+            raise daemon_module._DescriptorReadTimeout("late")
 
-            def require_fresh_inspection(self) -> None:
-                return None
-
-            def inspect_until(self, *, timeout: float) -> OwnerLookup:
-                nonlocal reads
-                reads += 1
-                if reads == 1:
-                    return OwnerLookup(
-                        state=OwnerState.ABSENT, reason="observed absent"
-                    )
-                clock[0] += timeout
-                raise daemon_module._DescriptorReadTimeout("late")
-
-        def monotonic() -> float:
-            now = clock[0]
-            clock[0] += 0.001
-            return now
-
-        monkeypatch.setattr(election_module, "_DescriptorInspector", Inspector)
-        monkeypatch.setattr(election_module.time, "monotonic", monotonic)
-        monkeypatch.setattr(
-            election_module.time,
-            "sleep",
-            lambda seconds: clock.__setitem__(0, clock[0] + seconds),
-        )
+        monkeypatch.setattr(daemon_module, "_inspect", inspect)
+        _elect_on_a_controlled_clock(monkeypatch, read_seconds=0.1)
         monkeypatch.setattr(
             spawn_module, "_start_owner", lambda *a, **k: Attempt.CONTENDED
         )
