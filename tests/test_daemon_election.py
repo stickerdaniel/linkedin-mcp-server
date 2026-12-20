@@ -5396,29 +5396,50 @@ class TestRealOwner:
         published["package_version"] = "1.0.0"
         descriptor_file.write_text(json.dumps(published, indent=2, sort_keys=True))
 
-        started = time.monotonic()
+        import psutil
+
+        stale_gone_at: list[float] = []
+        watching = threading.Event()
+
+        def watch_the_stale_owner() -> None:
+            while not watching.is_set():
+                if not _alive(old_pid):
+                    stale_gone_at.append(time.time())
+                    return
+                watching.wait(0.01)
+
+        watcher = threading.Thread(target=watch_the_stale_owner, daemon=True)
+        watcher.start()
         second = _run_frontend(profile)
-        elapsed = time.monotonic() - started
         try:
             assert second["state"] == OwnerState.ATTACHABLE.value, second
             assert second["started"] is True, "no replacement owner was elected"
             assert second["pid"] != old_pid, "the stale owner is still serving"
 
-            for _ in range(500):
-                if not _alive(old_pid):
-                    break
-                time.sleep(0.01)
-            assert not _alive(old_pid), "the stale owner never stood down"
+            watcher.join(timeout=5)
+            assert stale_gone_at, "the stale owner never stood down"
 
             # And it has to be quick, because this happens on the launch after
             # every upgrade and the user is waiting for their client to come up.
             # Asserted separately from correctness because the two failed
             # separately: with the post-turnover wait reinstated the outcome was
             # still right and it took a minute and a quarter instead of three
-            # seconds. Measured at 2.1s here, so the bound is generous enough for
-            # a loaded CI machine and far below the stall it guards against.
-            assert elapsed < 30, f"the upgrade took {elapsed:.1f}s"
+            # seconds.
+            #
+            # Measured from the stale owner's exit to the replacement's process
+            # creation. A healthy turnover creates the replacement first, since
+            # the lock frees before the process exits. Interpreter start, imports
+            # and the replacement's boot fall outside this window, and they
+            # stretch with machine load: a healthy upgrade took 55.5s and 73.3s
+            # end to end on a loaded developer machine (observed 2026-12-20),
+            # while the stall this guards against is a whole election budget.
+            replacement = psutil.Process(cast(int, second["pid"]))
+            waited = replacement.create_time() - stale_gone_at[0]
+            assert waited < 30, (
+                f"the replacement started {waited:.1f}s after the stale owner left"
+            )
         finally:
+            watching.set()
             _stop(second.get("pid"))
             _stop(old_pid)
 
