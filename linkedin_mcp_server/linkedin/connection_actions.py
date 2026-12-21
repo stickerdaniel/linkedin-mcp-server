@@ -173,7 +173,9 @@ function matchesProfile(anchor, username) {
 # - hasInvite: vanityName-scoped invite anchor anywhere in document.
 #   Searches document (not main) so a post-More-menu reread sees
 #   portal-rendered menu items. New profile cards can also expose Connect
-#   as a link to the target profile with a Connect component key.
+#   as a link to the target profile, or to the site root, with a Connect
+#   component key. A site-root link names nobody, so it only counts in the
+#   top card: the action root can be a sidebar card for someone else.
 # - hasComposeInActionRoot: any /messaging/compose/ anchor exists inside
 #   the action root. Scoped to main (not document) to avoid the More
 #   menu's "Send profile in a message" anchor, which is a compose URL
@@ -213,6 +215,7 @@ ACTION_SIGNALS_JS = (
   const hasEditIntro = !!main.querySelector(editSel);
 
   const actionRoot = findActionRoot(main);
+  const topCard = main.querySelector('section') || main.firstElementChild || main;
 
   let hasComposeInActionRoot = false;
   let hasLabeledActionButton = false;
@@ -227,13 +230,13 @@ ACTION_SIGNALS_JS = (
       }
     }
     for (const a of actionRoot.querySelectorAll('a[href][aria-label]')) {
-      if (!matchesProfile(a, username)) continue;
-
       // The Connect component key distinguishes it from the Pending link.
       const key = a.getAttribute('componentkey') || '';
       if (/^ConnectButtonstate:invitation:urn:li:member:\d+_connect$/.test(key)) {
+        const isSiteRoot = a.origin === location.origin && a.pathname === '/';
+        if (!matchesProfile(a, username) && !(isSiteRoot && topCard.contains(a))) continue;
         if (a.getAttribute('aria-disabled') !== 'true') hasInvite = true;
-      } else {
+      } else if (matchesProfile(a, username)) {
         hasLabeledActionAnchor = true;
       }
     }

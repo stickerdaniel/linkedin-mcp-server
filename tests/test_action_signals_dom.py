@@ -256,6 +256,23 @@ def sidebar_section(labels: Labels) -> str:
 """
 
 
+def root_connect_card(labels: Labels) -> str:
+    """The card reported in #1653: only the component key identifies Connect."""
+    return f"""
+<section>
+  <div>
+    <a href="https://www.linkedin.com/" aria-label="{labels.connect}"
+       aria-disabled="false"
+       componentkey="ConnectButtonstate:invitation:urn:li:member:123_connect">
+      {labels.connect}
+    </a>
+    <a href="/messaging/compose/" aria-disabled="false">{labels.message}</a>
+    <button aria-expanded="false">{labels.more}</button>
+  </div>
+</section>
+"""
+
+
 def unrelated_matching_widget(labels: Labels) -> str:
     """A later-section widget with the exact incoming-row shape."""
     return f"""
@@ -548,6 +565,7 @@ class TestConnectionStateIsStructural:
             (USER, "false", "connectable"),
             (USER, "true", "follow_only"),
             ("someone-else", "false", "follow_only"),
+            ("someone-else/overlay/connect", "false", "follow_only"),
         ],
     )
     async def test_profile_connect_link(self, dom_page, target, disabled, expected):
@@ -566,6 +584,31 @@ class TestConnectionStateIsStructural:
 """
 
         await _in_every_locale(dom_page, modern_connect, expected, _state)
+
+    @pytest.mark.parametrize(
+        ("disabled", "expected"),
+        [
+            ("false", "connectable"),
+            ("true", "already_connected"),
+        ],
+    )
+    async def test_root_href_connect_link(self, dom_page, disabled, expected):
+        def card(labels: Labels) -> str:
+            return root_connect_card(labels).replace(
+                'aria-disabled="false"', f'aria-disabled="{disabled}"', 1
+            )
+
+        await _in_every_locale(dom_page, card, expected, _state)
+
+    async def test_root_href_connect_link_outside_the_top_card(self, dom_page):
+        # An incoming request has no Message link in its top card, so the action
+        # root is the other card, and its Connect link is for somebody else.
+        await _in_every_locale(
+            dom_page,
+            _both(incoming_top_card, root_connect_card),
+            "incoming_request",
+            _state,
+        )
 
     async def test_a_sidebar_invite_for_another_user_is_not_connectable(self, dom_page):
         # The invite anchor is vanityName-scoped, so a mutual-connection card
