@@ -157,6 +157,10 @@
       "description": "Search LinkedIn posts/content globally by keyword (the 'Posts' tab) with an optional recency filter (past-24h/past-week/past-month) and content-type filter (e.g. documents); returns unordered candidate permalinks in references"
     },
     {
+      "name": "create_post",
+      "description": "Compose and publish a text or image post on LinkedIn with explicit confirmation; validates text and optional local image path before opening the browser and refuses to overwrite an existing draft"
+    },
+    {
       "name": "get_session_status",
       "description": "Diagnose saved-session files and the serving process's browser state without opening a browser or contacting LinkedIn"
     },
