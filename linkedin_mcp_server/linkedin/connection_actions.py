@@ -207,11 +207,28 @@ ACTION_SIGNALS_JS = (
   const main = document.querySelector('main');
   if (!main) return null;
 
+  const isVisible = (el) =>
+    !el.closest('[hidden], [aria-hidden="true"]') &&
+    (typeof el.checkVisibility !== 'function' ||
+      el.checkVisibility({ visibilityProperty: true, opacityProperty: true }));
+  const isCustomInviteLink = (a) => {
+    if (a.origin !== location.origin) return false;
+    if (!/^\/preload\/custom-invite\/?$/.test(a.pathname)) return false;
+    const vanity = new URLSearchParams(a.search).get('vanityName');
+    return vanity !== null && vanity.toLowerCase() === username.toLowerCase();
+  };
+
   const safe = CSS.escape(username);
-  const inviteSel = `a[href*="/preload/custom-invite/?vanityName=${safe}"]`;
   const editSel = `a[href*="/in/${safe}/edit/intro/"]`;
 
-  let hasInvite = !!document.querySelector(inviteSel);
+  let hasInvite = [
+    ...document.querySelectorAll('a[href*="/preload/custom-invite/"]'),
+  ].some(
+    (a) =>
+      isCustomInviteLink(a) &&
+      isVisible(a) &&
+      a.getAttribute('aria-disabled') !== 'true'
+  );
   const hasEditIntro = !!main.querySelector(editSel);
 
   const actionRoot = findActionRoot(main);
@@ -226,10 +243,6 @@ ACTION_SIGNALS_JS = (
     /^ConnectButtonstate:invitation:urn:li:member:\d+_pending$/.test(
       a.getAttribute('componentkey') || ''
     );
-  const isVisible = (el) =>
-    !el.closest('[hidden], [aria-hidden="true"]') &&
-    (typeof el.checkVisibility !== 'function' ||
-      el.checkVisibility({ visibilityProperty: true, opacityProperty: true }));
   // A container that links to another member's profile belongs to them.
   const linksToOtherMember = (root) =>
     [...root.querySelectorAll('a[href]')].some(
@@ -244,15 +257,24 @@ ACTION_SIGNALS_JS = (
     );
   // Some top cards (live 2026-12-20) give the Pending link a bare-origin
   // href instead of the profile URL, so only its place can scope it: it
-  // must sit in the top card, the first <section> of main. When <main> has
-  // no <section> and falls back to a wider wrapper, also require that the
-  // wrapper links to no other member.
+  // must sit in the top card, the first <section> of main. Walk up inside
+  // topCard so a nested other-member card cannot pass, without letting an
+  // unrelated member link at the top <section> level suppress the row.
   const isBareOrigin = (a) => a.origin === location.origin && a.pathname === '/';
   const topSection = main.querySelector('section');
   const topCard = topSection || main.firstElementChild || main;
-  const bareOriginScopeSafe = Boolean(topSection) || !linksToOtherMember(topCard);
-  const isTopCardBareOrigin = (a) =>
-    isBareOrigin(a) && topCard.contains(a) && bareOriginScopeSafe;
+  const rowLinksToOtherMember = (row) => {
+    for (
+      let el = row;
+      el && el !== topCard && el !== main;
+      el = el.parentElement
+    ) {
+      if (linksToOtherMember(el)) return true;
+    }
+    return !topSection && linksToOtherMember(topCard);
+  };
+  const isTopCardBareOrigin = (a, row) =>
+    isBareOrigin(a) && topCard.contains(a) && !rowLinksToOtherMember(row);
 
   let hasComposeInActionRoot = false;
   let hasLabeledActionButton = false;
@@ -269,7 +291,7 @@ ACTION_SIGNALS_JS = (
         break;
       }
     }
-    rootIsOtherMember = linksToOtherMember(actionRoot);
+    rootIsOtherMember = rowLinksToOtherMember(actionRoot);
     for (const a of actionRoot.querySelectorAll('a[href][aria-label]')) {
       if (!isVisible(a)) continue;
       const toProfile = matchesProfile(a, username);
@@ -284,7 +306,7 @@ ACTION_SIGNALS_JS = (
         }
       } else if (
         toProfile ||
-        (isPendingLink(a) && isTopCardBareOrigin(a) && !rootIsOtherMember)
+        (isPendingLink(a) && isTopCardBareOrigin(a, actionRoot))
       ) {
         hasLabeledActionAnchor = true;
       }
@@ -333,8 +355,7 @@ ACTION_SIGNALS_JS = (
       if (
         row &&
         row !== main &&
-        (matchesProfile(a, username) ||
-          (isBareOrigin(a) && bareOriginScopeSafe)) &&
+        (matchesProfile(a, username) || isTopCardBareOrigin(a, row)) &&
         !linksToOtherMember(row)
       ) {
         hasLabeledActionAnchor = true;
@@ -363,13 +384,41 @@ OPEN_MORE_BUTTON_JS = (
     r"""
 (() => {
 """
+    + _MATCHES_PROFILE_JS
     + _FIND_ACTION_ROOT_FN_JS
     + r"""
   const main = document.querySelector('main');
   if (!main) return false;
-  const topCard = main.querySelector('section') || main.firstElementChild || main;
+  const topSection = main.querySelector('section');
+  const topCard = topSection || main.firstElementChild || main;
   const actionRoot = findActionRoot(main);
   if (!actionRoot || !topCard.contains(actionRoot)) return false;
+  const pageMatch = /^\/in\/([^/]+)/.exec(location.pathname);
+  if (pageMatch) {
+    let pageUser = '';
+    try {
+      pageUser = decodeURIComponent(pageMatch[1]);
+    } catch {
+      pageUser = '';
+    }
+    if (pageUser) {
+      const linksOther = (root) =>
+        [...root.querySelectorAll('a[href]')].some(
+          (a) =>
+            a.origin === location.origin &&
+            /^\/in\/[^/]+\/?$/.test(a.pathname) &&
+            !matchesProfile(a, pageUser)
+        );
+      for (
+        let el = actionRoot;
+        el && el !== topCard && el !== main;
+        el = el.parentElement
+      ) {
+        if (linksOther(el)) return false;
+      }
+      if (!topSection && linksOther(topCard)) return false;
+    }
+  }
   const moreBtn = actionRoot.querySelector('button[aria-expanded]');
   if (!moreBtn) return false;
   moreBtn.click();
@@ -1008,11 +1057,16 @@ class ConnectionActions:
         # 1st-degree connection and a 2nd-degree profile whose Connect
         # control sits inside More (observed live 2026-12-19). Check More
         # before treating the profile as already connected.
+        used_more_menu = False
         if state == "already_connected":
             more_signals = await self._read_more_menu_signals(username)
-            if more_signals is not None and more_signals.has_invite_anchor:
+            if (
+                more_signals is not None
+                and connection.detect_connection_state(more_signals) == "connectable"
+            ):
                 signals = more_signals
-                state = connection.detect_connection_state(signals)
+                state = "connectable"
+                used_more_menu = True
         if state == "already_connected" and await self._invitation_is_pending(username):
             state = "pending"
         if state == "already_connected":
@@ -1081,8 +1135,13 @@ class ConnectionActions:
         # can proceed with the deeplink.
         if state == "follow_only":
             more_signals = await self._read_more_menu_signals(username)
-            if more_signals is not None:
+            if (
+                more_signals is not None
+                and connection.detect_connection_state(more_signals) == "connectable"
+            ):
                 signals = more_signals
+                state = "connectable"
+                used_more_menu = True
 
         invite_url = (
             "https://www.linkedin.com/preload/custom-invite/"
@@ -1095,7 +1154,7 @@ class ConnectionActions:
         # non-submitting probe so we can report the Premium note-quota block
         # without accidentally sending from a follow-only or otherwise
         # unavailable profile.
-        if not signals.has_invite_anchor:
+        if state != "connectable" or not signals.has_invite_anchor:
             if note:
                 logger.info(
                     "No visible invite anchor for %s; probing custom-invite deeplink "
@@ -1142,6 +1201,15 @@ class ConnectionActions:
 
         verified = await self._read_main_profile(username)
         verified_signals = await self._read_action_signals(username)
+        if (
+            used_more_menu
+            and not verified_signals.has_invite_anchor
+            and connection.detect_connection_state(verified_signals)
+            in ("already_connected", "follow_only")
+        ):
+            more_verified = await self._read_more_menu_signals(username)
+            if more_verified is not None and more_verified.has_invite_anchor:
+                verified_signals = more_verified
         if verified_signals.has_invite_anchor:
             # The same settle retry as the accept path: an immediate re-read
             # can still render Connect for an invitation LinkedIn already
@@ -1151,10 +1219,17 @@ class ConnectionActions:
             await asyncio.sleep(3.0)
             retry = await self._read_main_profile(username)
             retry_signals = await self._read_action_signals(username)
-            if connection.detect_connection_state(retry_signals) in (
-                "pending",
-                "already_connected",
+            retry_state = connection.detect_connection_state(retry_signals)
+            if (
+                used_more_menu
+                and not retry_signals.has_invite_anchor
+                and retry_state in ("already_connected", "follow_only")
             ):
+                more_retry = await self._read_more_menu_signals(username)
+                if more_retry is not None and more_retry.has_invite_anchor:
+                    retry_signals = more_retry
+                    retry_state = connection.detect_connection_state(retry_signals)
+            if retry_state in ("pending", "already_connected"):
                 verified, verified_signals = retry, retry_signals
         verified_text = verified.get("sections", {}).get("main_profile", "")
         verified_state = connection.detect_connection_state(verified_signals)

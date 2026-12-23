@@ -666,6 +666,20 @@ class TestConnectionStateIsStructural:
             dom_page, hidden_profile_pending_top_card, "already_connected", _state
         )
 
+    async def test_legacy_custom_invite_requires_exact_visible_target(self, dom_page):
+        for bad_anchor in (
+            f'<a href="/preload/custom-invite/?vanityName={USER}-other">Connect</a>',
+            f'<a href="/preload/custom-invite/?vanityName={USER}" style="display: none">Connect</a>',
+            f'<a href="/preload/custom-invite/?vanityName={USER}" aria-disabled="true">Connect</a>',
+        ):
+            html = (
+                f'<section class="topcard"><div>{bad_anchor}'
+                '<a href="/messaging/compose/">Message</a>'
+                '<button aria-expanded="false" aria-label="More">More</button>'
+                "</div></section>"
+            )
+            assert await _state(dom_page, html) != "connectable", bad_anchor
+
     async def test_pending_top_card_without_a_message_link(self, dom_page):
         def pending_follow_top_card(labels: Labels) -> str:
             return f"""
@@ -765,7 +779,13 @@ class TestConnectionStateIsStructural:
             }
             assert all(state != "pending" for state in answers.values()), answers
 
-        # Also reject a nested other-member card when <main> has no <section>.
+        # Also reject a nested other-member card whether or not <main> has <section>.
+        nested_in_section = (
+            '<section class="topcard">'
+            '<div class="card"><a href="https://www.linkedin.com/in/rahul-g/">Rahul</a>'
+            '<div><a href="/" aria-label="Pending" componentkey="ConnectButtonstate:invitation:urn:li:member:456_pending">Pending</a>'
+            '<button type="button">More</button></div></div></section>'
+        )
         nested_without_section = (
             '<div class="wrapper">'
             '<div class="topcard"><button type="button" aria-expanded="false">More</button></div>'
@@ -773,6 +793,7 @@ class TestConnectionStateIsStructural:
             '<div><a href="/" aria-label="Pending" componentkey="ConnectButtonstate:invitation:urn:li:member:456_pending">Pending</a>'
             '<button type="button">More</button></div></div></div>'
         )
+        assert await _state(dom_page, nested_in_section) != "pending"
         assert await _state(dom_page, nested_without_section) != "pending"
 
     @pytest.mark.parametrize(
@@ -944,10 +965,11 @@ class TestConnectionStateIsStructural:
             mock_nav.assert_awaited_once()
             mock_submit.assert_awaited_once()
 
-        # 2. Restricted top card + sidebar member card whose More button opens
-        #    a portal menu with a bare-origin Connect link: opener must not
-        #    click outside the top card, and submission must stay blocked.
-        restricted_with_sidebar = f"""<html><body>
+        # 2. Restricted top card + sidebar member card (Follow+Message+More,
+        #    Message+More, and sectionless wrapper): opener must never click
+        #    outside the target top card, and submission must stay blocked.
+        for html in (
+            f"""<html><body>
 <main>
   {restricted_top_card(ENGLISH)}
   <section class="sidebar">
@@ -956,36 +978,76 @@ class TestConnectionStateIsStructural:
       <button type="button" aria-label="{ENGLISH.follow}">{ENGLISH.follow}</button>
       <a href="/messaging/compose/?profileUrn=urn%3Ali%3Afsd_profile%3AOTHER">{ENGLISH.message}</a>
       <button type="button" aria-expanded="false" aria-label="{ENGLISH.more}"
-        onclick="const m=document.createElement('div');m.setAttribute('role','menu');m.innerHTML='<a href=\\'https://www.linkedin.com/\\' aria-label=\\'Connect\\' role=\\'menuitem\\' componentkey=\\'ConnectButtonstate:invitation:urn:li:member:999_connect\\'>Connect</a>';document.body.appendChild(m);"
+        onclick="document.body.setAttribute('data-sidebar-clicked','1')"
         >{ENGLISH.more}</button>
     </div>
   </section>
 </main>
-</body></html>"""
-        await dom_page.set_content(restricted_with_sidebar)
-        session = PageSession(cast(Page, dom_page))
-        read_profile = AsyncMock(
-            return_value={
-                "url": f"https://www.linkedin.com/in/{USER}/",
-                "sections": {"main_profile": "Restricted"},
-            }
-        )
-        actions = ConnectionActions(session, PageNavigator(session), read_profile)
-        with (
-            patch.object(
-                PageNavigator, "_navigate_to_page", new_callable=AsyncMock
-            ) as mock_nav,
-            patch.object(
-                actions,
-                "_submit_invite_dialog",
-                new_callable=AsyncMock,
-                return_value=(True, False, None),
-            ) as mock_submit,
+</body></html>""",
+            f"""<html><body>
+<main>
+  {restricted_top_card(ENGLISH)}
+  <section class="sidebar">
+    <div class="card">
+      <a href="/in/other-member/">Other</a>
+      <a href="/messaging/compose/?profileUrn=urn%3Ali%3Afsd_profile%3AOTHER">{ENGLISH.message}</a>
+      <button type="button" aria-expanded="false" aria-label="{ENGLISH.more}"
+        onclick="document.body.setAttribute('data-sidebar-clicked','1')"
+        >{ENGLISH.more}</button>
+    </div>
+  </section>
+</main>
+</body></html>""",
+            f"""<html><body>
+<main>
+  <div class="wrapper">
+    <div class="topcard"><button type="button" aria-expanded="false">{ENGLISH.more}</button></div>
+    <div class="card">
+      <a href="/in/other-member/">Other</a>
+      <a href="/messaging/compose/?profileUrn=urn%3Ali%3Afsd_profile%3AOTHER">{ENGLISH.message}</a>
+      <button type="button" aria-expanded="false" aria-label="{ENGLISH.more}"
+        onclick="document.body.setAttribute('data-sidebar-clicked','1')"
+        >{ENGLISH.more}</button>
+    </div>
+  </div>
+</main>
+</body></html>""",
         ):
-            result = await actions.connect_with_person(USER)
-        assert result["status"] == "connect_unavailable"
-        mock_nav.assert_not_awaited()
-        mock_submit.assert_not_awaited()
+            await dom_page.set_content(html)
+            session = PageSession(cast(Page, dom_page))
+            read_profile = AsyncMock(
+                return_value={
+                    "url": f"https://www.linkedin.com/in/{USER}/",
+                    "sections": {"main_profile": "Restricted"},
+                }
+            )
+            actions = ConnectionActions(session, PageNavigator(session), read_profile)
+            with (
+                patch.object(
+                    actions,
+                    "_invitation_is_pending",
+                    new_callable=AsyncMock,
+                    return_value=False,
+                ),
+                patch.object(
+                    PageNavigator, "_navigate_to_page", new_callable=AsyncMock
+                ) as mock_nav,
+                patch.object(
+                    actions,
+                    "_submit_invite_dialog",
+                    new_callable=AsyncMock,
+                    return_value=(True, False, None),
+                ) as mock_submit,
+            ):
+                await actions.connect_with_person(USER)
+            assert (
+                await dom_page.evaluate(
+                    "document.body.getAttribute('data-sidebar-clicked')"
+                )
+                is None
+            )
+            mock_nav.assert_not_awaited()
+            mock_submit.assert_not_awaited()
 
     @pytest.mark.parametrize(
         ("menu_connect_html", "expect_invite"),
