@@ -107,6 +107,13 @@
     },
     {
       "call": "extract_feed",
+      "kind": "evaluate",
+      "operation": "post_cards",
+      "program_digest": "cfde2e240fa5",
+      "section": "feed"
+    },
+    {
+      "call": "extract_feed",
       "delta_x": 0,
       "delta_y": 2000,
       "kind": "mouse.wheel",
@@ -140,9 +147,23 @@
     },
     {
       "call": "extract_feed",
+      "kind": "evaluate",
+      "operation": "post_cards",
+      "program_digest": "cfde2e240fa5",
+      "section": "feed"
+    },
+    {
+      "call": "extract_feed",
       "kind": "sleep",
       "reason": "sleep",
       "seconds": 0.2,
+      "section": "feed"
+    },
+    {
+      "call": "extract_feed",
+      "kind": "evaluate",
+      "operation": "post_cards",
+      "program_digest": "cfde2e240fa5",
       "section": "feed"
     },
     {
@@ -179,11 +200,12 @@
     }
   ],
   "result": {
+    "posts": [],
     "references": [
       {
         "context": "feed",
         "kind": "feed_post",
-        "url": "/posts/policy-ugcPost-123-example"
+        "url": "/posts/policy-ugcPost-1234567890-example"
       }
     ],
     "text": "Feed content"

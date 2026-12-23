@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -100,12 +101,19 @@ class PageSession:
         """Close an obstructing modal when one is present."""
         return await handle_modal_close(self.page)
 
-    async def scroll_body(self, pause_time: float = 1.0, max_scrolls: int = 10) -> None:
+    async def scroll_body(
+        self,
+        pause_time: float = 1.0,
+        max_scrolls: int = 10,
+        *,
+        after_scroll: Callable[[], Awaitable[None]] | None = None,
+    ) -> None:
         """Scroll the page body through the shared utility boundary."""
         await scroll_to_bottom(
             self.page,
             pause_time=pause_time,
             max_scrolls=max_scrolls,
+            after_scroll=after_scroll,
         )
 
     async def scroll_job_sidebar(

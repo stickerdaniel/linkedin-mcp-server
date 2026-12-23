@@ -88,11 +88,29 @@
       "timeout_ms": 10000
     },
     {
+      "call": "search_posts",
+      "kind": "evaluate",
+      "operation": "post_cards",
+      "program_digest": "cfde2e240fa5"
+    },
+    {
       "actual_scrolls": 2,
       "call": "search_posts",
       "kind": "boundary.scroll_body",
       "max_scrolls": 10,
       "pause_time": 0.5
+    },
+    {
+      "call": "search_posts",
+      "kind": "evaluate",
+      "operation": "post_cards",
+      "program_digest": "cfde2e240fa5"
+    },
+    {
+      "call": "search_posts",
+      "kind": "evaluate",
+      "operation": "post_cards",
+      "program_digest": "cfde2e240fa5"
     },
     {
       "arg": {
@@ -113,6 +131,7 @@
     }
   ],
   "result": {
+    "posts": [],
     "section_names": [
       "search_results"
     ],

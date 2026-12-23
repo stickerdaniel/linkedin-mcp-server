@@ -70,6 +70,7 @@ Every tool that reads LinkedIn returns `{"url": str, "sections": {name: raw_text
 - `references`: `{section: [{kind, url, text?, context?, value?}]}`, compact links to people, companies and posts. LinkedIn URLs are relative paths to save tokens.
 - `section_errors`: `{section: {error_type, error_message, ...}}` for a problem with one section, reported without failing the whole call.
 - `unknown_sections`: section names the caller asked for that do not exist.
+- `posts` lists rendered cards in the order first seen for `get_feed`, `search_posts` and `get_company_posts`. Each card has `author_name`, `author_url`, `author_headline`, `text`, `is_truncated`, `outbound_links`, `relative_time`, `published_at_source`, `urn_aliases`, and nullable `canonical_urn`, `permalink`, and `published_at`. `identity_status` is `"verified"` or `"unresolved"`. An unresolved card can still have a timestamp from the page. `reshared_post` is null or contains `text`, `canonical_urn`, and `permalink`.
 - `job_ids`: returned by `search_jobs` and `get_saved_jobs`.
 - `total` and `promoted_job_ids`: returned by `search_jobs`. `total` is `{count, exact}`, the result count LinkedIn advertises. `promoted_job_ids` is the promoted subset of `job_ids`.
 - `pagination`: returned by `search_jobs` unless a failure stopped it. `{pages_fetched, next_offset, reason}`, where `reason` is `complete`, `max_pages`, `time_budget` or `no_new_ids`.

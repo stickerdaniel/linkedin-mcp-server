@@ -1,6 +1,7 @@
 """Utility functions for page-reading operations."""
 
 import asyncio
+from collections.abc import Awaitable, Callable
 import logging
 import time
 from typing import Any
@@ -325,7 +326,11 @@ async def detect_rate_limit(page: Page) -> None:
 
 
 async def scroll_to_bottom(
-    page: Page, pause_time: float = 1.0, max_scrolls: int = 10
+    page: Page,
+    pause_time: float = 1.0,
+    max_scrolls: int = 10,
+    *,
+    after_scroll: Callable[[], Awaitable[None]] | None = None,
 ) -> None:
     """Scroll to the bottom of the page to trigger lazy loading.
 
@@ -340,6 +345,8 @@ async def scroll_to_bottom(
         await asyncio.sleep(pause_time)
 
         new_height = await page.evaluate("document.body.scrollHeight")
+        if after_scroll is not None:
+            await after_scroll()
         if new_height == previous_height:
             logger.debug("Reached bottom after %d scrolls", i + 1)
             break

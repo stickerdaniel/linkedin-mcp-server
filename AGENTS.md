@@ -159,6 +159,7 @@ Optional additional keys:
 - `references: {section_name: [{kind, url, text?, context?, value?}]}` — LinkedIn URLs are relative paths; `value` carries non-URL identifiers (e.g. company URN id for `kind: "company_urn"`)
 - `section_errors: {section_name: {error_type, error_message, issue_template_path, runtime, ...}}`
 - `unknown_sections: [name, ...]`
+- `posts` (get_feed, search_posts and get_company_posts) lists rendered cards in the order first seen. Each card has `author_name`, `author_url`, `author_headline`, `text`, `is_truncated`, `outbound_links`, `relative_time`, `published_at_source`, `urn_aliases`, and nullable `canonical_urn`, `permalink`, and `published_at`. `identity_status` is `"verified"` or `"unresolved"`. An unresolved card can still have a timestamp from the page. `reshared_post` is null or contains `text`, `canonical_urn`, and `permalink`.
 - `job_ids: [id, ...]` (search_jobs and get_saved_jobs)
 - `total: {count, exact}` (search_jobs only) — the result count LinkedIn advertises on the first page; `exact` is false for a lower bound such as "500+"
 - `promoted_job_ids: [id, ...]` (search_jobs only) — the subset of `job_ids` shown as promoted; present only when every page could be read, so an empty list means none were

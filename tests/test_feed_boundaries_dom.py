@@ -205,3 +205,123 @@ class TestBoundaryAnchorsAgainstRealDom:
         )
 
         assert result["posts"][0]["urn"] == "urn:li:activity:111"
+
+
+async def test_structured_card_owns_author_urn_links_and_reshare(dom_page):
+    from linkedin_mcp_server.linkedin.post_cards import (
+        POST_CARDS_JS,
+        PostCardAccumulator,
+    )
+
+    await snapshot(
+        dom_page,
+        """
+        <article componentkey="update-card-focus7Tt7_KXF9-05j2P_CAbFJ9CI2qxl0cRQkaFeedType_MAIN">
+          <p><a href="/in/grace/">Grace Hopper</a> likes this</p>
+          <header>
+            <a href="/in/ada/">Ada Lovelace</a>
+            <p>Mathematician</p>
+            <time datetime="2024-07-05T09:01:32Z">3d</time>
+          </header>
+          <div data-id="urn:li:activity:7214916299838103554">
+            Engines never tire.
+            <a href="https://example.org/notes">Notes</a>
+          </div>
+          <button>See more</button>
+          <article data-urn="urn:li:ugcPost:7424761688761069570">
+            <a href="/in/compiler/">Compiler author</a>
+            <p>A note on compilers</p>
+          </article>
+        </article>
+        """,
+    )
+    raw = await dom_page.evaluate(POST_CARDS_JS)
+    assert raw[0]["card_keys"] == ["7Tt7_KXF9-05j2P_CAbFJ9CI2qxl0cRQka"]
+    cards = PostCardAccumulator()
+    cards.add_snapshot(raw)
+    (post,) = cards.finalize()
+    assert (post["author_name"], post["author_headline"]) == (
+        "Ada Lovelace",
+        "Mathematician",
+    )
+    assert post["author_url"] == "/in/ada/"
+    assert post["relative_time"] == "3d"
+    assert post["is_truncated"] is True
+    assert post["canonical_urn"] == "urn:li:activity:7214916299838103554"
+    reshared = post["reshared_post"]
+    assert reshared is not None
+    assert reshared["canonical_urn"] == "urn:li:ugcPost:7424761688761069570"
+    assert "A note on compilers" not in post["text"]
+
+
+async def test_composer_and_reactor_do_not_become_posts_or_authors(dom_page):
+    from linkedin_mcp_server.linkedin.post_cards import POST_CARDS_JS
+
+    await snapshot(
+        dom_page,
+        """
+        <div role="listitem">
+          <a href="/in/grace/">Grace Hopper</a>
+          <button>Start a post</button>
+          <div role="textbox" contenteditable="true"></div>
+        </div>
+        <article>
+          <div><a href="/in/grace/">Grace Hopper</a> reposted this</div>
+          <div><a href="/in/ada/">Ada Lovelace</a></div>
+          <time>3d</time>
+          <p>Engines never tire.</p>
+        </article>
+        """,
+    )
+    (post,) = await dom_page.evaluate(POST_CARDS_JS)
+    assert post["author_url"] == "/in/ada/"
+    assert post["text"] == "Engines never tire."
+
+
+async def test_foreign_locale_uses_structured_time_and_actor(dom_page):
+    from linkedin_mcp_server.linkedin.post_cards import POST_CARDS_JS
+
+    await snapshot(
+        dom_page,
+        """
+        <article data-urn="urn:li:activity:7214916299838103554">
+          <header>
+            <a href="/in/ada/">Ada Lovelace</a>
+            <time datetime="2024-07-05T09:01:32Z">3 j</time>
+          </header>
+          <p>Un article sur les moteurs.</p>
+          <button>See more</button>
+        </article>
+        """,
+    )
+    await dom_page.evaluate("document.documentElement.lang = 'fr-FR'")
+    (post,) = await dom_page.evaluate(POST_CARDS_JS)
+    assert post["author_url"] == "/in/ada/"
+    assert post["dom_time"] == "2024-07-05T09:01:32Z"
+    assert post["relative_time"] is None
+    assert post["is_truncated"] is False
+
+
+async def test_structured_snapshots_keep_cards_removed_from_the_dom(dom_page):
+    from linkedin_mcp_server.linkedin.post_cards import (
+        POST_CARDS_JS,
+        PostCardAccumulator,
+    )
+
+    await snapshot(
+        dom_page,
+        '<article data-id="urn:li:activity:7214916299838103554">First post</article>',
+    )
+    cards = PostCardAccumulator()
+    cards.add_snapshot(await dom_page.evaluate(POST_CARDS_JS))
+    await dom_page.locator("main").evaluate(
+        """root => {
+            root.firstElementChild.remove();
+            const next = document.createElement('article');
+            next.dataset.id = 'urn:li:ugcPost:7424761688761069570';
+            next.textContent = 'Second post';
+            root.append(next);
+        }"""
+    )
+    cards.add_snapshot(await dom_page.evaluate(POST_CARDS_JS))
+    assert [post["text"] for post in cards.finalize()] == ["First post", "Second post"]

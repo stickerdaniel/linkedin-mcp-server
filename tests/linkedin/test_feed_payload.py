@@ -396,3 +396,89 @@ class TestContentSearchDocumentFixture:
     def test_no_member_identifiers_survive_in_permalinks(self):
         urls = permalink_paths_from_payload(self._fixture_text())
         assert all("member" not in url and "ACoA" not in url for url in urls)
+
+
+def test_reads_card_keys_from_escaped_sdui_and_stops_at_next_state():
+    from linkedin_mcp_server.linkedin.feed_payload import card_key_urns_from_payload
+
+    first = "pXLA-K7ux0071y5-uYbEr8h8OLq7R-PHo4"
+    second = "950tXpdvRIRVNcMHGa0C74Gv3Cci06IPXg"
+    urn = "urn:li:ugcPost:7424761688761069570"
+    payload = (
+        rf"[{{\"id\":\"TranslationState-null{first}\"}},"
+        rf"{{\"id\":\"TranslationState-null{second}\"}},"
+        rf"{{\"id\":\"confirmedReactionState-{urn}\"}}]"
+    )
+    assert card_key_urns_from_payload(payload) == {second: urn}
+
+
+def test_card_key_and_reaction_in_adjacent_state_lists_are_not_paired():
+    from linkedin_mcp_server.linkedin.feed_payload import card_key_urns_from_payload
+
+    payload = (
+        r"{\"states\":[{\"id\":\"TranslationState-null950tXpdvRIRVNcMHGa0C74Gv3Cci06IPXg\"}]},"
+        r"{\"states\":[{\"id\":\"confirmedReactionState-urn:li:ugcPost:7424761688761069570\"}]}"
+    )
+    assert card_key_urns_from_payload(payload) == {}
+
+
+def test_payload_card_key_conflict_refuses_join():
+    from linkedin_mcp_server.linkedin.feed_payload import card_key_urns_from_payload
+
+    key = "950tXpdvRIRVNcMHGa0C74Gv3Cci06IPXg"
+    payload = (
+        f'[{{"id":"TranslationState-null{key}"}},'
+        '{"id":"reactionState-urn:li:share:7214916299838103554"}],'
+        f'[{{"id":"TranslationState-null{key}"}},'
+        '{"id":"reactionState-urn:li:activity:7424761688761069570"}]'
+    )
+    assert card_key_urns_from_payload(payload) == {}
+
+
+def test_post_payload_drops_ambiguous_aliases_and_foreign_urls():
+    from linkedin_mcp_server.linkedin.feed_payload import PostPayloadEvidence
+
+    evidence = PostPayloadEvidence()
+    evidence.add_payload(
+        '{"activityId":"7214916299838103554","postSlugUrl":'
+        '"https://www.linkedin.com/posts/ada_engines-never-tire-ugcPost-7424761688761069570-Z91"}'
+    )
+    assert evidence.aliases() == {7214916299838103554: 7424761688761069570}
+    evidence.add_payload(
+        '{"activityId":"7214916299838103554","postSlugUrl":'
+        '"https://www.linkedin.com/posts/ada_another-engine-update-ugcPost-7424761688761069571-Z91"},'
+        '{"postSlugUrl":"https://notlinkedin.com/posts/grace_notes-on-compilers-ugcPost-7424761688761069572-Z91"}'
+    )
+    assert evidence.aliases() == {}
+    assert len(evidence.paths) == 2
+
+
+def test_oversized_ids_do_not_break_valid_post_payload_evidence():
+    from linkedin_mcp_server.linkedin.feed_payload import PostPayloadEvidence
+
+    oversized = "7" * 5000
+    slug = "/posts/ada_engines-never-tire-ugcPost-7424761688761069570-Z91"
+    payload = (
+        f'{{"activityId":"{oversized}","postSlugUrl":"https://www.linkedin.com{slug}"}}'
+        f'{{"updateUrnLegacy":"urn:li:activity:{oversized}","url":"https://www.linkedin.com{slug}"}}'
+        f'[{{"id":"TranslationState-null950tXpdvRIRVNcMHGa0C74Gv3Cci06IPXg"}},'
+        f'{{"id":"reactionState-urn:li:activity:{oversized}"}}]'
+        f'{{"postSlugUrl":"https://www.linkedin.com/posts/ada_long-activity-{oversized}-Z91"}}'
+    )
+    evidence = PostPayloadEvidence()
+    evidence.add_payload(payload)
+    assert list(evidence.paths) == permalink_paths_from_payload(payload) == [slug]
+    assert evidence.aliases() == evidence.card_key_urns() == {}
+
+
+def test_sibling_objects_without_shared_state_array_do_not_pair():
+    from linkedin_mcp_server.linkedin.feed_payload import card_key_urns_from_payload
+
+    key = "950tXpdvRIRVNcMHGa0C74Gv3Cci06IPXg"
+    sibling_payload = (
+        f'{{"first":{{"id":"TranslationState-null{key}"}},'
+        '"second":{"id":"reactionState-urn:li:ugcPost:7424761688761069570"}}'
+    )
+    wrapped_sibling = f"[{sibling_payload}]"
+    assert card_key_urns_from_payload(sibling_payload) == {}
+    assert card_key_urns_from_payload(wrapped_sibling) == {}

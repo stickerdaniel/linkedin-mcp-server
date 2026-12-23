@@ -808,3 +808,41 @@ def test_the_real_section_table_is_the_one_the_walk_orders_by():
     """
     assert list(COMPANY_SECTIONS) == ["about", "posts", "jobs"]
     assert list(company_module.COMPANY_SECTIONS) == list(COMPANY_SECTIONS)
+
+
+async def test_company_posts_capture_keeps_initial_cards_after_body_scroll():
+    from .policy_scenarios import _COMMON_ALLOWED, _page, _root, boundaries
+    from .support.policy_trace import FakeClock, ScriptedResponse, TraceRecorder
+
+    recorder = TraceRecorder(
+        "company-post-cards",
+        _COMMON_ALLOWED | {"response.body.start", "response.body.finish"},
+    )
+    page = _page(recorder).script("evaluate:root_content", _root("Final listing text"))
+    first = "urn:li:activity:7214916299838103554"
+    second = "urn:li:ugcPost:7424761688761069570"
+    key = "7Tt7_KXF9-05j2P_CAbFJ9CI2qxl0cRQka"
+    response = ScriptedResponse(
+        recorder,
+        "https://www.linkedin.com/flagship-web/rsc-action/actions/feed",
+        f'[{{"id":"TranslationState-null{key}"}},{{"id":"reactionState-{first}"}}]'.encode(),
+        content_type="text/x-component",
+    )
+    page.script("goto", lambda: page.emit("response", response))
+    page.script(
+        "evaluate:post_cards",
+        [{"text": "Initial post", "card_keys": [key]}],
+        [{"text": "Later post", "urns": [second]}],
+        [],
+    )
+
+    async with boundaries(recorder, FakeClock(recorder)):
+        with recorder.context("get_company_posts"):
+            result = await _reader(page)._capture.extract_page(
+                "https://www.linkedin.com/company/acme/posts/", "posts"
+            )
+
+    assert result.text == "Final listing text"
+    assert result.references == []
+    assert [post["canonical_urn"] for post in result.posts or []] == [first, second]
+    page.assert_clean()

@@ -20,10 +20,13 @@ from linkedin_mcp_server.linkedin.contracts import (
 )
 from linkedin_mcp_server.linkedin.feed_payload import (
     POST_SLUG_URL_RE,
+    PostPayloadEvidence,
     build_feed_references,
     is_feed_payload_response,
+    is_post_component_response,
 )
 from linkedin_mcp_server.linkedin.navigation import PageNavigator
+from linkedin_mcp_server.linkedin.post_cards import PostCardAccumulator
 from linkedin_mcp_server.linkedin.session import PageSession
 from linkedin_mcp_server.linkedin.text import (
     filter_linkedin_noise_lines,
@@ -186,9 +189,13 @@ class FeedReader:
         captured_urls: list[str] = []
         seen_urls: set[str] = set()
         pending_reads: list[asyncio.Task[None]] = []
+        evidence = PostPayloadEvidence()
 
         def _handle_response(resp: Any) -> None:
-            if not is_feed_payload_response(resp.url):
+            legacy = is_feed_payload_response(resp.url)
+            if not legacy and not is_post_component_response(
+                resp.url, getattr(resp, "headers", {}).get("content-type", "")
+            ):
                 return
 
             async def _read() -> None:
@@ -199,18 +206,22 @@ class FeedReader:
                 if not body:
                     return
                 text = body.decode("utf-8", errors="replace")
-                for match in POST_SLUG_URL_RE.finditer(text):
+                for match in POST_SLUG_URL_RE.finditer(text) if legacy else ():
                     post_url = f"https://www.linkedin.com/posts/{match.group('slug')}"
                     if post_url not in seen_urls:
                         seen_urls.add(post_url)
                         captured_urls.append(post_url)
+                try:
+                    evidence.add_payload(text)
+                except Exception:
+                    logger.debug("Post identity payload read failed", exc_info=True)
 
             pending_reads.append(asyncio.create_task(_read()))
 
         page.on("response", _handle_response)
         try:
             return await self._extract_feed_body(
-                url, num_posts, captured_urls, pending_reads, max_scrolls
+                url, num_posts, captured_urls, pending_reads, max_scrolls, evidence
             )
         finally:
             try:
@@ -235,6 +246,7 @@ class FeedReader:
         captured_urls: list[str],
         pending_reads: list[asyncio.Task[None]],
         max_scrolls: int | None = None,
+        evidence: PostPayloadEvidence | None = None,
     ) -> ExtractedSection:
         page = self._session.page
         await self._navigator._navigate_to_page(url)
@@ -272,6 +284,8 @@ class FeedReader:
         cx, cy = viewport["width"] // 2, viewport["height"] // 2
         await page.mouse.move(cx, cy)
 
+        accumulator = PostCardAccumulator()
+        await accumulator.read(self._session)
         scroll_limit = max_scrolls if max_scrolls is not None else _MAX_SCROLLS
         for i in range(scroll_limit):
             count = len(captured_urls)
@@ -313,6 +327,7 @@ class FeedReader:
                 if new_count > count:
                     break
 
+            await accumulator.read(self._session)
             if new_count > count:
                 stale_count = 0
             else:
@@ -330,11 +345,14 @@ class FeedReader:
         # Give any in-flight response reads a beat to finish recording URLs.
         await self._session.delay(0.2)
 
+        await accumulator.read(self._session)
         raw_result = await self._content._extract_root_content(["main"])
         raw = raw_result["text"]
 
         if not raw:
-            return ExtractedSection(text="", references=[])
+            return ExtractedSection(
+                text="", references=[], posts=accumulator.finalize_from(evidence)
+            )
         truncated = truncate_linkedin_noise(raw)
         if not truncated and raw.strip():
             logger.warning(
@@ -353,6 +371,7 @@ class FeedReader:
             post_boundaries = None
         return ExtractedSection(
             text=cleaned,
+            posts=accumulator.finalize_from(evidence),
             references=build_feed_references(
                 raw_result["references"],
                 captured_urls,

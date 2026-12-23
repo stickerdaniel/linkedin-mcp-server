@@ -1478,9 +1478,17 @@ class TestCompanyTools:
         assert result["unknown_sections"] == ["bogus"]
 
     async def test_get_company_posts(self, mock_context, serve_extractor):
+        from linkedin_mcp_server.linkedin.post_cards import PostCardAccumulator
+
+        cards = PostCardAccumulator()
+        cards.add_snapshot(
+            [{"text": "Post 1", "urns": ["urn:li:activity:7214916299838103554"]}]
+        )
         mock_extractor = MagicMock()
         mock_extractor.extract_page = AsyncMock(
-            return_value=ExtractedSection(text="Post 1\nPost 2", references=[])
+            return_value=ExtractedSection(
+                text="Post 1\nPost 2", references=[], posts=cards.finalize()
+            )
         )
 
         from linkedin_mcp_server.tools.company import register_company_tools
@@ -1493,6 +1501,9 @@ class TestCompanyTools:
         result = await tool_fn("testcorp", mock_context)
         assert "posts" in result["sections"]
         assert result["sections"]["posts"] == "Post 1\nPost 2"
+        assert [post["canonical_urn"] for post in result["posts"]] == [
+            "urn:li:activity:7214916299838103554"
+        ]
         assert "pages_visited" not in result
         assert "sections_requested" not in result
 
@@ -3120,7 +3131,7 @@ class TestFeedTools:
         assert result["url"] == "https://www.linkedin.com/feed/"
         assert "feed" in result["sections"]
         assert result["sections"]["feed"] == "Post 1\nPost 2"
-        assert "posts" not in result
+        assert result["posts"] == []
 
     async def test_get_feed_surfaces_references(self, mock_context, serve_extractor):
         """References from the extractor flow through to the tool result."""
@@ -3150,7 +3161,7 @@ class TestFeedTools:
         serve_extractor(mock_extractor)
         tool_fn = await get_tool_fn(mcp, "get_feed")
         result = await tool_fn(mock_context)
-        assert "posts" not in result
+        assert result["posts"] == []
         assert "feed" in result["references"]
         urls = [r["url"] for r in result["references"]["feed"]]
         assert "/posts/alice_hello-ugcPost-1-xx" in urls
@@ -3181,7 +3192,11 @@ class TestFeedTools:
         serve_extractor(mock_extractor)
         tool_fn = await get_tool_fn(mcp, "get_feed")
         result = await tool_fn(mock_context)
-        assert result == {"url": "https://www.linkedin.com/feed/", "sections": {}}
+        assert result == {
+            "url": "https://www.linkedin.com/feed/",
+            "sections": {},
+            "posts": [],
+        }
 
     async def test_get_feed_rate_limited_surfaces_section_error(
         self, mock_context, serve_extractor
