@@ -547,7 +547,7 @@ class TestConnectionStateIsStructural:
         [
             (USER, "false", "connectable"),
             (USER, "true", "follow_only"),
-            ("someone-else", "false", "follow_only"),
+            ("someone-else", "false", "already_connected"),
         ],
     )
     async def test_profile_connect_link(self, dom_page, target, disabled, expected):
@@ -566,6 +566,199 @@ class TestConnectionStateIsStructural:
 """
 
         await _in_every_locale(dom_page, modern_connect, expected, _state)
+
+    async def test_connected_top_card_with_labeled_more_button(self, dom_page):
+        # Live 2026-12-20: 1st-degree top cards render Message plus a More
+        # button carrying both aria-expanded and aria-label. More is not a
+        # primary action button, so the profile must stay already_connected.
+        def labeled_more_connected(labels: Labels) -> str:
+            return connected_top_card(labels).replace(
+                '<button type="button" aria-expanded="false">',
+                f'<button type="button" aria-expanded="false" aria-label="{labels.more}">',
+            )
+
+        await _in_every_locale(
+            dom_page, labeled_more_connected, "already_connected", _state
+        )
+
+    @pytest.mark.parametrize(
+        ("href", "componentkey", "expected"),
+        [
+            (
+                f"/in/{USER}/",
+                "ConnectButtonstate:invitation:urn:li:member:123_pending",
+                "pending",
+            ),
+            # Live 2026-12-20: top-card Pending links use the bare origin too.
+            (
+                "/",
+                "ConnectButtonstate:invitation:urn:li:member:123_pending",
+                "pending",
+            ),
+            # Non-pending bare-origin links (for example Manage notifications)
+            # must not classify as pending.
+            ("/", "7281a867-ac31-49e3-9831-058e9565d4a7", "already_connected"),
+            (
+                "/in/someone-else/",
+                "ConnectButtonstate:invitation:urn:li:member:123_pending",
+                "already_connected",
+            ),
+            (
+                "/feed/",
+                "ConnectButtonstate:invitation:urn:li:member:123_pending",
+                "already_connected",
+            ),
+        ],
+    )
+    async def test_bare_origin_pending_link(
+        self, dom_page, href, componentkey, expected
+    ):
+        def modern_pending(labels: Labels) -> str:
+            return f"""
+<section class="topcard">
+  <div>
+    <a href="/messaging/compose/" aria-disabled="false">{labels.message}</a>
+    <a href="{href}" aria-label="{labels.pending}" aria-disabled="false"
+       componentkey="{componentkey}">
+      {labels.pending}
+    </a>
+    <button aria-expanded="false" aria-label="{labels.more}">{labels.more}</button>
+  </div>
+</section>
+"""
+
+        await _in_every_locale(dom_page, modern_pending, expected, _state)
+
+    async def test_pending_top_card_without_a_message_link(self, dom_page):
+        def pending_follow_top_card(labels: Labels) -> str:
+            return f"""
+<section class="topcard">
+  <div>
+    <a href="/" aria-label="{labels.pending}" aria-disabled="false"
+       componentkey="ConnectButtonstate:invitation:urn:li:member:123_pending">
+      {labels.pending}
+    </a>
+    <button type="button" aria-label="{labels.follow}">{labels.follow}</button>
+    <button type="button" aria-expanded="false" aria-label="{labels.more}">{labels.more}</button>
+  </div>
+</section>
+{sidebar_section(labels)}
+"""
+
+        await _in_every_locale(dom_page, pending_follow_top_card, "pending", _state)
+
+    @pytest.mark.parametrize(
+        ("row_open", "row_close"),
+        [("", ""), ("<div>", "</div>")],
+        ids=["flat", "nested-row"],
+    )
+    async def test_a_bare_origin_pending_for_another_user_is_not_pending(
+        self, dom_page, row_open, row_close
+    ):
+        def other_member_pending_card(labels: Labels) -> str:
+            return f"""
+<section class="highlights">
+  <div class="card">
+    <a href="https://www.linkedin.com/in/rahul-g/">Rahul</a>
+    {row_open}
+    <a href="/" aria-label="{labels.pending}" aria-disabled="false"
+       componentkey="ConnectButtonstate:invitation:urn:li:member:456_pending">
+      {labels.pending}
+    </a>
+    <a href="/messaging/compose/?profileUrn=urn%3Ali%3Afsd_profile%3ABBB">{labels.message}</a>
+    <button type="button">{labels.show_all}</button>
+    {row_close}
+  </div>
+</section>
+"""
+
+        for top_card in (restricted_top_card, follow_only_top_card):
+            answers = {
+                labels.locale: await _state(
+                    dom_page, _both(top_card, other_member_pending_card)(labels)
+                )
+                for labels in LOCALES
+            }
+            assert all(state != "pending" for state in answers.values()), answers
+
+    @pytest.mark.parametrize(
+        ("menu_href", "other_link", "disabled", "wrapper_attr", "expected"),
+        [
+            # Live 2026-12-20: creator-mode More menu mounts outside <main>
+            # with a Connect-keyed anchor instead of /preload/custom-invite/.
+            (
+                f"https://www.linkedin.com/in/{USER}/",
+                f"/in/{USER}/",
+                None,
+                "",
+                "connectable",
+            ),
+            ("https://www.linkedin.com/", f"/in/{USER}/", None, "", "connectable"),
+            (
+                f"https://www.linkedin.com/in/{USER}/",
+                f"/in/{USER}/",
+                "true",
+                "",
+                "follow_only",
+            ),
+            (
+                "https://www.linkedin.com/in/someone-else/",
+                "/in/someone-else/",
+                None,
+                "",
+                "follow_only",
+            ),
+            (
+                "https://www.linkedin.com/",
+                "/in/someone-else/",
+                None,
+                "",
+                "follow_only",
+            ),
+            (
+                f"https://www.linkedin.com/in/{USER}/",
+                f"/in/{USER}/",
+                None,
+                ' style="display: none"',
+                "follow_only",
+            ),
+            (
+                f"https://www.linkedin.com/in/{USER}/",
+                f"/in/{USER}/",
+                None,
+                ' aria-hidden="true"',
+                "follow_only",
+            ),
+        ],
+    )
+    async def test_portal_more_menu_connect_link(
+        self, dom_page, menu_href, other_link, disabled, wrapper_attr, expected
+    ):
+        disabled_attr = f' aria-disabled="{disabled}"' if disabled is not None else ""
+
+        async def _state_with_portal(page, labels: Labels) -> ConnectionState:
+            html = f"""<html><body>
+<main>{follow_only_top_card(labels)}</main>
+<div{wrapper_attr}>
+  <div role="menu">
+    <a href="{other_link}" role="menuitem">Report</a>
+    <a href="{menu_href}" aria-label="{labels.connect}"{disabled_attr}
+       role="menuitem"
+       componentkey="ConnectButtonstate:invitation:urn:li:member:28374233_connect">
+      {labels.connect}
+    </a>
+  </div>
+</div>
+</body></html>"""
+            await page.set_content(html)
+            signals = await _actions(page)._read_action_signals(USER)
+            return detect_connection_state(signals)
+
+        answers = {
+            labels.locale: await _state_with_portal(dom_page, labels)
+            for labels in LOCALES
+        }
+        assert answers == {labels.locale: expected for labels in LOCALES}
 
     async def test_a_sidebar_invite_for_another_user_is_not_connectable(self, dom_page):
         # The invite anchor is vanityName-scoped, so a mutual-connection card

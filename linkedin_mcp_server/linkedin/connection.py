@@ -46,8 +46,8 @@ class ActionSignals:
     """
 
     has_invite_anchor: bool
-    """A target-scoped custom-invite link, or a link to the target profile
-    with a Connect component key in the action root."""
+    """A target-scoped custom-invite link, or a Connect-keyed invitation
+    link in the action root or an open More menu."""
 
     has_compose_anchor_in_action_root: bool
     """``a[href*="/messaging/compose/"]`` exists *inside* the action root
@@ -59,16 +59,17 @@ class ActionSignals:
     rendered when viewing your own profile."""
 
     has_labeled_action_button: bool
-    """At least one ``<button>`` with an ``aria-label`` attribute exists
-    inside the action root. Primary action ``<button>``s (Follow,
+    """At least one ``<button>`` with ``aria-label`` and without
+    ``aria-expanded`` exists inside the action root, or a disabled Connect
+    anchor targets this profile. Primary action ``<button>``s (Follow,
     Connect, Save in Sales Navigator) carry ``aria-label`` for screen
-    readers. The profile More button uses ``aria-expanded`` instead and
-    is not counted here. Absence of any labeled button means there is no
-    primary action ``<button>`` targeting this person."""
+    readers. The profile More button carries ``aria-expanded`` (and may
+    also carry ``aria-label``) and is excluded here."""
 
     has_labeled_action_anchor: bool
-    """A labeled link back to the target profile in the action root,
-    excluding links whose component key identifies a Connect action."""
+    """A labeled link back to the target profile in the action root
+    (excluding Connect-keyed links), or a top-card Pending-keyed link
+    (including a bare-origin ``href="/"``)."""
 
     has_incoming_action_row: bool
     """The top-card action row matches the incoming-request fingerprint:

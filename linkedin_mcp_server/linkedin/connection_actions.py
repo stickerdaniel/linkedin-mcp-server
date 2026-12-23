@@ -170,21 +170,23 @@ function matchesProfile(anchor, username) {
 # per AGENTS.md LinkedIn Page Rules, every signal is based on URL patterns
 # or ARIA-attribute *presence* — never on label text values.
 #
-# - hasInvite: vanityName-scoped invite anchor anywhere in document.
+# - hasInvite: vanityName-scoped invite anchor anywhere in document, or a
+#   Connect-keyed anchor in the action root or an open [role="menu"].
 #   Searches document (not main) so a post-More-menu reread sees
-#   portal-rendered menu items. New profile cards can also expose Connect
-#   as a link to the target profile with a Connect component key.
+#   portal-rendered menu items.
 # - hasComposeInActionRoot: any /messaging/compose/ anchor exists inside
 #   the action root. Scoped to main (not document) to avoid the More
 #   menu's "Send profile in a message" anchor, which is a compose URL
 #   but lives outside the action area.
 # - hasEditIntro: edit-intro URL exists, only rendered on own profile.
-# - hasLabeledActionButton: at least one <button[aria-label]> inside the
-#   action root. Primary action buttons (Follow / Connect /
-#   Save in Sales Navigator) carry aria-label for screen readers; the
-#   profile More button uses aria-expanded instead and is not counted.
+# - hasLabeledActionButton: at least one <button[aria-label]> without
+#   aria-expanded inside the action root (or a disabled Connect anchor for
+#   the target). Primary action buttons (Follow / Connect / Save in Sales
+#   Navigator) carry aria-label; the profile More button carries
+#   aria-expanded and may also carry aria-label, so expanders are excluded.
 # - hasLabeledActionAnchor: a labeled link back to the target profile in
-#   the action root. A Connect action with a component key takes precedence.
+#   the action root, or a top-card Pending-keyed link (including a
+#   bare-origin href). Connect-keyed links are handled separately above.
 # - hasIncomingActionRow: the incoming-request fingerprint matched (see
 #   _FIND_INCOMING_ACTION_ROW_FN_JS). Computed independently of
 #   findActionRoot, which cannot locate the top-card row on incoming
@@ -214,6 +216,31 @@ ACTION_SIGNALS_JS = (
 
   const actionRoot = findActionRoot(main);
 
+  // Component keys distinguish modern Connect and Pending anchors from
+  // other links in the top card and More menu.
+  const isConnectLink = (a) =>
+    /^ConnectButtonstate:invitation:urn:li:member:\d+_connect$/.test(
+      a.getAttribute('componentkey') || ''
+    );
+  const isPendingLink = (a) =>
+    /^ConnectButtonstate:invitation:urn:li:member:\d+_pending$/.test(
+      a.getAttribute('componentkey') || ''
+    );
+  // A container that links to another member's profile belongs to them.
+  const linksToOtherMember = (root) =>
+    [...root.querySelectorAll('a[href]')].some(
+      (a) =>
+        a.origin === location.origin &&
+        /^\/in\/[^/]+\/?$/.test(a.pathname) &&
+        !matchesProfile(a, username)
+    );
+  // Some top cards (live 2026-12-20) give the Pending link a bare-origin
+  // href instead of the profile URL, so only its place can scope it: it
+  // must sit in the top card, the first <section> of main.
+  const isBareOrigin = (a) => a.origin === location.origin && a.pathname === '/';
+  const topCard = main.querySelector('section') || main.firstElementChild || main;
+  const isTopCardBareOrigin = (a) => isBareOrigin(a) && topCard.contains(a);
+
   let hasComposeInActionRoot = false;
   let hasLabeledActionButton = false;
   let hasLabeledActionAnchor = false;
@@ -221,21 +248,80 @@ ACTION_SIGNALS_JS = (
     hasComposeInActionRoot =
       !!actionRoot.querySelector('a[href*="/messaging/compose/"]');
     for (const b of actionRoot.querySelectorAll('button')) {
-      if (b.hasAttribute('aria-label')) {
+      // The More menu opener uses aria-expanded and may also carry
+      // aria-label (live 2026-12-20); it is not a primary action button.
+      if (b.hasAttribute('aria-label') && !b.hasAttribute('aria-expanded')) {
         hasLabeledActionButton = true;
         break;
       }
     }
+    const rootIsOtherMember = linksToOtherMember(actionRoot);
     for (const a of actionRoot.querySelectorAll('a[href][aria-label]')) {
-      if (!matchesProfile(a, username)) continue;
-
-      // The Connect component key distinguishes it from the Pending link.
-      const key = a.getAttribute('componentkey') || '';
-      if (/^ConnectButtonstate:invitation:urn:li:member:\d+_connect$/.test(key)) {
-        if (a.getAttribute('aria-disabled') !== 'true') hasInvite = true;
-      } else {
+      const toProfile = matchesProfile(a, username);
+      if (isConnectLink(a)) {
+        if (toProfile) {
+          if (a.getAttribute('aria-disabled') !== 'true') {
+            hasInvite = true;
+          } else {
+            // A disabled Connect link means the profile is not 1st-degree.
+            hasLabeledActionButton = true;
+          }
+        }
+      } else if (
+        toProfile ||
+        (isPendingLink(a) && isTopCardBareOrigin(a) && !rootIsOtherMember)
+      ) {
         hasLabeledActionAnchor = true;
       }
+    }
+  }
+
+  // Creator-mode profiles place Connect inside a portal [role="menu"]
+  // outside <main> after the More button is clicked, rendered as a
+  // Connect-keyed anchor instead of /preload/custom-invite/ (live 2026-12-20).
+  if (!hasInvite) {
+    for (const menu of document.querySelectorAll('[role="menu"]')) {
+      if (
+        menu.closest('[hidden], [aria-hidden="true"]') ||
+        (typeof menu.checkVisibility === 'function' &&
+          !menu.checkVisibility({ visibilityProperty: true }))
+      ) {
+        continue;
+      }
+      const menuIsOtherMember = linksToOtherMember(menu);
+      for (const a of menu.querySelectorAll('a[href][componentkey]')) {
+        if (
+          isConnectLink(a) &&
+          a.getAttribute('aria-disabled') !== 'true' &&
+          (matchesProfile(a, username) ||
+            (isBareOrigin(a) && !menuIsOtherMember))
+        ) {
+          hasInvite = true;
+          break;
+        }
+      }
+      if (hasInvite) break;
+    }
+  }
+
+  // A top card with Pending but no Message link gives findActionRoot no
+  // compose anchor, so fall back to the top card's own Pending link.
+  if (!hasInvite && !hasLabeledActionAnchor) {
+    const firstPending = [...topCard.querySelectorAll('a[href][componentkey]')].find(
+      isPendingLink
+    );
+    let row = firstPending ? firstPending.parentElement : null;
+    while (row && row !== main && row.querySelectorAll('a, button').length < 2) {
+      row = row.parentElement;
+    }
+    if (
+      firstPending &&
+      row &&
+      row !== main &&
+      (matchesProfile(firstPending, username) || isBareOrigin(firstPending)) &&
+      !linksToOtherMember(row)
+    ) {
+      hasLabeledActionAnchor = true;
     }
   }
 
@@ -253,10 +339,8 @@ ACTION_SIGNALS_JS = (
 
 # Open the profile's More button, located inside the action root via the
 # aria-expanded attribute. The aria-expanded attribute uniquely identifies
-# the menu opener without text labels (the More button has no aria-label,
-# while Follow/Connect/Pending buttons do — the inverse pattern). Returns
-# true iff the click landed; the caller waits for [role='menu'] visibility
-# before re-scanning signals.
+# the menu opener without text labels. Returns true iff the click landed;
+# the caller waits for [role='menu'] visibility before re-scanning signals.
 OPEN_MORE_BUTTON_JS = (
     r"""
 (() => {
@@ -510,12 +594,11 @@ class ConnectionActions:
         profile More button from any other More-labelled buttons elsewhere
         on the page (notably the video-player More on profiles with
         background videos), and ``aria-expanded`` distinguishes the menu
-        opener from primary action buttons (which carry ``aria-label``
-        instead). Returns True iff the click landed and a ``[role='menu']``
-        became visible. The caller is expected to follow up with
-        ``_read_action_signals`` to scan the now-rendered menu items for
-        the vanityName invite anchor; this helper does not classify menu
-        contents itself.
+        opener from primary action buttons. Returns True iff the click
+        landed and a ``[role='menu']`` became visible. The caller is
+        expected to follow up with ``_read_action_signals`` to scan the
+        now-rendered menu items for an invite anchor; this helper does not
+        classify menu contents itself.
         """
         try:
             clicked = await self._session.run_on_linkedin(OPEN_MORE_BUTTON_JS)
