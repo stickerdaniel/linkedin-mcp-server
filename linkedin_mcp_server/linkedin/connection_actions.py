@@ -229,7 +229,7 @@ ACTION_SIGNALS_JS = (
   const isVisible = (el) =>
     !el.closest('[hidden], [aria-hidden="true"]') &&
     (typeof el.checkVisibility !== 'function' ||
-      el.checkVisibility({ visibilityProperty: true }));
+      el.checkVisibility({ visibilityProperty: true, opacityProperty: true }));
   // A container that links to another member's profile belongs to them.
   const linksToOtherMember = (root) =>
     [...root.querySelectorAll('a[href]')].some(
@@ -244,12 +244,15 @@ ACTION_SIGNALS_JS = (
     );
   // Some top cards (live 2026-12-20) give the Pending link a bare-origin
   // href instead of the profile URL, so only its place can scope it: it
-  // must sit in the top card, the first <section> of main.
+  // must sit in the top card, the first <section> of main. When <main> has
+  // no <section> and falls back to a wider wrapper, also require that the
+  // wrapper links to no other member.
   const isBareOrigin = (a) => a.origin === location.origin && a.pathname === '/';
-  const topCard = main.querySelector('section') || main.firstElementChild || main;
-  const topCardIsOtherMember = linksToOtherMember(topCard);
+  const topSection = main.querySelector('section');
+  const topCard = topSection || main.firstElementChild || main;
+  const bareOriginScopeSafe = Boolean(topSection) || !linksToOtherMember(topCard);
   const isTopCardBareOrigin = (a) =>
-    isBareOrigin(a) && topCard.contains(a) && !topCardIsOtherMember;
+    isBareOrigin(a) && topCard.contains(a) && bareOriginScopeSafe;
 
   let hasComposeInActionRoot = false;
   let hasLabeledActionButton = false;
@@ -268,6 +271,7 @@ ACTION_SIGNALS_JS = (
     }
     rootIsOtherMember = linksToOtherMember(actionRoot);
     for (const a of actionRoot.querySelectorAll('a[href][aria-label]')) {
+      if (!isVisible(a)) continue;
       const toProfile = matchesProfile(a, username);
       if (isConnectLink(a)) {
         if (toProfile) {
@@ -280,10 +284,7 @@ ACTION_SIGNALS_JS = (
         }
       } else if (
         toProfile ||
-        (isPendingLink(a) &&
-          isVisible(a) &&
-          isTopCardBareOrigin(a) &&
-          !rootIsOtherMember)
+        (isPendingLink(a) && isTopCardBareOrigin(a) && !rootIsOtherMember)
       ) {
         hasLabeledActionAnchor = true;
       }
@@ -333,7 +334,7 @@ ACTION_SIGNALS_JS = (
         row &&
         row !== main &&
         (matchesProfile(a, username) ||
-          (isBareOrigin(a) && !topCardIsOtherMember)) &&
+          (isBareOrigin(a) && bareOriginScopeSafe)) &&
         !linksToOtherMember(row)
       ) {
         hasLabeledActionAnchor = true;

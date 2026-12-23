@@ -630,10 +630,47 @@ class TestConnectionStateIsStructural:
 
         await _in_every_locale(dom_page, modern_pending, expected, _state)
 
+    async def test_hidden_action_root_controls_are_ignored(self, dom_page):
+        def hidden_connect_top_card(labels: Labels) -> str:
+            return f"""
+<section class="topcard">
+  <div>
+    <a href="/in/{USER}/" aria-label="{labels.connect}" aria-disabled="false"
+       style="display: none"
+       componentkey="ConnectButtonstate:invitation:urn:li:member:123_connect">
+      {labels.connect}
+    </a>
+    <a href="/messaging/compose/" aria-disabled="false">{labels.message}</a>
+    <button aria-expanded="false" aria-label="{labels.more}">{labels.more}</button>
+  </div>
+</section>
+"""
+
+        def hidden_profile_pending_top_card(labels: Labels) -> str:
+            return f"""
+<section class="topcard">
+  <div>
+    <a href="/in/{USER}/" aria-label="{labels.pending}" style="opacity: 0">
+      {labels.pending}
+    </a>
+    <a href="/messaging/compose/" aria-disabled="false">{labels.message}</a>
+    <button aria-expanded="false" aria-label="{labels.more}">{labels.more}</button>
+  </div>
+</section>
+"""
+
+        await _in_every_locale(
+            dom_page, hidden_connect_top_card, "already_connected", _state
+        )
+        await _in_every_locale(
+            dom_page, hidden_profile_pending_top_card, "already_connected", _state
+        )
+
     async def test_pending_top_card_without_a_message_link(self, dom_page):
         def pending_follow_top_card(labels: Labels) -> str:
             return f"""
 <section class="topcard">
+  <p>Mutual: <a href="/in/unrelated-mutual/">Someone</a></p>
   <div>
     <a href="/" aria-label="{labels.pending}" aria-disabled="false"
        componentkey="ConnectButtonstate:invitation:urn:li:member:123_pending">
@@ -809,6 +846,14 @@ class TestConnectionStateIsStructural:
                 None,
                 "",
                 ' style="display: none"',
+                "follow_only",
+            ),
+            (
+                f"https://www.linkedin.com/in/{USER}/",
+                f"/in/{USER}/",
+                None,
+                "",
+                ' style="opacity: 0"',
                 "follow_only",
             ),
             (
