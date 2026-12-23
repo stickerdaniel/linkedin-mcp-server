@@ -101,11 +101,11 @@ function findActionRoot(main) {
 # a known false positive: total-button-count === 3 and labeled === 2
 # exclude video-player control bars (play/mute/captions all carry
 # aria-label); the unlabeled-expander check excludes player settings
-# expanders (the profile More button never carries aria-label); the
-# DOM-order guard excludes bars with trailing labeled buttons; the
-# compose/invite/labeled-anchor exclusions kill follow_only, pending,
-# connected top cards and sidebar cards. The scan continues over ALL
-# expander candidates because cover-video profiles render the player's
+# expanders (the incoming-request More button observed live carried no
+# aria-label); the DOM-order guard excludes bars with trailing labeled
+# buttons; the compose/invite/labeled-anchor exclusions kill follow_only,
+# pending, connected top cards and sidebar cards. The scan continues over
+# ALL expander candidates because cover-video profiles render the player's
 # expander before the top-card row in DOM order.
 #
 # The search is scoped to the top card — the first <section> of <main>
@@ -226,6 +226,10 @@ ACTION_SIGNALS_JS = (
     /^ConnectButtonstate:invitation:urn:li:member:\d+_pending$/.test(
       a.getAttribute('componentkey') || ''
     );
+  const isVisible = (el) =>
+    !el.closest('[hidden], [aria-hidden="true"]') &&
+    (typeof el.checkVisibility !== 'function' ||
+      el.checkVisibility({ visibilityProperty: true }));
   // A container that links to another member's profile belongs to them.
   const linksToOtherMember = (root) =>
     [...root.querySelectorAll('a[href]')].some(
@@ -234,16 +238,23 @@ ACTION_SIGNALS_JS = (
         /^\/in\/[^/]+\/?$/.test(a.pathname) &&
         !matchesProfile(a, username)
     );
+  const linksToTarget = (root) =>
+    [...root.querySelectorAll('a[href]')].some(
+      (a) => isVisible(a) && matchesProfile(a, username)
+    );
   // Some top cards (live 2026-12-20) give the Pending link a bare-origin
   // href instead of the profile URL, so only its place can scope it: it
   // must sit in the top card, the first <section> of main.
   const isBareOrigin = (a) => a.origin === location.origin && a.pathname === '/';
   const topCard = main.querySelector('section') || main.firstElementChild || main;
-  const isTopCardBareOrigin = (a) => isBareOrigin(a) && topCard.contains(a);
+  const topCardIsOtherMember = linksToOtherMember(topCard);
+  const isTopCardBareOrigin = (a) =>
+    isBareOrigin(a) && topCard.contains(a) && !topCardIsOtherMember;
 
   let hasComposeInActionRoot = false;
   let hasLabeledActionButton = false;
   let hasLabeledActionAnchor = false;
+  let rootIsOtherMember = false;
   if (actionRoot) {
     hasComposeInActionRoot =
       !!actionRoot.querySelector('a[href*="/messaging/compose/"]');
@@ -255,7 +266,7 @@ ACTION_SIGNALS_JS = (
         break;
       }
     }
-    const rootIsOtherMember = linksToOtherMember(actionRoot);
+    rootIsOtherMember = linksToOtherMember(actionRoot);
     for (const a of actionRoot.querySelectorAll('a[href][aria-label]')) {
       const toProfile = matchesProfile(a, username);
       if (isConnectLink(a)) {
@@ -269,7 +280,10 @@ ACTION_SIGNALS_JS = (
         }
       } else if (
         toProfile ||
-        (isPendingLink(a) && isTopCardBareOrigin(a) && !rootIsOtherMember)
+        (isPendingLink(a) &&
+          isVisible(a) &&
+          isTopCardBareOrigin(a) &&
+          !rootIsOtherMember)
       ) {
         hasLabeledActionAnchor = true;
       }
@@ -279,22 +293,24 @@ ACTION_SIGNALS_JS = (
   // Creator-mode profiles place Connect inside a portal [role="menu"]
   // outside <main> after the More button is clicked, rendered as a
   // Connect-keyed anchor instead of /preload/custom-invite/ (live 2026-12-20).
+  const topCardHasActionRoot = Boolean(
+    actionRoot && topCard.contains(actionRoot) && !rootIsOtherMember
+  );
   if (!hasInvite) {
     for (const menu of document.querySelectorAll('[role="menu"]')) {
-      if (
-        menu.closest('[hidden], [aria-hidden="true"]') ||
-        (typeof menu.checkVisibility === 'function' &&
-          !menu.checkVisibility({ visibilityProperty: true }))
-      ) {
-        continue;
-      }
+      if (!isVisible(menu)) continue;
+      const menuLinksToTarget = linksToTarget(menu);
       const menuIsOtherMember = linksToOtherMember(menu);
       for (const a of menu.querySelectorAll('a[href][componentkey]')) {
         if (
           isConnectLink(a) &&
+          isVisible(a) &&
           a.getAttribute('aria-disabled') !== 'true' &&
           (matchesProfile(a, username) ||
-            (isBareOrigin(a) && !menuIsOtherMember))
+            (isBareOrigin(a) &&
+              topCardHasActionRoot &&
+              menuLinksToTarget &&
+              !menuIsOtherMember))
         ) {
           hasInvite = true;
           break;
@@ -305,23 +321,24 @@ ACTION_SIGNALS_JS = (
   }
 
   // A top card with Pending but no Message link gives findActionRoot no
-  // compose anchor, so fall back to the top card's own Pending link.
+  // compose anchor, so fall back to visible top-card Pending links.
   if (!hasInvite && !hasLabeledActionAnchor) {
-    const firstPending = [...topCard.querySelectorAll('a[href][componentkey]')].find(
-      isPendingLink
-    );
-    let row = firstPending ? firstPending.parentElement : null;
-    while (row && row !== main && row.querySelectorAll('a, button').length < 2) {
-      row = row.parentElement;
-    }
-    if (
-      firstPending &&
-      row &&
-      row !== main &&
-      (matchesProfile(firstPending, username) || isBareOrigin(firstPending)) &&
-      !linksToOtherMember(row)
-    ) {
-      hasLabeledActionAnchor = true;
+    for (const a of topCard.querySelectorAll('a[href][componentkey]')) {
+      if (!isPendingLink(a) || !isVisible(a)) continue;
+      let row = a.parentElement;
+      while (row && row !== main && row.querySelectorAll('a, button').length < 2) {
+        row = row.parentElement;
+      }
+      if (
+        row &&
+        row !== main &&
+        (matchesProfile(a, username) ||
+          (isBareOrigin(a) && !topCardIsOtherMember)) &&
+        !linksToOtherMember(row)
+      ) {
+        hasLabeledActionAnchor = true;
+        break;
+      }
     }
   }
 
@@ -349,8 +366,9 @@ OPEN_MORE_BUTTON_JS = (
     + r"""
   const main = document.querySelector('main');
   if (!main) return false;
+  const topCard = main.querySelector('section') || main.firstElementChild || main;
   const actionRoot = findActionRoot(main);
-  if (!actionRoot) return false;
+  if (!actionRoot || !topCard.contains(actionRoot)) return false;
   const moreBtn = actionRoot.querySelector('button[aria-expanded]');
   if (!moreBtn) return false;
   moreBtn.click();
@@ -665,12 +683,13 @@ class ConnectionActions:
         """Read locale-independent structural signals for a profile's
         relationship state.
 
-        Detection uses URL patterns and ARIA attribute presence only — never
-        text values — per the AGENTS.md LinkedIn Page Rules. The vanityName invite
-        anchor is searched document-wide because LinkedIn renders the More
-        menu's contents in a portal-mounted ``[role='menu']`` outside ``<main>``;
-        the URL is uniquely scoped to the target user, so document-wide
-        search introduces no false positives. The compose anchor used for
+        Detection uses URL patterns, component keys, and ARIA attribute
+        presence only — never text values — per the AGENTS.md LinkedIn Page
+        Rules. The vanityName invite anchor and open ``[role='menu']``
+        Connect-keyed anchors are searched document-wide because LinkedIn
+        renders the More menu's contents in a portal outside ``<main>``;
+        each match is scoped to the target user so document-wide search
+        introduces no false positives. The compose anchor used for
         action-root discovery is scoped to ``<main>`` to avoid the
         portal-rendered "Send profile in a message" anchor that appears
         inside the More menu after click.
@@ -1056,11 +1075,12 @@ class ConnectionActions:
             f"?vanityName={quote_plus(username)}"
         )
 
-        # Write-gate: submit only when LinkedIn exposed the vanityName invite
-        # anchor. When a note is requested without that anchor, open the
-        # deeplink only as a non-submitting probe so we can report the Premium
-        # note-quota block without accidentally sending from a follow-only or
-        # otherwise unavailable profile.
+        # Write-gate: submit only when LinkedIn exposed a target-scoped invite
+        # anchor (custom-invite deeplink or Connect-keyed control). When a note
+        # is requested without that anchor, open the deeplink only as a
+        # non-submitting probe so we can report the Premium note-quota block
+        # without accidentally sending from a follow-only or otherwise
+        # unavailable profile.
         if not signals.has_invite_anchor:
             if note:
                 logger.info(

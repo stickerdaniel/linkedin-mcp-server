@@ -35,6 +35,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, cast
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from patchright.async_api import Page, async_playwright
@@ -647,6 +648,52 @@ class TestConnectionStateIsStructural:
 
         await _in_every_locale(dom_page, pending_follow_top_card, "pending", _state)
 
+    async def test_pending_fallback_skips_hidden_or_invalid_first_link(self, dom_page):
+        def duplicate_pending_top_card(labels: Labels) -> str:
+            return f"""
+<section class="topcard">
+  <div style="display: none">
+    <a href="/" aria-label="{labels.pending}" aria-disabled="false"
+       componentkey="ConnectButtonstate:invitation:urn:li:member:123_pending">
+      {labels.pending}
+    </a>
+    <button type="button" aria-expanded="false" aria-label="{labels.more}">{labels.more}</button>
+  </div>
+  <div>
+    <a href="/feed/" aria-label="{labels.pending}" aria-disabled="false"
+       componentkey="ConnectButtonstate:invitation:urn:li:member:999_pending">
+      {labels.pending}
+    </a>
+    <a href="/" aria-label="{labels.pending}" aria-disabled="false"
+       componentkey="ConnectButtonstate:invitation:urn:li:member:123_pending">
+      {labels.pending}
+    </a>
+    <button type="button" aria-label="{labels.follow}">{labels.follow}</button>
+    <button type="button" aria-expanded="false" aria-label="{labels.more}">{labels.more}</button>
+  </div>
+</section>
+"""
+
+        await _in_every_locale(dom_page, duplicate_pending_top_card, "pending", _state)
+
+    async def test_hidden_pending_link_is_not_pending(self, dom_page):
+        def hidden_pending_top_card(labels: Labels) -> str:
+            return f"""
+<section class="topcard">
+  <div>
+    <a href="/" aria-label="{labels.pending}" aria-disabled="false"
+       style="display: none"
+       componentkey="ConnectButtonstate:invitation:urn:li:member:123_pending">
+      {labels.pending}
+    </a>
+    <button type="button" aria-label="{labels.follow}">{labels.follow}</button>
+    <button type="button" aria-expanded="false" aria-label="{labels.more}">{labels.more}</button>
+  </div>
+</section>
+"""
+
+        await _in_every_locale(dom_page, hidden_pending_top_card, "unavailable", _state)
+
     @pytest.mark.parametrize(
         ("row_open", "row_close"),
         [("", ""), ("<div>", "</div>")],
@@ -681,8 +728,25 @@ class TestConnectionStateIsStructural:
             }
             assert all(state != "pending" for state in answers.values()), answers
 
+        # Also reject a nested other-member card when <main> has no <section>.
+        nested_without_section = (
+            '<div class="wrapper">'
+            '<div class="topcard"><button type="button" aria-expanded="false">More</button></div>'
+            '<div class="card"><a href="https://www.linkedin.com/in/rahul-g/">Rahul</a>'
+            '<div><a href="/" aria-label="Pending" componentkey="ConnectButtonstate:invitation:urn:li:member:456_pending">Pending</a>'
+            '<button type="button">More</button></div></div></div>'
+        )
+        assert await _state(dom_page, nested_without_section) != "pending"
+
     @pytest.mark.parametrize(
-        ("menu_href", "other_link", "disabled", "wrapper_attr", "expected"),
+        (
+            "menu_href",
+            "other_link",
+            "disabled",
+            "wrapper_attr",
+            "item_attr",
+            "expected",
+        ),
         [
             # Live 2026-12-20: creator-mode More menu mounts outside <main>
             # with a Connect-keyed anchor instead of /preload/custom-invite/.
@@ -691,13 +755,18 @@ class TestConnectionStateIsStructural:
                 f"/in/{USER}/",
                 None,
                 "",
+                "",
                 "connectable",
             ),
-            ("https://www.linkedin.com/", f"/in/{USER}/", None, "", "connectable"),
+            ("https://www.linkedin.com/", f"/in/{USER}/", None, "", "", "connectable"),
+            # Bare-origin menu item with no target profile link in the menu
+            # has no positive association with this member.
+            ("https://www.linkedin.com/", "/help/", None, "", "", "follow_only"),
             (
                 f"https://www.linkedin.com/in/{USER}/",
                 f"/in/{USER}/",
                 "true",
+                "",
                 "",
                 "follow_only",
             ),
@@ -706,12 +775,14 @@ class TestConnectionStateIsStructural:
                 "/in/someone-else/",
                 None,
                 "",
+                "",
                 "follow_only",
             ),
             (
                 "https://www.linkedin.com/",
                 "/in/someone-else/",
                 None,
+                "",
                 "",
                 "follow_only",
             ),
@@ -720,6 +791,7 @@ class TestConnectionStateIsStructural:
                 f"/in/{USER}/",
                 None,
                 ' style="display: none"',
+                "",
                 "follow_only",
             ),
             (
@@ -727,12 +799,37 @@ class TestConnectionStateIsStructural:
                 f"/in/{USER}/",
                 None,
                 ' aria-hidden="true"',
+                "",
+                "follow_only",
+            ),
+            # Hidden Connect anchor inside an otherwise visible menu.
+            (
+                f"https://www.linkedin.com/in/{USER}/",
+                f"/in/{USER}/",
+                None,
+                "",
+                ' style="display: none"',
+                "follow_only",
+            ),
+            (
+                f"https://www.linkedin.com/in/{USER}/",
+                f"/in/{USER}/",
+                None,
+                "",
+                ' aria-hidden="true"',
                 "follow_only",
             ),
         ],
     )
     async def test_portal_more_menu_connect_link(
-        self, dom_page, menu_href, other_link, disabled, wrapper_attr, expected
+        self,
+        dom_page,
+        menu_href,
+        other_link,
+        disabled,
+        wrapper_attr,
+        item_attr,
+        expected,
     ):
         disabled_attr = f' aria-disabled="{disabled}"' if disabled is not None else ""
 
@@ -742,7 +839,7 @@ class TestConnectionStateIsStructural:
 <div{wrapper_attr}>
   <div role="menu">
     <a href="{other_link}" role="menuitem">Report</a>
-    <a href="{menu_href}" aria-label="{labels.connect}"{disabled_attr}
+    <a href="{menu_href}" aria-label="{labels.connect}"{disabled_attr}{item_attr}
        role="menuitem"
        componentkey="ConnectButtonstate:invitation:urn:li:member:28374233_connect">
       {labels.connect}
@@ -759,6 +856,91 @@ class TestConnectionStateIsStructural:
             for labels in LOCALES
         }
         assert answers == {labels.locale: expected for labels in LOCALES}
+
+    async def test_more_menu_opener_flow_and_sidebar_write_gate(self, dom_page):
+        # 1. Creator-mode profile whose top-card More button mounts a portal
+        #    [role="menu"] containing the modern Connect-keyed anchor.
+        for labels in LOCALES:
+            html = f"""<html><body>
+<main>
+  <section class="topcard">
+    <h1>Creator</h1>
+    <div class="actions">
+      <button type="button" aria-label="{labels.follow}">{labels.follow}</button>
+      <a href="/messaging/compose/?profileUrn=urn%3Ali%3Afsd_profile%3ACCC">{labels.message}</a>
+      <button type="button" aria-expanded="false" aria-label="{labels.more}"
+        onclick="const m=document.createElement('div');m.setAttribute('role','menu');m.innerHTML='<a href=\\'/in/{USER}/\\' role=\\'menuitem\\'>Report</a><a href=\\'https://www.linkedin.com/in/{USER}/\\' aria-label=\\'{labels.connect}\\' role=\\'menuitem\\' componentkey=\\'ConnectButtonstate:invitation:urn:li:member:28374233_connect\\'>{labels.connect}</a>';document.body.appendChild(m);"
+        >{labels.more}</button>
+    </div>
+  </section>
+</main>
+</body></html>"""
+            await dom_page.set_content(html)
+            session = PageSession(cast(Page, dom_page))
+            read_profile = AsyncMock(
+                return_value={
+                    "url": f"https://www.linkedin.com/in/{USER}/",
+                    "sections": {"main_profile": "Creator"},
+                }
+            )
+            actions = ConnectionActions(session, PageNavigator(session), read_profile)
+            with (
+                patch.object(
+                    PageNavigator, "_navigate_to_page", new_callable=AsyncMock
+                ) as mock_nav,
+                patch.object(
+                    actions,
+                    "_submit_invite_dialog",
+                    new_callable=AsyncMock,
+                    return_value=(False, False, None),
+                ) as mock_submit,
+            ):
+                await actions.connect_with_person(USER)
+            mock_nav.assert_awaited_once()
+            mock_submit.assert_awaited_once()
+
+        # 2. Restricted top card + sidebar member card whose More button opens
+        #    a portal menu with a bare-origin Connect link: opener must not
+        #    click outside the top card, and submission must stay blocked.
+        restricted_with_sidebar = f"""<html><body>
+<main>
+  {restricted_top_card(ENGLISH)}
+  <section class="sidebar">
+    <div class="card">
+      <a href="/in/other-member/">Other</a>
+      <button type="button" aria-label="{ENGLISH.follow}">{ENGLISH.follow}</button>
+      <a href="/messaging/compose/?profileUrn=urn%3Ali%3Afsd_profile%3AOTHER">{ENGLISH.message}</a>
+      <button type="button" aria-expanded="false" aria-label="{ENGLISH.more}"
+        onclick="const m=document.createElement('div');m.setAttribute('role','menu');m.innerHTML='<a href=\\'https://www.linkedin.com/\\' aria-label=\\'Connect\\' role=\\'menuitem\\' componentkey=\\'ConnectButtonstate:invitation:urn:li:member:999_connect\\'>Connect</a>';document.body.appendChild(m);"
+        >{ENGLISH.more}</button>
+    </div>
+  </section>
+</main>
+</body></html>"""
+        await dom_page.set_content(restricted_with_sidebar)
+        session = PageSession(cast(Page, dom_page))
+        read_profile = AsyncMock(
+            return_value={
+                "url": f"https://www.linkedin.com/in/{USER}/",
+                "sections": {"main_profile": "Restricted"},
+            }
+        )
+        actions = ConnectionActions(session, PageNavigator(session), read_profile)
+        with (
+            patch.object(
+                PageNavigator, "_navigate_to_page", new_callable=AsyncMock
+            ) as mock_nav,
+            patch.object(
+                actions,
+                "_submit_invite_dialog",
+                new_callable=AsyncMock,
+                return_value=(True, False, None),
+            ) as mock_submit,
+        ):
+            result = await actions.connect_with_person(USER)
+        assert result["status"] == "connect_unavailable"
+        mock_nav.assert_not_awaited()
+        mock_submit.assert_not_awaited()
 
     async def test_a_sidebar_invite_for_another_user_is_not_connectable(self, dom_page):
         # The invite anchor is vanityName-scoped, so a mutual-connection card
