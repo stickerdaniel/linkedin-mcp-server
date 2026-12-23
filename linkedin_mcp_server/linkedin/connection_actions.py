@@ -635,6 +635,22 @@ class ConnectionActions:
             logger.debug("More menu did not appear after click")
             return False
 
+    async def _read_more_menu_signals(self, username: str) -> ActionSignals | None:
+        """Open the profile's More menu, re-read action signals, and close it."""
+        if not await self._open_more_menu():
+            return None
+        signals = await self._read_action_signals(username)
+        # Close the menu before any subsequent navigation so it
+        # doesn't intercept the upcoming page transition.
+        try:
+            await self._press_escape()
+        except OffLinkedInLandingError:
+            raise
+        except Exception:
+            logger.debug("Escape after More-menu reread failed", exc_info=True)
+        logger.info("Post-More signals for %s: signals=%s", username, signals)
+        return signals
+
     async def _click_incoming_accept(self) -> bool:
         """Click Accept on an incoming-request profile, locale-independently.
 
@@ -988,6 +1004,15 @@ class ConnectionActions:
                 "Cannot send a connection request to your own profile.",
                 profile=page_text,
             )
+        # A top card showing only Message and More looks identical for a
+        # 1st-degree connection and a 2nd-degree profile whose Connect
+        # control sits inside More (observed live 2026-12-19). Check More
+        # before treating the profile as already connected.
+        if state == "already_connected":
+            more_signals = await self._read_more_menu_signals(username)
+            if more_signals is not None and more_signals.has_invite_anchor:
+                signals = more_signals
+                state = connection.detect_connection_state(signals)
         if state == "already_connected" and await self._invitation_is_pending(username):
             state = "pending"
         if state == "already_connected":
@@ -1052,24 +1077,12 @@ class ConnectionActions:
 
         # Follow-only profiles may have Connect hidden under the More menu
         # (high-follower / creator-mode profiles). Try opening it and
-        # re-reading signals; if the vanityName invite anchor surfaces in
-        # the menu, we can proceed with the deeplink. (The
-        # has_invite_anchor=False guard is implicit: detect_connection_state
-        # only returns "follow_only" after the has_invite_anchor branch
-        # has already failed, so reaching this branch already implies it.)
+        # re-reading signals; if an invite anchor surfaces in the menu, we
+        # can proceed with the deeplink.
         if state == "follow_only":
-            opened = await self._open_more_menu()
-            if opened:
-                signals = await self._read_action_signals(username)
-                # Close the menu before any subsequent navigation so it
-                # doesn't intercept the upcoming page transition.
-                try:
-                    await self._press_escape()
-                except OffLinkedInLandingError:
-                    raise
-                except Exception:
-                    logger.debug("Escape after More-menu reread failed", exc_info=True)
-                logger.info("Post-More signals for %s: signals=%s", username, signals)
+            more_signals = await self._read_more_menu_signals(username)
+            if more_signals is not None:
+                signals = more_signals
 
         invite_url = (
             "https://www.linkedin.com/preload/custom-invite/"

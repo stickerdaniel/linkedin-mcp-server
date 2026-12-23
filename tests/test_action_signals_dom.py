@@ -987,6 +987,93 @@ class TestConnectionStateIsStructural:
         mock_nav.assert_not_awaited()
         mock_submit.assert_not_awaited()
 
+    @pytest.mark.parametrize(
+        ("menu_connect_html", "expect_invite"),
+        [
+            (
+                f'<a href="https://www.linkedin.com/in/{USER}/" aria-label="Connect" '
+                'role="menuitem" '
+                'componentkey="ConnectButtonstate:invitation:urn:li:member:28374233_connect">'
+                "Connect</a>",
+                True,
+            ),
+            (
+                f'<a href="/preload/custom-invite/?vanityName={USER}" '
+                'role="menuitem">Connect</a>',
+                True,
+            ),
+            ("", False),
+        ],
+        ids=[
+            "modern-connect-in-more",
+            "legacy-connect-in-more",
+            "first-degree-no-connect",
+        ],
+    )
+    async def test_message_and_labeled_more_row_checks_more_menu(
+        self, dom_page, menu_connect_html, expect_invite
+    ):
+        # A closed top card with only Message and labeled More looks identical
+        # for a 1st-degree connection and a 2nd-degree profile whose Connect
+        # sits under More. Opening More settles both cases.
+        for labels in LOCALES:
+            html = f"""<html><body>
+<main>
+  <section class="topcard">
+    <h1>Member</h1>
+    <div class="actions">
+      <a href="/messaging/compose/?profileUrn=urn%3Ali%3Afsd_profile%3ABBB"
+        aria-disabled="false">{labels.message}</a>
+      <button type="button" aria-expanded="false" aria-label="{labels.more}"
+        onclick="document.body.appendChild(document.getElementById('menu-tpl').content.cloneNode(true))"
+        >{labels.more}</button>
+    </div>
+  </section>
+</main>
+<template id="menu-tpl">
+  <div role="menu">
+    <a href="/in/{USER}/" role="menuitem">Report</a>
+    {menu_connect_html}
+  </div>
+</template>
+</body></html>"""
+            await dom_page.set_content(html)
+            session = PageSession(cast(Page, dom_page))
+            read_profile = AsyncMock(
+                return_value={
+                    "url": f"https://www.linkedin.com/in/{USER}/",
+                    "sections": {"main_profile": "Member"},
+                }
+            )
+            actions = ConnectionActions(session, PageNavigator(session), read_profile)
+            with (
+                patch.object(
+                    actions,
+                    "_invitation_is_pending",
+                    new_callable=AsyncMock,
+                    return_value=False,
+                ) as mock_pending,
+                patch.object(
+                    PageNavigator, "_navigate_to_page", new_callable=AsyncMock
+                ) as mock_nav,
+                patch.object(
+                    actions,
+                    "_submit_invite_dialog",
+                    new_callable=AsyncMock,
+                    return_value=(False, False, None),
+                ) as mock_submit,
+            ):
+                result = await actions.connect_with_person(USER)
+            if expect_invite:
+                mock_nav.assert_awaited_once()
+                mock_submit.assert_awaited_once()
+                mock_pending.assert_not_awaited()
+            else:
+                assert result["status"] == "already_connected"
+                mock_nav.assert_not_awaited()
+                mock_submit.assert_not_awaited()
+                mock_pending.assert_awaited_once()
+
     async def test_a_sidebar_invite_for_another_user_is_not_connectable(self, dom_page):
         # The invite anchor is vanityName-scoped, so a mutual-connection card
         # offering Connect for somebody else must not open the write gate.

@@ -299,6 +299,12 @@ class TestConnectWithPerson:
             ),
             patch.object(
                 actions,
+                "_open_more_menu",
+                new_callable=AsyncMock,
+                return_value=True,
+            ),
+            patch.object(
+                actions,
                 "_invitation_is_pending",
                 new_callable=AsyncMock,
                 return_value=False,
@@ -307,6 +313,60 @@ class TestConnectWithPerson:
             result = await actions.connect_with_person("testuser")
 
         assert result["status"] == "already_connected"
+
+    async def test_message_and_more_row_sends_when_more_exposes_connect(
+        self, mock_page
+    ):
+        """Message + More top card whose More menu exposes Connect sends."""
+        pre = "Member\n\n· 2nd\n\nEngineer\n\nMessage\nMore\nAbout\n"
+        post = "Member\n\n· 2nd\n\nEngineer\n\nMessage\nPending\nMore\nAbout\n"
+        actions = _actions(mock_page, _reads(pre, post))
+
+        with (
+            patch.object(
+                actions,
+                "_read_action_signals",
+                new_callable=AsyncMock,
+                side_effect=[
+                    _signals(compose=True),
+                    _signals(invite=True, compose=True),
+                    _signals(compose=True, labeled_anchor=True),
+                ],
+            ),
+            patch.object(
+                actions,
+                "_open_more_menu",
+                new_callable=AsyncMock,
+                return_value=True,
+            ) as mock_open_more,
+            patch.object(
+                actions,
+                "_invitation_is_pending",
+                new_callable=AsyncMock,
+                return_value=False,
+            ) as mock_pending,
+            patch.object(
+                PageNavigator, "_navigate_to_page", new_callable=AsyncMock
+            ) as mock_nav,
+            patch.object(
+                actions,
+                "_dialog_is_open",
+                new_callable=AsyncMock,
+                return_value=True,
+            ),
+            patch.object(
+                actions,
+                "_click_dialog_primary_button",
+                new_callable=AsyncMock,
+                return_value=True,
+            ),
+        ):
+            result = await actions.connect_with_person("testuser")
+
+        assert result["status"] == "connected"
+        mock_open_more.assert_awaited_once()
+        mock_pending.assert_not_awaited()
+        mock_nav.assert_awaited_once()
 
     async def test_reports_pending_when_sent_list_holds_the_invite(self, mock_page):
         """Message-only top card + invitation on the sent page → pending, not 1st."""
