@@ -80,7 +80,7 @@ class TestEveryNormalizedEntryPoint:
 
 
 class TestFeedArguments:
-    async def test_max_scrolls_reaches_the_feed_reader(self, mock_page):
+    async def test_feed_options_reach_the_feed_reader(self, mock_page):
         extractor = LinkedInExtractor(mock_page)
         with patch.object(
             FeedReader,
@@ -88,9 +88,9 @@ class TestFeedArguments:
             new_callable=AsyncMock,
             return_value=extracted("Feed content"),
         ) as extract_feed:
-            await extractor.extract_feed(num_posts=5, max_scrolls=3)
+            await extractor.extract_feed(num_posts=5, max_scrolls=3, sort_by="recent")
 
-        extract_feed.assert_awaited_once_with(5, 3)
+        extract_feed.assert_awaited_once_with(5, 3, sort_by="recent")
 
 
 class TestCompanyArguments:

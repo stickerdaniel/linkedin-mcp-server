@@ -320,7 +320,9 @@ class TestGetReadyExtractor:
                 with pytest.raises(ToolError, match="login opened"):
                     await client.call_tool("get_feed", {"num_posts": 1})
 
-        extractor.extract_feed.assert_awaited_once_with(num_posts=1, max_scrolls=None)
+        extractor.extract_feed.assert_awaited_once_with(
+            num_posts=1, max_scrolls=None, sort_by=None
+        )
         routed.assert_awaited_once()
         routed_call = routed.await_args
         assert routed_call is not None
@@ -1940,13 +1942,12 @@ class TestTheCallerSeesAnOrdinaryFailure:
         from linkedin_mcp_server.sequential_tool_middleware import (
             SequentialToolExecutionMiddleware,
         )
+        from linkedin_mcp_server.linkedin.feed import FeedSection
         from linkedin_mcp_server.server_role import ServerRole, set_process_role
         from linkedin_mcp_server.tools import feed as feed_tools
 
         set_process_role(ServerRole.OWNER)
-        read = AsyncMock(
-            return_value=SimpleNamespace(text="a post", references=[], error=None)
-        )
+        read = AsyncMock(return_value=FeedSection(text="a post", references=[]))
         driver.extractor.return_value.extract_feed = read
         mcp = FastMCP("dead-browser")
         mcp.add_middleware(OwnerAuthSignalMiddleware())
