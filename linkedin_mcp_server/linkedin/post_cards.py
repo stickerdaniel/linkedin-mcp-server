@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import logging
 import re
 import unicodedata
@@ -119,6 +121,13 @@ POST_CARDS_JS = r"""() => {
         }
         return [...(focus.size ? focus : fallback)].sort();
     };
+    const commentToolPrefixes = (root, owned) => [...new Set(
+        [root, ...root.querySelectorAll('[componentkey*="-replaceableCommentTools"],[id*="-replaceableCommentTools"]')]
+            .filter(owned)
+            .flatMap(el => [el.getAttribute('componentkey') || '', el.getAttribute('id') || ''])
+            .map(value => value.match(/^([A-Za-z0-9+/_-]{12,64})-replaceableCommentTools/)?.[1])
+            .filter(Boolean)
+    )].sort();
 
     const articles = [...main.querySelectorAll('article,[data-urn],[data-id]')]
         .filter(el => isVisible(el) && (el.tagName === 'ARTICLE' || isPostWrapper(el)));
@@ -135,12 +144,13 @@ POST_CARDS_JS = r"""() => {
             && !el.closest('nav, footer');
         const ids = postUrns(root, owned);
         const keys = cardKeys(root, owned);
+        const commentPrefixes = commentToolPrefixes(root, owned);
         const rootText = text(root);
         if (!rootText) return [];
         const headerLines = lines(rootText).slice(0, 10);
         // Editable composer controls have no post identity, even inside an
         // article/listitem. The label covers the non-editable launch button.
-        if (!ids.length && !keys.length && labels?.composer.test(headerLines[0])) return [];
+        if (!ids.length && !keys.length && !commentPrefixes.length && labels?.composer.test(headerLines[0])) return [];
 
         // A time element owns its datetime. A semantic header bounds author
         // links so a profile mentioned in the post body cannot become its actor.
@@ -150,7 +160,7 @@ POST_CARDS_JS = r"""() => {
         const relative = line => labels ? line.match(labels.relative)?.[1] : null;
         const timeLabel = text(time);
         const relativeTime = relative(timeLabel) || headerLines.map(relative).find(Boolean) || null;
-        if (!ids.length && !keys.length && !time && !relativeTime) {
+        if (!ids.length && !keys.length && !commentPrefixes.length && !time && !relativeTime) {
             if (root.querySelector('textarea,[contenteditable="true"],[role="textbox"]')) return [];
             const hasAuthorHeader = header && anchors.some(anchor =>
                 header.contains(anchor) && actorPath(anchor));
@@ -209,6 +219,7 @@ POST_CARDS_JS = r"""() => {
             body_for_slug: separated ? body : '',
             urns: ids,
             card_keys: keys,
+            comment_tool_prefixes: commentPrefixes,
             author_name: authorLines[0] || null,
             author_url: author?.pathname || null,
             author_headline: headline,
@@ -218,7 +229,11 @@ POST_CARDS_JS = r"""() => {
             links: anchors.filter(anchor => anchor !== author && !anchor.contains(time)
                 && !(header && header.contains(anchor)) && !(social && social.includes(text(anchor))))
                 .map(anchor => ({href: anchor.href, text: text(anchor)})),
-            reshared: reshared ? {text: embedded, urns: postUrns(reshared, () => true)} : null,
+            reshared: reshared ? {
+                text: embedded,
+                urns: postUrns(reshared, () => true),
+                comment_tool_prefixes: commentToolPrefixes(reshared, () => true),
+            } : null,
         }];
     });
 }"""
@@ -375,6 +390,56 @@ def _card_link_reference(raw: RawReference) -> Reference | None:
     return ref
 
 
+def _decode_comment_tools_urn(prefix: str) -> str | None:
+    """Decode LinkedIn's SDUI replaceableCommentTools protobuf prefix to a post URN."""
+    cleaned = prefix.strip()
+    if not cleaned or len(cleaned) > 64:
+        return None
+    padded = cleaned.replace("-", "+").replace("_", "/") + "=" * (-len(cleaned) % 4)
+    try:
+        raw = base64.b64decode(padded, validate=True)
+    except (ValueError, binascii.Error):
+        return None
+    if (
+        not (5 <= len(raw) <= 13)
+        or raw[0] not in (0x0A, 0x12)
+        or raw[1] != len(raw) - 2
+        or raw[2] != 0x08
+    ):
+        return None
+    val = 0
+    shift = 0
+    idx = 3
+    while idx < len(raw):
+        byte = raw[idx]
+        if byte == 0 and idx > 3:
+            return None
+        val |= (byte & 0x7F) << shift
+        shift += 7
+        idx += 1
+        if not (byte & 0x80):
+            break
+    else:
+        return None
+    if idx != len(raw) or (val & 1):
+        return None
+    post_id = val >> 1
+    if not (10**9 <= post_id < 10**30):
+        return None
+    kind = "activity" if raw[0] == 0x0A else "ugcPost"
+    return f"urn:li:{kind}:{post_id}"
+
+
+def _comment_tool_urns(raw: Mapping[str, Any]) -> list[str]:
+    return list(
+        dict.fromkeys(
+            urn
+            for prefix in raw.get("comment_tool_prefixes", ())
+            if isinstance(prefix, str) and (urn := _decode_comment_tools_urn(prefix))
+        )
+    )
+
+
 def _urns(values: Sequence[str]) -> list[str]:
     return list(dict.fromkeys(urn for urn in values if _POST_URN.fullmatch(urn)))
 
@@ -408,6 +473,7 @@ class _RenderedCard:
     post: PostCard
     urns: list[str]
     keys: tuple[str, ...]
+    comment_tool_urns: list[str]
     body_for_slug: str
     reshared_urns: list[str]
 
@@ -423,6 +489,11 @@ class _RenderedCard:
             if (ref := _card_link_reference(link))
             and ref["url"].rstrip("/") != (author_url or "").rstrip("/")
         ]
+        reshared_urns = (
+            _urns(embedded.get("urns", ())) or _comment_tool_urns(embedded)
+            if embedded
+            else []
+        )
         return cls(
             post=PostCard(
                 author_name=raw.get("author_name"),
@@ -450,15 +521,20 @@ class _RenderedCard:
             ),
             urns=_urns(raw.get("urns", ())),
             keys=tuple(raw.get("card_keys", ())),
+            comment_tool_urns=_comment_tool_urns(raw),
             body_for_slug=raw.get("body_for_slug", ""),
-            reshared_urns=_urns(embedded.get("urns", ())) if embedded else [],
+            reshared_urns=reshared_urns,
         )
 
     def fingerprint(self) -> tuple[Any, ...]:
         # Strong evidence survives text expansion. With no identity, keep the
         # entire text and actor so similar prefixes cannot collapse two cards.
         actor = self.post["author_url"] or self.post["author_name"]
-        boundary = self.keys or tuple(sorted(self.urns))
+        boundary = (
+            self.keys
+            or tuple(sorted(self.urns))
+            or tuple(sorted(self.comment_tool_urns))
+        )
         if boundary:
             return ("boundary", actor, boundary)
         reshared = self.post["reshared_post"]
@@ -472,6 +548,9 @@ class _RenderedCard:
 
     def merge(self, later: _RenderedCard) -> None:
         self.urns = _urns([*self.urns, *later.urns])
+        self.comment_tool_urns = _urns(
+            [*self.comment_tool_urns, *later.comment_tool_urns]
+        )
         self.reshared_urns = _urns([*self.reshared_urns, *later.reshared_urns])
         first = self.post
         other = later.post
@@ -498,7 +577,8 @@ class _RenderedCard:
 
     def identity_evidence(self, keys: Mapping[str, tuple[str, ...]]) -> list[str]:
         matched = [urn for key in self.keys for urn in keys.get(key, ())]
-        return _urns([*self.urns, *matched])
+        direct = _urns([*self.urns, *matched])
+        return direct if direct else list(self.comment_tool_urns)
 
 
 def _verified(

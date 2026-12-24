@@ -91,7 +91,7 @@
       "call": "search_posts",
       "kind": "evaluate",
       "operation": "post_cards",
-      "program_digest": "cfde2e240fa5"
+      "program_digest": "7ae27785c351"
     },
     {
       "actual_scrolls": 2,
@@ -104,13 +104,13 @@
       "call": "search_posts",
       "kind": "evaluate",
       "operation": "post_cards",
-      "program_digest": "cfde2e240fa5"
+      "program_digest": "7ae27785c351"
     },
     {
       "call": "search_posts",
       "kind": "evaluate",
       "operation": "post_cards",
-      "program_digest": "cfde2e240fa5"
+      "program_digest": "7ae27785c351"
     },
     {
       "arg": {

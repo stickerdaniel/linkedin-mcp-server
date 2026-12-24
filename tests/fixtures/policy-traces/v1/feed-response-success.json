@@ -109,7 +109,7 @@
       "call": "extract_feed",
       "kind": "evaluate",
       "operation": "post_cards",
-      "program_digest": "cfde2e240fa5",
+      "program_digest": "7ae27785c351",
       "section": "feed"
     },
     {
@@ -149,7 +149,7 @@
       "call": "extract_feed",
       "kind": "evaluate",
       "operation": "post_cards",
-      "program_digest": "cfde2e240fa5",
+      "program_digest": "7ae27785c351",
       "section": "feed"
     },
     {
@@ -163,7 +163,7 @@
       "call": "extract_feed",
       "kind": "evaluate",
       "operation": "post_cards",
-      "program_digest": "cfde2e240fa5",
+      "program_digest": "7ae27785c351",
       "section": "feed"
     },
     {

@@ -253,3 +253,51 @@ def test_outbound_links_preserve_external_queries_and_fragments():
         "https://docs.example.com/guide#section=2",
         "/jobs/view/999/",
     ]
+
+
+def test_comment_tools_protobuf_prefix_decodes_and_respects_conflicts():
+    from linkedin_mcp_server.linkedin.post_cards import _decode_comment_tools_urn
+
+    assert (
+        _decode_comment_tools_urn("EgsIgMDGnMeNpKnRAQ")
+        == "urn:li:ugcPost:7541638448743501824"
+    )
+    assert (
+        _decode_comment_tools_urn("CgsIgMDFoMmkianRAQ")
+        == "urn:li:activity:7541579470525214720"
+    )
+    assert _decode_comment_tools_urn("not-valid-protobuf") is None
+    assert _decode_comment_tools_urn("") is None
+
+    captures = PostCardAccumulator()
+    captures.add_snapshot(
+        [
+            card(
+                "WorkOS is expanding!",
+                author="/in/grinich/",
+                card_keys=[KEY],
+                comment_tool_prefixes=["EgsIgMDGnMeNpKnRAQ"],
+            ),
+            card(
+                "Conflicting prefixes",
+                author="/in/grace/",
+                comment_tool_prefixes=["EgsIgMDGnMeNpKnRAQ", "CgsIgMDFoMmkianRAQ"],
+            ),
+            card(
+                "Explicit URN wins without conflict",
+                author="/in/ada/",
+                urns=[FIRST],
+                comment_tool_prefixes=["CgsIgMDFoMmkianRAQ"],
+            ),
+        ]
+    )
+    decoded, conflict, explicit = captures.finalize()
+    assert decoded["identity_status"] == "verified"
+    assert decoded["canonical_urn"] == "urn:li:ugcPost:7541638448743501824"
+    assert decoded["permalink"] == "/feed/update/urn:li:ugcPost:7541638448743501824/"
+    assert decoded["published_at"] == "2026-12-23T22:58:43Z"
+    assert decoded["published_at_source"] == "snowflake_id"
+    assert conflict["identity_status"] == "unresolved"
+    assert conflict["canonical_urn"] is None
+    assert explicit["identity_status"] == "verified"
+    assert explicit["canonical_urn"] == FIRST

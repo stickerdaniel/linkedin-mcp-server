@@ -325,3 +325,48 @@ async def test_structured_snapshots_keep_cards_removed_from_the_dom(dom_page):
     )
     cards.add_snapshot(await dom_page.evaluate(POST_CARDS_JS))
     assert [post["text"] for post in cards.finalize()] == ["First post", "Second post"]
+
+
+async def test_comment_tools_prefix_resolves_card_and_isolates_nested_reshare(dom_page):
+    from linkedin_mcp_server.linkedin.post_cards import (
+        POST_CARDS_JS,
+        PostCardAccumulator,
+    )
+
+    await snapshot(
+        dom_page,
+        """
+        <div role="listitem" componentkey="update-card-focusHKBcIKA-6cvFPjkoQKokJv3q0hxRLm69lX7wfAS6RhMFeedType_MAIN">
+          <header>
+            <a href="/in/grinich/">Michael Grinich</a>
+            <p>Founder, WorkOS</p>
+          </header>
+          <p>WorkOS is expanding!</p>
+          <div componentkey="EgsIgMDGnMeNpKnRAQ-replaceableCommentToolsHKBcIKA-6cvFPjkoQKokJv3q0hxRLm69lX7wfAS6RhMFeedType_MAIN"></div>
+        </div>
+        <article>
+          <header>
+            <a href="/in/ada/">Ada Lovelace</a>
+          </header>
+          <p>Sharing this note.</p>
+          <div componentkey="CgsIgMDFoMmkianRAQ-replaceableCommentToolsOuterKeyFeedType_MAIN"></div>
+          <article>
+            <p>Original company update</p>
+            <div componentkey="CgsIgMDU0LH4u6fRAQ-replaceableCommentToolsOtherKeyFeedType_MAIN"></div>
+          </article>
+        </article>
+        """,
+    )
+    cards = PostCardAccumulator()
+    cards.add_snapshot(await dom_page.evaluate(POST_CARDS_JS))
+    sdui_card, reshare_card = cards.finalize()
+    assert sdui_card["identity_status"] == "verified"
+    assert sdui_card["canonical_urn"] == "urn:li:ugcPost:7541638448743501824"
+    assert sdui_card["permalink"] == "/feed/update/urn:li:ugcPost:7541638448743501824/"
+    assert reshare_card["identity_status"] == "verified"
+    assert reshare_card["canonical_urn"] == "urn:li:activity:7541579470525214720"
+    assert reshare_card["reshared_post"] is not None
+    assert (
+        reshare_card["reshared_post"]["canonical_urn"]
+        == "urn:li:activity:7541127911672811520"
+    )
