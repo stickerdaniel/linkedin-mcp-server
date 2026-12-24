@@ -109,6 +109,13 @@ class PageSession:
         after_scroll: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         """Scroll the page body through the shared utility boundary."""
+        if after_scroll is None:
+            await scroll_to_bottom(
+                self.page,
+                pause_time=pause_time,
+                max_scrolls=max_scrolls,
+            )
+            return
         await scroll_to_bottom(
             self.page,
             pause_time=pause_time,

@@ -10,7 +10,14 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Literal, TypedDict
-from urllib.parse import unquote
+from urllib.parse import (
+    ParseResult,
+    parse_qs,
+    unquote,
+    unquote_plus,
+    urlparse,
+    urlunparse,
+)
 
 from linkedin_mcp_server.linkedin.feed_payload import (
     PostPayloadEvidence,
@@ -19,6 +26,7 @@ from linkedin_mcp_server.linkedin.feed_payload import (
     unambiguous_post_urn,
 )
 from linkedin_mcp_server.linkedin.link_metadata import (
+    RawReference,
     Reference,
     dedupe_references,
     normalize_reference,
@@ -224,6 +232,147 @@ _SLUG = re.compile(
 _SLUG_ID = re.compile(
     r"/posts/[a-zA-Z0-9_-]+?-(activity|ugcPost|share)-([0-9]{10,30})-[a-zA-Z0-9_-]+"
 )
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+_REDIRECT_PATHS = frozenset({"/redir/redirect", "/safety/go"})
+_MAX_REDIRECT_UNWRAP_DEPTH = 3
+_EXTERNAL_TRACKING_KEYS = frozenset(
+    {"trk", "trkinfo", "refid", "lipi", "midtoken", "fbclid", "gclid"}
+)
+_EXTERNAL_CREDENTIAL_KEYS = frozenset(
+    {
+        "accesstoken",
+        "apikey",
+        "auth",
+        "authorization",
+        "authtoken",
+        "clientsecret",
+        "idtoken",
+        "jwt",
+        "oauthtoken",
+        "passwd",
+        "password",
+        "pwd",
+        "refreshtoken",
+        "secret",
+        "session",
+        "sessionid",
+        "sig",
+        "signature",
+        "token",
+        "xamzcredential",
+        "xamzsecuritytoken",
+        "xamzsignature",
+        "xgoogcredential",
+        "xgoogsignature",
+    }
+)
+
+
+def _normalized_host(parsed: ParseResult) -> str:
+    return (parsed.hostname or "").lower().removesuffix(".")
+
+
+def _has_default_port(parsed: ParseResult) -> bool:
+    try:
+        port = parsed.port
+    except ValueError:
+        return False
+    return port is None or port == _DEFAULT_PORTS.get(parsed.scheme.lower())
+
+
+def _is_linkedin_host(host: str) -> bool:
+    return host == "linkedin.com" or host.endswith(".linkedin.com")
+
+
+def _unwrap_href(href: str, _depth: int = 0) -> ParseResult | None:
+    if _depth > _MAX_REDIRECT_UNWRAP_DEPTH:
+        return None
+    href = href.strip()
+    if not href or href.startswith("#"):
+        return None
+    try:
+        parsed = urlparse(href)
+    except ValueError:
+        return None
+    if parsed.scheme.lower() not in {"http", "https"}:
+        return None
+    host = _normalized_host(parsed)
+    if (
+        _is_linkedin_host(host)
+        and _has_default_port(parsed)
+        and parsed.path.rstrip("/") in _REDIRECT_PATHS
+    ):
+        target = (parse_qs(parsed.query).get("url") or [""])[0].strip()
+        if not target:
+            return None
+        return _unwrap_href(target, _depth + 1)
+    return parsed
+
+
+def _is_credential_key(raw_key: str) -> bool:
+    name = unquote_plus(raw_key).lower()
+    return re.sub(r"[-_]+", "", name) in _EXTERNAL_CREDENTIAL_KEYS
+
+
+def _external_query(query: str) -> str:
+    kept = []
+    for parameter in query.split("&"):
+        if not parameter:
+            continue
+        raw_key = parameter.partition("=")[0]
+        name = unquote_plus(raw_key).lower()
+        if (
+            not name.startswith("utm_")
+            and name not in _EXTERNAL_TRACKING_KEYS
+            and not _is_credential_key(raw_key)
+        ):
+            kept.append(parameter)
+    return "&".join(kept)
+
+
+def _external_fragment(fragment: str) -> str:
+    if not fragment or "=" not in fragment:
+        return fragment
+    kept = [
+        part
+        for part in fragment.split("&")
+        if "=" not in part or not _is_credential_key(part.partition("=")[0])
+    ]
+    return "&".join(kept)
+
+
+def _card_link_reference(raw: RawReference) -> Reference | None:
+    """Normalize a card anchor while preserving external queries and fragments."""
+    if raw.get("in_nav") or raw.get("in_footer"):
+        return None
+    parsed = _unwrap_href(raw.get("href", ""))
+    if parsed is None:
+        return None
+    host = _normalized_host(parsed)
+    if _is_linkedin_host(host):
+        if not _has_default_port(parsed):
+            return None
+        canonical = urlunparse(
+            (parsed.scheme.lower(), host, parsed.path, "", parsed.query, "")
+        )
+        return normalize_reference({**raw, "href": canonical}, "posts")
+    stripped = urlunparse(
+        (parsed.scheme, parsed.netloc, parsed.path or "/", "", "", "")
+    )
+    ref = normalize_reference({**raw, "href": stripped}, "posts")
+    if ref is None or ref["kind"] != "external":
+        return ref
+    ref["url"] = urlunparse(
+        (
+            parsed.scheme,
+            parsed.netloc,
+            parsed.path or "/",
+            "",
+            _external_query(parsed.query),
+            _external_fragment(parsed.fragment),
+        )
+    )
+    return ref
 
 
 def _urns(values: Sequence[str]) -> list[str]:
@@ -271,7 +420,7 @@ class _RenderedCard:
         links = [
             ref
             for link in raw.get("links", ())
-            if (ref := normalize_reference(link, "posts"))
+            if (ref := _card_link_reference(link))
             and ref["url"].rstrip("/") != (author_url or "").rstrip("/")
         ]
         return cls(
@@ -407,6 +556,7 @@ def _slug_paths(
 
 def _slug_joins(
     cards: Sequence[_RenderedCard],
+    evidence: Sequence[Sequence[str]],
     slugs: Mapping[int, dict[str, str]],
     claimed: set[int],
     verified: Mapping[int, str],
@@ -430,9 +580,7 @@ def _slug_joins(
     return {
         index: (matches[0][1], matches[0][2])
         for index, matches in candidates.items()
-        if len(matches) == 1
-        and owners[matches[0][0]] == 1
-        and not (cards[index].urns or cards[index].keys)
+        if len(matches) == 1 and owners[matches[0][0]] == 1 and not evidence[index]
     }
 
 
@@ -511,7 +659,7 @@ class PostCardAccumulator:
             if len(actor_paths[_post_id(urn, aliases)]) <= 1
         }
         slugs = _slug_paths(paths, aliases)
-        joins = _slug_joins(cards, slugs, claimed, verified)
+        joins = _slug_joins(cards, evidence, slugs, claimed, verified)
         result = []
         for index, card in enumerate(cards):
             post = card.post.copy()

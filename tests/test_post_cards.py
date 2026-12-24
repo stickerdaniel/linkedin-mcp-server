@@ -205,3 +205,51 @@ def test_conflicting_alias_slug_id_is_reserved_from_fallback():
     captures.add_snapshot([card()])
     (post,) = captures.finalize_from(evidence)
     assert post["identity_status"] == "unresolved"
+
+
+def test_unpaired_card_key_allows_unique_slug_fallback():
+    captures = PostCardAccumulator()
+    captures.add_snapshot([card(card_keys=[KEY])])
+    (post,) = captures.finalize([SLUG])
+    assert post["identity_status"] == "verified"
+    assert post["canonical_urn"] == FIRST
+    assert post["permalink"] == SLUG
+
+
+def test_outbound_links_preserve_external_queries_and_fragments():
+    captures = PostCardAccumulator()
+    captures.add_snapshot(
+        [
+            card(
+                urns=[FIRST],
+                links=[
+                    {
+                        "href": "https://www.youtube.com/watch?v=123#t=30",
+                        "text": "Part 1",
+                    },
+                    {"href": "https://www.youtube.com/watch?v=456", "text": "Part 2"},
+                    {
+                        "href": "https://www.linkedin.com/redir/redirect?url=https%3A%2F%2Fjobs.example.com%2Fopen%3Fgh_jid%3D42%26utm_source%3Dli%26access_token%3Dsecret%23apply",
+                        "text": "Apply",
+                    },
+                    {
+                        "href": "https://docs.example.com/guide#access_token=secret&section=2",
+                        "text": "Guide",
+                    },
+                    {
+                        "href": "https://www.linkedin.com:443/jobs/view/999/?trackingId=drop",
+                        "text": "Role",
+                    },
+                ],
+            )
+        ]
+    )
+    (post,) = captures.finalize()
+    urls = [ref["url"] for ref in post["outbound_links"]]
+    assert urls == [
+        "https://www.youtube.com/watch?v=123#t=30",
+        "https://www.youtube.com/watch?v=456",
+        "https://jobs.example.com/open?gh_jid=42#apply",
+        "https://docs.example.com/guide#section=2",
+        "/jobs/view/999/",
+    ]
