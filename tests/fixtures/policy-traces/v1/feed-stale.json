@@ -264,7 +264,7 @@
       "call": "extract_feed",
       "kind": "evaluate",
       "operation": "feed_sort",
-      "program_digest": "10ec26d993d7",
+      "program_digest": "a4589a726648",
       "section": "feed"
     },
     {

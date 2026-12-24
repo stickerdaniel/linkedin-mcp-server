@@ -706,6 +706,50 @@ class TestFeedSort:
         assert "/posts/recent-activity-200-example" in urls
         page.assert_clean()
 
+    async def test_late_body_after_transition_never_enters_post_switch_captures(self):
+        recorder = TraceRecorder(
+            "feed-sort-late-body",
+            _COMMON_ALLOWED | {"response.body.start", "response.body.finish"},
+        )
+        page = _page(recorder).script("evaluate:root_content", _root("Recent feed"))
+        before = {"posts": [{"text": "Top post", "urn": "urn:li:activity:100"}]}
+        after = {"posts": [{"text": "Recent post", "urn": "urn:li:activity:200"}]}
+        release_late_top = asyncio.Event()
+        late_top = self._response(
+            recorder, "late-top-activity-100-example", 150, release=release_late_top
+        )
+        recent = self._response(recorder, "recent-activity-200-example", 350)
+
+        def initial_load():
+            page.emit("response", late_top)
+            return "top"
+
+        def choose_recent():
+            page.emit("response", recent)
+            return {"clickedAt": 300, "before": before, "locale": "en"}
+
+        def read_after_confirm():
+            release_late_top.set()
+            return after
+
+        page.script(
+            "evaluate:feed_sort", initial_load, choose_recent, "recent", "recent"
+        )
+        page.script("evaluate:feed_post_boundaries", after, read_after_confirm)
+
+        async with boundaries(recorder, FakeClock(recorder)):
+            with recorder.context("extract_feed", "feed"):
+                result = await _reader(page).extract_feed(
+                    num_posts=5, max_scrolls=0, sort_by="recent"
+                )
+
+        assert result.effective_sort == "recent"
+        assert [ref["url"] for ref in result.references] == [
+            "/feed/update/urn:li:activity:200/",
+            "/posts/recent-activity-200-example",
+        ]
+        page.assert_clean()
+
     async def test_missing_sort_option_keeps_top_feed_captures(self):
         recorder = TraceRecorder(
             "feed-sort-missing-choice",

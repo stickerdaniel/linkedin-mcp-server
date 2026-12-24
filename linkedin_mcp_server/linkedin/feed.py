@@ -161,7 +161,7 @@ _FEED_SORT_JS = r"""async action => {
                 // Use the browser clock so requests emitted during click() can be classified.
                 const clickedAt = performance.timeOrigin + performance.now();
                 options[0].click();
-                return { clickedAt, before };
+                return { clickedAt, before, locale: lang };
             }
         }
         await new Promise(resolve => setTimeout(resolve, 100));
@@ -172,43 +172,56 @@ _FEED_SORT_JS = r"""async action => {
 }""".replace("POST_BOUNDARIES", FEED_POST_BOUNDARIES_JS)
 
 
-_COUNTER_LINE_RE = re.compile(
-    r"^(?:[\d,]+(?:\.\d+)?[KkMm]?\s*"
-    r"(?:likes?|reactions?|comments?|reposts?|views?|impressions?|followers?)?"
-    r"|[\d,]+[smhdwy](?:\s*[•·].*)?|just now|edited|[•·])$",
-    re.IGNORECASE,
-)
+# Counter/timestamp lines ignored when comparing URN-less cards across a sort
+# switch, keyed explicitly by document.documentElement.lang per AGENTS.md.
+_COUNTER_LINE_BY_LOCALE: dict[str, re.Pattern[str]] = {
+    "en": re.compile(
+        r"^(?:[\d,]+(?:\.\d+)?[KkMm]?\s*"
+        r"(?:likes?|reactions?|comments?|reposts?|views?|impressions?|followers?)?"
+        r"|[\d,]+[smhdwy](?:\s*[•·].*)?|just now|edited|[•·])$",
+        re.IGNORECASE,
+    )
+}
 
 
-def _post_key(post: dict[str, Any]) -> str:
+def _post_key(post: dict[str, Any], *, locale: str | None = None) -> str:
     if post.get("urn"):
         return str(post["urn"])
+    counter_re = _COUNTER_LINE_BY_LOCALE.get((locale or "").split("-", 1)[0].lower())
     lines = [
         " ".join(line.split())
         for line in str(post.get("text") or "").splitlines()
-        if line.strip() and not _COUNTER_LINE_RE.match(line.strip())
+        if line.strip() and not (counter_re and counter_re.match(line.strip()))
     ]
     return "\n".join(lines[:4])[:200]
 
 
-def _post_keys(snapshot: dict[str, Any]) -> list[str]:
-    return [key for post in snapshot["posts"] if (key := _post_key(post))]
+def _post_keys(snapshot: dict[str, Any], *, locale: str | None = None) -> list[str]:
+    return [
+        key for post in snapshot["posts"] if (key := _post_key(post, locale=locale))
+    ]
 
 
 class _FeedCaptures:
     def __init__(self) -> None:
         self.urls: dict[str, None] = {}
+        self.epoch = 0
         self._original = self.urls
         self._transition: dict[str, None] | None = {}
         self._transition_active = False
+        self._min_start_time: float | None = None
+        self._discarded_epochs: set[int] = set()
         self.click_time: asyncio.Future[float | None] | None = None
 
     def begin_transition(self, click_time: asyncio.Future[float | None]) -> None:
+        self.epoch += 1
         self._transition = {}
         self._transition_active = True
         self.click_time = click_time
 
-    async def record(self, response: Response, body: bytes) -> None:
+    async def record(self, response: Response, body: bytes, *, epoch: int = 0) -> None:
+        if epoch in self._discarded_epochs:
+            return
         target = self.urls
         if self._transition_active and self.click_time is not None:
             clicked_at = await asyncio.shield(self.click_time)
@@ -221,22 +234,41 @@ class _FeedCaptures:
                 target = self._transition
             else:
                 target = self._original
+        elif (
+            self._min_start_time is not None
+            and response.request.timing["startTime"] <= self._min_start_time
+        ):
+            return
         for match in POST_SLUG_URL_RE.finditer(body.decode("utf-8", errors="replace")):
             target[f"https://www.linkedin.com/posts/{match.group('slug')}"] = None
 
     def finish_transition(
         self, confirmed: bool, *, discard_original: bool = False
     ) -> None:
+        clicked_at = (
+            self.click_time.result()
+            if self.click_time is not None
+            and self.click_time.done()
+            and not self.click_time.cancelled()
+            else None
+        )
+        transition_epoch = self.epoch
         self._transition_active = False
         self.click_time = None
         if confirmed and self._transition is not None:
             self.urls = self._transition
+            if clicked_at is not None:
+                self._min_start_time = clicked_at
         elif discard_original:
+            self._discarded_epochs.add(transition_epoch)
+            if clicked_at is not None:
+                self._min_start_time = clicked_at
             self.urls = {}
             self._transition = None
         else:
             self.urls = self._original
             self._transition = None
+        self.epoch += 1
 
 
 @dataclass
@@ -364,6 +396,7 @@ class FeedReader:
         def _handle_response(resp: Response) -> None:
             if not is_feed_payload_response(resp.url):
                 return
+            epoch = captures.epoch
 
             async def _read() -> None:
                 try:
@@ -371,7 +404,7 @@ class FeedReader:
                 except Exception:
                     return
                 if body:
-                    await captures.record(resp, body)
+                    await captures.record(resp, body, epoch=epoch)
 
             pending_reads.append(asyncio.create_task(_read()))
 
@@ -418,14 +451,16 @@ class FeedReader:
                 return False
             click_time.set_result(selection["clickedAt"])
             clicked = True
-            before = _post_keys(selection["before"])
+            locale = selection.get("locale") or "en"
+            before = _post_keys(selection["before"], locale=locale)
             for _ in range(5):
                 await self._session.delay(1.0)
                 if await self._read_sort() == sort_by:
                     after = _post_keys(
                         await self._session.run_on_linkedin(
                             FEED_POST_BOUNDARIES_JS, True
-                        )
+                        ),
+                        locale=locale,
                     )
                     # Appending posts to the same feed does not confirm a reorder.
                     if any(old != new for old, new in zip(before, after, strict=False)):
