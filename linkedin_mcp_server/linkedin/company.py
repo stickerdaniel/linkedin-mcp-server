@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
+from functools import partial
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote_plus
 
 import logging
 
+from linkedin_mcp_server.config.schema import DEFAULT_TOOL_TIMEOUT_SECONDS
 from linkedin_mcp_server.core.exceptions import LinkedInOperationError
 from linkedin_mcp_server.error_diagnostics import build_issue_diagnostics
 from linkedin_mcp_server.linkedin.capture import (
     CaptureMode,
     CapturePlan,
     SectionCapture,
+    walk_search_pages,
 )
 from linkedin_mcp_server.linkedin.contracts import (
     RATE_LIMITED_SECTION_TEXT,
@@ -190,37 +193,18 @@ class CompanyReader:
     async def search_companies(
         self,
         keywords: str,
+        company_size: list[str] | None = None,
+        page: int = 1,
+        max_pages: int = 1,
+        tool_timeout: float = DEFAULT_TOOL_TIMEOUT_SECONDS,
     ) -> dict[str, Any]:
-        """Search for companies and extract the results page.
-
-        Returns:
-            {url, sections: {search_results: text}}
-        """
-        url = build_company_search_url(keywords)
-        extracted = await self._capture.capture(
-            url,
-            "search_results",
-            CapturePlan(CaptureMode.SEARCH_RESULTS),
+        """Search for companies and collect consecutive results pages."""
+        return await walk_search_pages(
+            self._session,
+            self._capture,
+            partial(build_company_search_url, keywords, company_size),
+            reference_prefix="/company/",
+            page=page,
+            max_pages=max_pages,
+            tool_timeout=tool_timeout,
         )
-
-        sections: dict[str, str] = {}
-        references: dict[str, list[Reference]] = {}
-        section_errors: dict[str, dict[str, Any]] = {}
-        if extracted.text and extracted.text != RATE_LIMITED_SECTION_TEXT:
-            sections["search_results"] = extracted.text
-            if extracted.references:
-                references["search_results"] = extracted.references
-        elif extracted.text == RATE_LIMITED_SECTION_TEXT:
-            section_errors["search_results"] = rate_limited_section_error()
-        elif extracted.error:
-            section_errors["search_results"] = extracted.error
-
-        result: dict[str, Any] = {
-            "url": url,
-            "sections": sections,
-        }
-        if references:
-            result["references"] = references
-        if section_errors:
-            result["section_errors"] = section_errors
-        return result

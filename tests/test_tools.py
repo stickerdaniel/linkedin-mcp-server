@@ -230,6 +230,12 @@ def serve_extractor(monkeypatch: pytest.MonkeyPatch) -> Callable[[Any], AsyncMoc
             "Invalid sort_by",
         ),
         (
+            "company",
+            "search_companies",
+            {"keywords": "fintech", "company_size": ["Z"]},
+            "company_size",
+        ),
+        (
             "messaging",
             "reply_to_conversation",
             {"thread_id": "/feed/", "message": "Hello", "confirm_send": False},
@@ -961,6 +967,10 @@ class TestPersonTool:
             network=None,
             current_company=None,
             connection_of=None,
+            past_company=None,
+            page=1,
+            max_pages=1,
+            tool_timeout=pytest.approx(180.0, abs=5.0),
         )
 
     async def test_search_people_with_network_and_company_filters(
@@ -998,6 +1008,10 @@ class TestPersonTool:
             network=["F"],
             current_company="1115",
             connection_of=None,
+            past_company=None,
+            page=1,
+            max_pages=1,
+            tool_timeout=pytest.approx(180.0, abs=5.0),
         )
 
     async def test_search_people_with_connection_of_filter(
@@ -1032,6 +1046,10 @@ class TestPersonTool:
             network=["F"],
             current_company=None,
             connection_of="ACoAADdZSNYBiaacxEw6je-wVIKjGkKp-it0gD8",
+            past_company=None,
+            page=1,
+            max_pages=1,
+            tool_timeout=pytest.approx(180.0, abs=5.0),
         )
 
     @pytest.mark.parametrize(
@@ -1095,6 +1113,42 @@ class TestPersonTool:
             network=["F"],
             current_company=None,
             connection_of=None,
+            past_company=None,
+            page=1,
+            max_pages=1,
+            tool_timeout=pytest.approx(180.0, abs=5.0),
+        )
+
+    async def test_search_people_accepts_scalar_and_array_facets(self, serve_extractor):
+        from linkedin_mcp_server.tools.person import register_person_tools
+
+        mock_extractor = _make_mock_extractor({"sections": {}})
+        serve_extractor(mock_extractor)
+        mcp = FastMCP("test")
+        register_person_tools(mcp)
+
+        await mcp.call_tool(
+            "search_people",
+            {
+                "keywords": "engineer",
+                "location": "103644278",
+                "current_company": ["1115", "1234"],
+                "past_company": "5678",
+                "page": 2,
+                "max_pages": 3,
+            },
+        )
+
+        mock_extractor.search_people.assert_awaited_once_with(
+            "engineer",
+            ["103644278"],
+            network=None,
+            current_company=["1115", "1234"],
+            connection_of=None,
+            past_company=["5678"],
+            page=2,
+            max_pages=3,
+            tool_timeout=pytest.approx(180.0, abs=5.0),
         )
 
     async def test_search_people_validation_error_surfaced_as_tool_error(
@@ -2960,7 +3014,13 @@ class TestSearchCompaniesTool:
         tool_fn = await get_tool_fn(mcp, "search_companies")
         result = await tool_fn("fintech", mock_context)
         assert "search_results" in result["sections"]
-        mock_extractor.search_companies.assert_awaited_once_with("fintech")
+        mock_extractor.search_companies.assert_awaited_once_with(
+            "fintech",
+            company_size=None,
+            page=1,
+            max_pages=1,
+            tool_timeout=pytest.approx(180.0, abs=5.0),
+        )
 
     async def test_search_companies_error(self, mock_context, serve_extractor):
         from fastmcp.exceptions import ToolError

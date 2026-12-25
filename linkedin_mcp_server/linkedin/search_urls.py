@@ -85,6 +85,28 @@ CONTENT_SORT_BY_MAP = {
     "relevance": "relevance",
 }
 
+COMPANY_SIZE_MAP: dict[str, str] = {
+    "A": "A",
+    "self_employed": "A",
+    "1": "A",
+    "B": "B",
+    "1-10": "B",
+    "C": "C",
+    "11-50": "C",
+    "D": "D",
+    "51-200": "D",
+    "E": "E",
+    "201-500": "E",
+    "F": "F",
+    "501-1000": "F",
+    "G": "G",
+    "1001-5000": "G",
+    "H": "H",
+    "5001-10000": "H",
+    "I": "I",
+    "10001+": "I",
+}
+
 # Valid tokens for the people-search ``network`` facet.
 # LinkedIn accepts "F" (1st-degree), "S" (2nd-degree), "O" (3rd-degree and beyond).
 NETWORK_TOKENS = ("F", "S", "O")
@@ -112,6 +134,31 @@ def _encode_list_facet(values: list[str]) -> str:
     final URL contains e.g. ``%5B%22F%22%5D`` for ``["F"]``.
     """
     return quote_plus(json.dumps(values, separators=(",", ":")))
+
+
+def _facet_values(values: str | list[str] | None) -> list[str]:
+    return [values] if isinstance(values, str) else values or []
+
+
+def _company_ids(values: str | list[str] | None, field_name: str) -> list[str]:
+    ids = _facet_values(values)
+    for company_id in ids:
+        if not isinstance(company_id, str) or not re.fullmatch(r"[0-9]+", company_id):
+            raise FilterValidationError(
+                f"{field_name} must be a numeric LinkedIn company URN id "
+                f"(e.g. '1115' for SAP); got {company_id!r}. Plain-text "
+                f"company names are silently ignored by LinkedIn. Look up the "
+                f'URN via get_company_profile -> references["about"].'
+            )
+    return ids
+
+
+def _page_param(page: int) -> str:
+    if page < 1:
+        raise FilterValidationError(f"page must be at least 1, got {page!r}.")
+    if page > 100:
+        raise FilterValidationError(f"page must be at most 100, got {page!r}.")
+    return f"&page={page}" if page > 1 else ""
 
 
 def build_job_search_url(
@@ -154,10 +201,12 @@ def build_job_search_url(
 
 def build_people_search_url(
     keywords: str,
-    location: str | None = None,
+    location: str | list[str] | None = None,
     network: list[str] | None = None,
-    current_company: str | None = None,
+    current_company: str | list[str] | None = None,
     connection_of: str | None = None,
+    past_company: str | list[str] | None = None,
+    page: int = 1,
 ) -> str:
     """Build a LinkedIn people search URL, refusing filters LinkedIn ignores.
 
@@ -181,23 +230,18 @@ def build_people_search_url(
                 f"{invalid!r}; expected any of {list(NETWORK_TOKENS)!r}"
             )
 
-    if location and not re.fullmatch(r"[0-9]+", location):
-        raise FilterValidationError(
-            f"location must be a numeric LinkedIn geo URN id "
-            f"(e.g. '103644278' for the United States); got {location!r}. "
-            f"Plain-text place names are silently ignored by LinkedIn and "
-            f"return the unfiltered result set. Use keywords when the geo URN "
-            f"is not available."
-        )
+    locations = _facet_values(location or None)
+    for location_id in locations:
+        if not isinstance(location_id, str) or not re.fullmatch(r"[0-9]+", location_id):
+            raise FilterValidationError(
+                f"location must be a numeric LinkedIn geo URN id "
+                f"(e.g. '103644278' for the United States); got {location_id!r}. "
+                f"Plain-text place names are silently ignored by LinkedIn and "
+                f"return the unfiltered result set. Use keywords when the geo URN "
+                f"is not available."
+            )
 
-    if current_company and not re.fullmatch(r"[0-9]+", current_company):
-        raise FilterValidationError(
-            f"current_company must be a numeric LinkedIn company URN id "
-            f"(e.g. '1115' for SAP); got {current_company!r}. Plain-text "
-            f"company names are silently ignored by LinkedIn. Look up the "
-            f'URN via get_company_profile -> references["about"].'
-        )
-
+    current_companies = _company_ids(current_company or None, "current_company")
     connection_of_id = (
         connection_of.removeprefix(_PROFILE_URN_PREFIX) if connection_of else None
     )
@@ -209,32 +253,46 @@ def build_people_search_url(
             f"got {connection_of!r}. A vanity name is silently ignored by "
             f'LinkedIn. Look up the id via get_person_profile -> "profile_urn".'
         )
+    past_companies = _company_ids(past_company, "past_company")
 
     params = f"keywords={quote_plus(keywords)}"
-    if location:
-        params += f"&geoUrn={_encode_list_facet([location])}"
+    if locations:
+        params += f"&geoUrn={_encode_list_facet(locations)}"
     if network:
         params += f"&network={_encode_list_facet(network)}"
-    if current_company:
-        params += f"&currentCompany={_encode_list_facet([current_company])}"
+    if current_companies:
+        params += f"&currentCompany={_encode_list_facet(current_companies)}"
     if connection_of_id:
         params += f"&connectionOf={_encode_list_facet([connection_of_id])}"
+    if past_companies:
+        params += f"&pastCompany={_encode_list_facet(past_companies)}"
+    params += _page_param(page)
 
     return f"https://www.linkedin.com/search/results/people/?{params}"
 
 
-def build_company_search_url(keywords: str) -> str:
-    """Build a LinkedIn company search URL.
+def build_company_search_url(
+    keywords: str, company_size: list[str] | None = None, page: int = 1
+) -> str:
+    """Build a LinkedIn company search URL with optional size and page."""
+    codes: list[str] = []
+    for size in company_size or []:
+        token = size.strip() if isinstance(size, str) else ""
+        if len(token) == 1 and "a" <= token <= "i":
+            token = token.upper()
+        code = COMPANY_SIZE_MAP.get(token)
+        if code is None:
+            raise FilterValidationError(
+                f"Invalid company_size {size!r}. Use a code A through I or a size range "
+                "such as '11-50'."
+            )
+        codes.append(code)
 
-    One parameter today, and a function anyway: every search URL this server
-    navigates to is then written in one place, so the next caller has nothing
-    to assemble by hand and no second spelling of the host and route to keep
-    in step with the other three.
-    """
-    return (
-        "https://www.linkedin.com/search/results/companies/"
-        f"?keywords={quote_plus(keywords)}"
-    )
+    params = f"keywords={quote_plus(keywords)}"
+    if codes:
+        params += f"&companySize={_encode_list_facet(list(dict.fromkeys(codes)))}"
+    params += _page_param(page)
+    return f"https://www.linkedin.com/search/results/companies/?{params}"
 
 
 def build_content_search_url(

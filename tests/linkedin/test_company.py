@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
@@ -23,6 +24,7 @@ from linkedin_mcp_server.linkedin.content import PageContentReader
 from linkedin_mcp_server.linkedin.contracts import (
     RATE_LIMITED_SECTION_TEXT,
     ExtractedSection,
+    FilterValidationError,
     list_incomplete_section_error,
 )
 from linkedin_mcp_server.linkedin.fields import COMPANY_SECTIONS
@@ -751,11 +753,15 @@ class TestGetCompanyEmployees:
 class TestSearchCompanies:
     async def test_the_results_page_is_returned_under_the_search_url(self, mock_page):
         reader = _reader(mock_page)
+
+        async def capture_page(url, _section, _plan):
+            mock_page.url = url
+            return extracted("Fintech Inc")
+
         with patch.object(
             reader._capture,
             "capture",
-            new_callable=AsyncMock,
-            return_value=extracted("Fintech Inc"),
+            side_effect=capture_page,
         ) as mock_extract:
             result = await reader.search_companies("fintech")
 
@@ -766,15 +772,20 @@ class TestSearchCompanies:
         assert result == {
             "url": url,
             "sections": {"search_results": "Fintech Inc"},
+            "pagination": {"pages_fetched": 1, "next_page": 2, "reason": "max_pages"},
         }
 
     async def test_an_empty_result_omits_the_optional_keys(self, mock_page):
         reader = _reader(mock_page)
+
+        async def capture_page(url, _section, _plan):
+            mock_page.url = url
+            return extracted("")
+
         with patch.object(
             reader._capture,
             "capture",
-            new_callable=AsyncMock,
-            return_value=extracted(""),
+            side_effect=capture_page,
         ):
             result = await reader.search_companies("nothing matches this")
 
@@ -798,6 +809,135 @@ class TestSearchCompanies:
 
         assert result["sections"] == {}
         assert result["section_errors"] == {"search_results": error}
+
+    async def test_size_filter_continues_on_each_page(self, mock_page):
+        reader = _reader(mock_page)
+        first: Reference = {"kind": "company", "url": "/company/first/"}
+        second: Reference = {"kind": "company", "url": "/company/second/"}
+        pages = iter(
+            [
+                extracted("First company", [first]),
+                extracted("Second company", [first, second]),
+            ]
+        )
+
+        async def capture_page(url, _section, _plan):
+            mock_page.url = url
+            return next(pages)
+
+        with (
+            patch.object(
+                reader._capture, "capture", side_effect=capture_page
+            ) as capture,
+            patch.object(PageSession, "delay", new_callable=AsyncMock) as delay,
+        ):
+            result = await reader.search_companies(
+                "fintech", company_size=["11-50", "D"], page=2, max_pages=2
+            )
+
+        urls = [request.args[0] for request in capture.await_args_list]
+        assert result["url"] == urls[0]
+        assert [parse_qs(urlsplit(url).query) for url in urls] == [
+            {"keywords": ["fintech"], "companySize": ['["C","D"]'], "page": ["2"]},
+            {"keywords": ["fintech"], "companySize": ['["C","D"]'], "page": ["3"]},
+        ]
+        delay.assert_awaited_once_with(NAV_DELAY)
+        assert result["sections"] == {
+            "search_results": "First company\n\n---\n\nSecond company"
+        }
+        assert result["references"] == {"search_results": [first, second]}
+        assert result["pagination"] == {
+            "pages_fetched": 2,
+            "next_page": 4,
+            "reason": "max_pages",
+        }
+
+    @pytest.mark.parametrize(
+        ("criteria", "message"),
+        [
+            ({"company_size": ["large"]}, "company_size"),
+            ({"page": 0}, "page"),
+            ({"max_pages": 0}, "max_pages"),
+            ({"max_pages": 11}, "max_pages"),
+        ],
+    )
+    async def test_invalid_size_or_page_skips_capture(
+        self, mock_page, criteria, message
+    ):
+        reader = _reader(mock_page)
+        with patch.object(
+            reader._capture, "capture", new_callable=AsyncMock
+        ) as capture:
+            with pytest.raises(FilterValidationError, match=message):
+                await reader.search_companies("fintech", **criteria)
+
+        capture.assert_not_awaited()
+
+    async def test_dropped_company_size_warns_and_keeps_results(self, mock_page):
+        reader = _reader(mock_page)
+        mock_page.url = (
+            "https://www.linkedin.com/search/results/companies/?keywords=fintech"
+        )
+        with patch.object(
+            reader._capture, "capture", return_value=extracted("First company")
+        ):
+            result = await reader.search_companies("fintech", company_size=["11-50"])
+
+        error = result["section_errors"]["search_results"]
+        assert error["error_type"] == "filters_dropped"
+        assert "companySize" in error["error_message"]
+        assert result["sections"] == {"search_results": "First company"}
+        assert result["pagination"]["next_page"] == 2
+
+    async def test_reordered_company_size_values_do_not_warn_filters_dropped(
+        self, mock_page
+    ):
+        reader = _reader(mock_page)
+        mock_page.url = (
+            "https://www.linkedin.com/search/results/companies/"
+            "?keywords=fintech&companySize=%5B%22D%22%2C%22C%22%5D"
+        )
+        with patch.object(
+            reader._capture, "capture", return_value=extracted("First company")
+        ):
+            result = await reader.search_companies(
+                "fintech", company_size=["11-50", "51-200"]
+            )
+
+        assert "section_errors" not in result
+        assert result["sections"] == {"search_results": "First company"}
+
+    @pytest.mark.parametrize("error_type", ["offset_dropped", "rate_limit"])
+    async def test_failed_page_preserves_the_companies_already_read(
+        self, mock_page, error_type
+    ):
+        reader = _reader(mock_page)
+        first: Reference = {"kind": "company", "url": "/company/first/"}
+        mock_page.url = (
+            "https://www.linkedin.com/search/results/companies/?keywords=fintech"
+        )
+        pages = [
+            extracted("First company", [first]),
+            extracted(
+                RATE_LIMITED_SECTION_TEXT if error_type == "rate_limit" else "Repeated"
+            ),
+        ]
+        with (
+            patch.object(reader._capture, "capture", side_effect=pages) as capture,
+            patch.object(PageSession, "delay", new_callable=AsyncMock),
+        ):
+            result = await reader.search_companies("fintech", max_pages=3)
+
+        assert capture.await_count == 2
+        assert result["sections"] == {"search_results": "First company"}
+        assert result["references"] == {"search_results": [first]}
+        error = result["section_errors"]["search_results"]
+        assert error["error_type"] == error_type
+        if error_type == "rate_limit":
+            assert error["resume_page"] == 2
+        else:
+            assert "resume from page=2" in error["error_message"]
+        assert "pagination" not in result
 
 
 def test_the_real_section_table_is_the_one_the_walk_orders_by():

@@ -490,6 +490,45 @@ class TestBuildPeopleSearchUrl:
             "&network=%5B%22F%22%5D&currentCompany=%5B%221115%22%5D"
         )
 
+    def test_multiple_geo_and_company_ids_share_their_facets(self):
+        assert build_people_search_url(
+            "engineer",
+            location=["103644278", "101174742"],
+            current_company=["1115", "1441"],
+            past_company=["1337", "1598"],
+            page=3,
+        ) == (
+            f"{PEOPLE}keywords=engineer&geoUrn=%5B%22103644278%22%2C%22101174742%22%5D"
+            "&currentCompany=%5B%221115%22%2C%221441%22%5D"
+            "&pastCompany=%5B%221337%22%2C%221598%22%5D&page=3"
+        )
+
+    def test_single_past_company_becomes_a_json_facet(self):
+        assert build_people_search_url("engineer", past_company="1115") == (
+            f"{PEOPLE}keywords=engineer&pastCompany=%5B%221115%22%5D"
+        )
+
+    @pytest.mark.parametrize("field", ["location", "current_company", "past_company"])
+    @pytest.mark.parametrize("invalid", ["SAP", "", "1115 ", "١١١٥"])
+    def test_every_numeric_facet_element_must_be_an_id(self, field, invalid):
+        with pytest.raises(FilterValidationError, match=field) as error:
+            if field == "location":
+                build_people_search_url("engineer", location=["1234", invalid])
+            elif field == "current_company":
+                build_people_search_url("engineer", current_company=["1234", invalid])
+            else:
+                build_people_search_url("engineer", past_company=["1234", invalid])
+
+        assert repr(invalid) in str(error.value)
+
+    def test_empty_numeric_facet_lists_are_omitted(self):
+        assert (
+            build_people_search_url(
+                "engineer", location=[], current_company=[], past_company=[]
+            )
+            == f"{PEOPLE}keywords=engineer"
+        )
+
     @pytest.mark.parametrize("keywords,encoded", ENCODED_KEYWORDS)
     def test_keywords_are_percent_encoded(self, keywords: str, encoded: str):
         assert build_people_search_url(keywords) == f"{PEOPLE}keywords={encoded}"
@@ -679,6 +718,61 @@ class TestBuildCompanySearchUrl:
 
     def test_whitespace_keywords_reach_linkedin_encoded(self):
         assert build_company_search_url("   ") == f"{COMPANIES}keywords=+++"
+
+    @pytest.mark.parametrize(
+        "alias,code",
+        [
+            ("self_employed", "A"),
+            ("1", "A"),
+            ("1-10", "B"),
+            ("11-50", "C"),
+            ("51-200", "D"),
+            ("201-500", "E"),
+            ("501-1000", "F"),
+            ("1001-5000", "G"),
+            ("5001-10000", "H"),
+            ("10001+", "I"),
+        ],
+    )
+    def test_company_size_aliases(self, alias, code):
+        assert build_company_search_url("engine", company_size=[f" {alias} "]) == (
+            f"{COMPANIES}keywords=engine&companySize=%5B%22{code}%22%5D"
+        )
+
+    def test_size_codes_and_aliases_deduplicate_in_input_order(self):
+        assert build_company_search_url(
+            "engine", company_size=[" i ", "B", "1-10", "I", "self_employed"], page=2
+        ) == (
+            f"{COMPANIES}keywords=engine&companySize=%5B%22I%22%2C%22B%22%2C%22A%22%5D"
+            "&page=2"
+        )
+
+    @pytest.mark.parametrize("invalid", ["J", "medium", "", "ı"])
+    def test_unknown_company_size_is_refused(self, invalid):
+        with pytest.raises(FilterValidationError, match="company_size") as error:
+            build_company_search_url("engine", company_size=["B", invalid])
+
+        assert repr(invalid) in str(error.value)
+
+    def test_empty_company_size_list_is_omitted(self):
+        assert build_company_search_url("engine", company_size=[]) == (
+            f"{COMPANIES}keywords=engine"
+        )
+
+
+@pytest.mark.parametrize("builder", [build_people_search_url, build_company_search_url])
+class TestSearchPages:
+    def test_page_one_is_omitted(self, builder):
+        assert builder("engineer", page=1) == builder("engineer")
+
+    @pytest.mark.parametrize("page", [0, -1])
+    def test_page_below_one_is_refused(self, builder, page):
+        with pytest.raises(FilterValidationError, match="page must be at least 1"):
+            builder("engineer", page=page)
+
+    def test_page_above_one_hundred_is_refused(self, builder):
+        with pytest.raises(FilterValidationError, match="page must be at most 100"):
+            builder("engineer", page=101)
 
 
 class TestBuildContentSearchUrl:
