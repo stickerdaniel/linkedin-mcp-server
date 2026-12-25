@@ -101,11 +101,11 @@ function findActionRoot(main) {
 # a known false positive: total-button-count === 3 and labeled === 2
 # exclude video-player control bars (play/mute/captions all carry
 # aria-label); the unlabeled-expander check excludes player settings
-# expanders (the profile More button never carries aria-label); the
-# DOM-order guard excludes bars with trailing labeled buttons; the
-# compose/invite/labeled-anchor exclusions kill follow_only, pending,
-# connected top cards and sidebar cards. The scan continues over ALL
-# expander candidates because cover-video profiles render the player's
+# expanders (the incoming-request More button observed live carried no
+# aria-label); the DOM-order guard excludes bars with trailing labeled
+# buttons; the compose/invite/labeled-anchor exclusions kill follow_only,
+# pending, connected top cards and sidebar cards. The scan continues over
+# ALL expander candidates because cover-video profiles render the player's
 # expander before the top-card row in DOM order.
 #
 # The search is scoped to the top card — the first <section> of <main>
@@ -170,21 +170,23 @@ function matchesProfile(anchor, username) {
 # per AGENTS.md LinkedIn Page Rules, every signal is based on URL patterns
 # or ARIA-attribute *presence* — never on label text values.
 #
-# - hasInvite: vanityName-scoped invite anchor anywhere in document.
+# - hasInvite: vanityName-scoped invite anchor anywhere in document, or a
+#   Connect-keyed anchor in the action root or an open [role="menu"].
 #   Searches document (not main) so a post-More-menu reread sees
-#   portal-rendered menu items. New profile cards can also expose Connect
-#   as a link to the target profile with a Connect component key.
+#   portal-rendered menu items.
 # - hasComposeInActionRoot: any /messaging/compose/ anchor exists inside
 #   the action root. Scoped to main (not document) to avoid the More
 #   menu's "Send profile in a message" anchor, which is a compose URL
 #   but lives outside the action area.
 # - hasEditIntro: edit-intro URL exists, only rendered on own profile.
-# - hasLabeledActionButton: at least one <button[aria-label]> inside the
-#   action root. Primary action buttons (Follow / Connect /
-#   Save in Sales Navigator) carry aria-label for screen readers; the
-#   profile More button uses aria-expanded instead and is not counted.
+# - hasLabeledActionButton: at least one <button[aria-label]> without
+#   aria-expanded inside the action root (or a disabled Connect anchor for
+#   the target). Primary action buttons (Follow / Connect / Save in Sales
+#   Navigator) carry aria-label; the profile More button carries
+#   aria-expanded and may also carry aria-label, so expanders are excluded.
 # - hasLabeledActionAnchor: a labeled link back to the target profile in
-#   the action root. A Connect action with a component key takes precedence.
+#   the action root, or a top-card Pending-keyed link (including a
+#   bare-origin href). Connect-keyed links are handled separately above.
 # - hasIncomingActionRow: the incoming-request fingerprint matched (see
 #   _FIND_INCOMING_ACTION_ROW_FN_JS). Computed independently of
 #   findActionRoot, which cannot locate the top-card row on incoming
@@ -205,36 +207,159 @@ ACTION_SIGNALS_JS = (
   const main = document.querySelector('main');
   if (!main) return null;
 
+  const isVisible = (el) =>
+    !el.closest('[hidden], [aria-hidden="true"]') &&
+    (typeof el.checkVisibility !== 'function' ||
+      el.checkVisibility({ visibilityProperty: true, opacityProperty: true }));
+  const isCustomInviteLink = (a) => {
+    if (a.origin !== location.origin) return false;
+    if (!/^\/preload\/custom-invite\/?$/.test(a.pathname)) return false;
+    const vanity = new URLSearchParams(a.search).get('vanityName');
+    return vanity !== null && vanity.toLowerCase() === username.toLowerCase();
+  };
+
   const safe = CSS.escape(username);
-  const inviteSel = `a[href*="/preload/custom-invite/?vanityName=${safe}"]`;
   const editSel = `a[href*="/in/${safe}/edit/intro/"]`;
 
-  let hasInvite = !!document.querySelector(inviteSel);
+  let hasInvite = [
+    ...document.querySelectorAll('a[href*="/preload/custom-invite/"]'),
+  ].some(
+    (a) =>
+      isCustomInviteLink(a) &&
+      isVisible(a) &&
+      a.getAttribute('aria-disabled') !== 'true'
+  );
   const hasEditIntro = !!main.querySelector(editSel);
 
   const actionRoot = findActionRoot(main);
 
+  // Component keys distinguish modern Connect and Pending anchors from
+  // other links in the top card and More menu.
+  const isConnectLink = (a) =>
+    /^ConnectButtonstate:invitation:urn:li:member:\d+_connect$/.test(
+      a.getAttribute('componentkey') || ''
+    );
+  const isPendingLink = (a) =>
+    /^ConnectButtonstate:invitation:urn:li:member:\d+_pending$/.test(
+      a.getAttribute('componentkey') || ''
+    );
+  // A container that links to another member's profile belongs to them.
+  const linksToOtherMember = (root) =>
+    [...root.querySelectorAll('a[href]')].some(
+      (a) =>
+        a.origin === location.origin &&
+        /^\/in\/[^/]+\/?$/.test(a.pathname) &&
+        !matchesProfile(a, username)
+    );
+  const linksToTarget = (root) =>
+    [...root.querySelectorAll('a[href]')].some(
+      (a) => isVisible(a) && matchesProfile(a, username)
+    );
+  // Some top cards (live 2026-12-20) give the Pending link a bare-origin
+  // href instead of the profile URL, so only its place can scope it: it
+  // must sit in the top card, the first <section> of main. Walk up inside
+  // topCard so a nested other-member card cannot pass, without letting an
+  // unrelated member link at the top <section> level suppress the row.
+  const isBareOrigin = (a) => a.origin === location.origin && a.pathname === '/';
+  const topSection = main.querySelector('section');
+  const topCard = topSection || main.firstElementChild || main;
+  const rowLinksToOtherMember = (row) => {
+    for (
+      let el = row;
+      el && el !== topCard && el !== main;
+      el = el.parentElement
+    ) {
+      if (linksToOtherMember(el)) return true;
+    }
+    return !topSection && linksToOtherMember(topCard);
+  };
+  const isTopCardBareOrigin = (a, row) =>
+    isBareOrigin(a) && topCard.contains(a) && !rowLinksToOtherMember(row);
+
   let hasComposeInActionRoot = false;
   let hasLabeledActionButton = false;
   let hasLabeledActionAnchor = false;
+  let rootIsOtherMember = false;
   if (actionRoot) {
     hasComposeInActionRoot =
       !!actionRoot.querySelector('a[href*="/messaging/compose/"]');
     for (const b of actionRoot.querySelectorAll('button')) {
-      if (b.hasAttribute('aria-label')) {
+      // The More menu opener uses aria-expanded and may also carry
+      // aria-label (live 2026-12-20); it is not a primary action button.
+      if (b.hasAttribute('aria-label') && !b.hasAttribute('aria-expanded')) {
         hasLabeledActionButton = true;
         break;
       }
     }
+    rootIsOtherMember = rowLinksToOtherMember(actionRoot);
     for (const a of actionRoot.querySelectorAll('a[href][aria-label]')) {
-      if (!matchesProfile(a, username)) continue;
-
-      // The Connect component key distinguishes it from the Pending link.
-      const key = a.getAttribute('componentkey') || '';
-      if (/^ConnectButtonstate:invitation:urn:li:member:\d+_connect$/.test(key)) {
-        if (a.getAttribute('aria-disabled') !== 'true') hasInvite = true;
-      } else {
+      if (!isVisible(a)) continue;
+      const toProfile = matchesProfile(a, username);
+      if (isConnectLink(a)) {
+        if (toProfile) {
+          if (a.getAttribute('aria-disabled') !== 'true') {
+            hasInvite = true;
+          } else {
+            // A disabled Connect link means the profile is not 1st-degree.
+            hasLabeledActionButton = true;
+          }
+        }
+      } else if (
+        toProfile ||
+        (isPendingLink(a) && isTopCardBareOrigin(a, actionRoot))
+      ) {
         hasLabeledActionAnchor = true;
+      }
+    }
+  }
+
+  // Creator-mode profiles place Connect inside a portal [role="menu"]
+  // outside <main> after the More button is clicked, rendered as a
+  // Connect-keyed anchor instead of /preload/custom-invite/ (live 2026-12-20).
+  const topCardHasActionRoot = Boolean(
+    actionRoot && topCard.contains(actionRoot) && !rootIsOtherMember
+  );
+  if (!hasInvite) {
+    for (const menu of document.querySelectorAll('[role="menu"]')) {
+      if (!isVisible(menu)) continue;
+      const menuLinksToTarget = linksToTarget(menu);
+      const menuIsOtherMember = linksToOtherMember(menu);
+      for (const a of menu.querySelectorAll('a[href][componentkey]')) {
+        if (
+          isConnectLink(a) &&
+          isVisible(a) &&
+          a.getAttribute('aria-disabled') !== 'true' &&
+          (matchesProfile(a, username) ||
+            (isBareOrigin(a) &&
+              topCardHasActionRoot &&
+              menuLinksToTarget &&
+              !menuIsOtherMember))
+        ) {
+          hasInvite = true;
+          break;
+        }
+      }
+      if (hasInvite) break;
+    }
+  }
+
+  // A top card with Pending but no Message link gives findActionRoot no
+  // compose anchor, so fall back to visible top-card Pending links.
+  if (!hasInvite && !hasLabeledActionAnchor) {
+    for (const a of topCard.querySelectorAll('a[href][componentkey]')) {
+      if (!isPendingLink(a) || !isVisible(a)) continue;
+      let row = a.parentElement;
+      while (row && row !== main && row.querySelectorAll('a, button').length < 2) {
+        row = row.parentElement;
+      }
+      if (
+        row &&
+        row !== main &&
+        (matchesProfile(a, username) || isTopCardBareOrigin(a, row)) &&
+        !linksToOtherMember(row)
+      ) {
+        hasLabeledActionAnchor = true;
+        break;
       }
     }
   }
@@ -253,20 +378,47 @@ ACTION_SIGNALS_JS = (
 
 # Open the profile's More button, located inside the action root via the
 # aria-expanded attribute. The aria-expanded attribute uniquely identifies
-# the menu opener without text labels (the More button has no aria-label,
-# while Follow/Connect/Pending buttons do — the inverse pattern). Returns
-# true iff the click landed; the caller waits for [role='menu'] visibility
-# before re-scanning signals.
+# the menu opener without text labels. Returns true iff the click landed;
+# the caller waits for [role='menu'] visibility before re-scanning signals.
 OPEN_MORE_BUTTON_JS = (
     r"""
 (() => {
 """
+    + _MATCHES_PROFILE_JS
     + _FIND_ACTION_ROOT_FN_JS
     + r"""
   const main = document.querySelector('main');
   if (!main) return false;
+  const topSection = main.querySelector('section');
+  const topCard = topSection || main.firstElementChild || main;
   const actionRoot = findActionRoot(main);
-  if (!actionRoot) return false;
+  if (!actionRoot || !topCard.contains(actionRoot)) return false;
+  const pageMatch = /^\/in\/([^/]+)/.exec(location.pathname);
+  if (pageMatch) {
+    let pageUser = '';
+    try {
+      pageUser = decodeURIComponent(pageMatch[1]);
+    } catch {
+      pageUser = '';
+    }
+    if (pageUser) {
+      const linksOther = (root) =>
+        [...root.querySelectorAll('a[href]')].some(
+          (a) =>
+            a.origin === location.origin &&
+            /^\/in\/[^/]+\/?$/.test(a.pathname) &&
+            !matchesProfile(a, pageUser)
+        );
+      for (
+        let el = actionRoot;
+        el && el !== topCard && el !== main;
+        el = el.parentElement
+      ) {
+        if (linksOther(el)) return false;
+      }
+      if (!topSection && linksOther(topCard)) return false;
+    }
+  }
   const moreBtn = actionRoot.querySelector('button[aria-expanded]');
   if (!moreBtn) return false;
   moreBtn.click();
@@ -510,12 +662,11 @@ class ConnectionActions:
         profile More button from any other More-labelled buttons elsewhere
         on the page (notably the video-player More on profiles with
         background videos), and ``aria-expanded`` distinguishes the menu
-        opener from primary action buttons (which carry ``aria-label``
-        instead). Returns True iff the click landed and a ``[role='menu']``
-        became visible. The caller is expected to follow up with
-        ``_read_action_signals`` to scan the now-rendered menu items for
-        the vanityName invite anchor; this helper does not classify menu
-        contents itself.
+        opener from primary action buttons. Returns True iff the click
+        landed and a ``[role='menu']`` became visible. The caller is
+        expected to follow up with ``_read_action_signals`` to scan the
+        now-rendered menu items for an invite anchor; this helper does not
+        classify menu contents itself.
         """
         try:
             clicked = await self._session.run_on_linkedin(OPEN_MORE_BUTTON_JS)
@@ -532,6 +683,22 @@ class ConnectionActions:
         except PlaywrightTimeoutError:
             logger.debug("More menu did not appear after click")
             return False
+
+    async def _read_more_menu_signals(self, username: str) -> ActionSignals | None:
+        """Open the profile's More menu, re-read action signals, and close it."""
+        if not await self._open_more_menu():
+            return None
+        signals = await self._read_action_signals(username)
+        # Close the menu before any subsequent navigation so it
+        # doesn't intercept the upcoming page transition.
+        try:
+            await self._press_escape()
+        except OffLinkedInLandingError:
+            raise
+        except Exception:
+            logger.debug("Escape after More-menu reread failed", exc_info=True)
+        logger.info("Post-More signals for %s: signals=%s", username, signals)
+        return signals
 
     async def _click_incoming_accept(self) -> bool:
         """Click Accept on an incoming-request profile, locale-independently.
@@ -582,12 +749,13 @@ class ConnectionActions:
         """Read locale-independent structural signals for a profile's
         relationship state.
 
-        Detection uses URL patterns and ARIA attribute presence only — never
-        text values — per the AGENTS.md LinkedIn Page Rules. The vanityName invite
-        anchor is searched document-wide because LinkedIn renders the More
-        menu's contents in a portal-mounted ``[role='menu']`` outside ``<main>``;
-        the URL is uniquely scoped to the target user, so document-wide
-        search introduces no false positives. The compose anchor used for
+        Detection uses URL patterns, component keys, and ARIA attribute
+        presence only — never text values — per the AGENTS.md LinkedIn Page
+        Rules. The vanityName invite anchor and open ``[role='menu']``
+        Connect-keyed anchors are searched document-wide because LinkedIn
+        renders the More menu's contents in a portal outside ``<main>``;
+        each match is scoped to the target user so document-wide search
+        introduces no false positives. The compose anchor used for
         action-root discovery is scoped to ``<main>`` to avoid the
         portal-rendered "Send profile in a message" anchor that appears
         inside the More menu after click.
@@ -885,6 +1053,20 @@ class ConnectionActions:
                 "Cannot send a connection request to your own profile.",
                 profile=page_text,
             )
+        # A top card showing only Message and More looks identical for a
+        # 1st-degree connection and a 2nd-degree profile whose Connect
+        # control sits inside More (observed live 2026-12-19). Check More
+        # before treating the profile as already connected.
+        used_more_menu = False
+        if state == "already_connected":
+            more_signals = await self._read_more_menu_signals(username)
+            if (
+                more_signals is not None
+                and connection.detect_connection_state(more_signals) == "connectable"
+            ):
+                signals = more_signals
+                state = "connectable"
+                used_more_menu = True
         if state == "already_connected" and await self._invitation_is_pending(username):
             state = "pending"
         if state == "already_connected":
@@ -949,36 +1131,30 @@ class ConnectionActions:
 
         # Follow-only profiles may have Connect hidden under the More menu
         # (high-follower / creator-mode profiles). Try opening it and
-        # re-reading signals; if the vanityName invite anchor surfaces in
-        # the menu, we can proceed with the deeplink. (The
-        # has_invite_anchor=False guard is implicit: detect_connection_state
-        # only returns "follow_only" after the has_invite_anchor branch
-        # has already failed, so reaching this branch already implies it.)
+        # re-reading signals; if an invite anchor surfaces in the menu, we
+        # can proceed with the deeplink.
         if state == "follow_only":
-            opened = await self._open_more_menu()
-            if opened:
-                signals = await self._read_action_signals(username)
-                # Close the menu before any subsequent navigation so it
-                # doesn't intercept the upcoming page transition.
-                try:
-                    await self._press_escape()
-                except OffLinkedInLandingError:
-                    raise
-                except Exception:
-                    logger.debug("Escape after More-menu reread failed", exc_info=True)
-                logger.info("Post-More signals for %s: signals=%s", username, signals)
+            more_signals = await self._read_more_menu_signals(username)
+            if (
+                more_signals is not None
+                and connection.detect_connection_state(more_signals) == "connectable"
+            ):
+                signals = more_signals
+                state = "connectable"
+                used_more_menu = True
 
         invite_url = (
             "https://www.linkedin.com/preload/custom-invite/"
             f"?vanityName={quote_plus(username)}"
         )
 
-        # Write-gate: submit only when LinkedIn exposed the vanityName invite
-        # anchor. When a note is requested without that anchor, open the
-        # deeplink only as a non-submitting probe so we can report the Premium
-        # note-quota block without accidentally sending from a follow-only or
-        # otherwise unavailable profile.
-        if not signals.has_invite_anchor:
+        # Write-gate: submit only when LinkedIn exposed a target-scoped invite
+        # anchor (custom-invite deeplink or Connect-keyed control). When a note
+        # is requested without that anchor, open the deeplink only as a
+        # non-submitting probe so we can report the Premium note-quota block
+        # without accidentally sending from a follow-only or otherwise
+        # unavailable profile.
+        if state != "connectable" or not signals.has_invite_anchor:
             if note:
                 logger.info(
                     "No visible invite anchor for %s; probing custom-invite deeplink "
@@ -1025,6 +1201,15 @@ class ConnectionActions:
 
         verified = await self._read_main_profile(username)
         verified_signals = await self._read_action_signals(username)
+        if (
+            used_more_menu
+            and not verified_signals.has_invite_anchor
+            and connection.detect_connection_state(verified_signals)
+            in ("already_connected", "follow_only")
+        ):
+            more_verified = await self._read_more_menu_signals(username)
+            if more_verified is not None and more_verified.has_invite_anchor:
+                verified_signals = more_verified
         if verified_signals.has_invite_anchor:
             # The same settle retry as the accept path: an immediate re-read
             # can still render Connect for an invitation LinkedIn already
@@ -1034,10 +1219,17 @@ class ConnectionActions:
             await asyncio.sleep(3.0)
             retry = await self._read_main_profile(username)
             retry_signals = await self._read_action_signals(username)
-            if connection.detect_connection_state(retry_signals) in (
-                "pending",
-                "already_connected",
+            retry_state = connection.detect_connection_state(retry_signals)
+            if (
+                used_more_menu
+                and not retry_signals.has_invite_anchor
+                and retry_state in ("already_connected", "follow_only")
             ):
+                more_retry = await self._read_more_menu_signals(username)
+                if more_retry is not None and more_retry.has_invite_anchor:
+                    retry_signals = more_retry
+                    retry_state = connection.detect_connection_state(retry_signals)
+            if retry_state in ("pending", "already_connected"):
                 verified, verified_signals = retry, retry_signals
         verified_text = verified.get("sections", {}).get("main_profile", "")
         verified_state = connection.detect_connection_state(verified_signals)
