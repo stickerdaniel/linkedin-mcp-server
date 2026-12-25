@@ -396,3 +396,19 @@ class TestContentSearchDocumentFixture:
     def test_no_member_identifiers_survive_in_permalinks(self):
         urls = permalink_paths_from_payload(self._fixture_text())
         assert all("member" not in url and "ACoA" not in url for url in urls)
+
+
+def test_external_query_variants_do_not_crowd_out_feed_posts():
+    raw_references = [
+        {"href": f"https://boards.greenhouse.io/acme?gh_jid={i}", "text": f"Role {i}"}
+        for i in range(55)
+    ] + [
+        {
+            "href": "https://www.linkedin.com/feed/update/urn:li:activity:7505583248597512192/",
+            "text": "Post",
+        }
+    ]
+    refs = build_feed_references(raw_references, [])
+    assert [ref["url"] for ref in refs] == [
+        "/feed/update/urn:li:activity:7505583248597512192/"
+    ]

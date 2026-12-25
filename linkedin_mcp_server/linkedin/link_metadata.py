@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from typing import Literal, NotRequired, Required, TypedDict
-from urllib.parse import parse_qs, unquote, urlparse, urlunparse
+from urllib.parse import parse_qs, unquote, unquote_plus, urlparse, urlunparse
 
 from linkedin_mcp_server.linkedin.identifiers import (
     job_id_from_path,
@@ -272,8 +272,8 @@ def normalize_url(href: str, _depth: int = 0) -> str | None:
     if scheme and scheme not in {"http", "https"}:
         return None
 
-    host = parsed.netloc.lower()
-    if _is_linkedin_host(host) and parsed.path.rstrip("/") in _REDIRECT_PATHS:
+    host = _normalized_host(parsed)
+    if _is_linkedin_url(parsed, host) and parsed.path.rstrip("/") in _REDIRECT_PATHS:
         # parse_qs already decodes the parameter once, which is all the
         # encoding LinkedIn applies. A second decode would turn an escaped
         # "?", "#" or "/" in the target into a delimiter.
@@ -288,15 +288,83 @@ def normalize_url(href: str, _depth: int = 0) -> str | None:
     return urlunparse((parsed.scheme, parsed.netloc, parsed.path, "", parsed.query, ""))
 
 
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+_EXTERNAL_TRACKING_KEYS = frozenset(
+    {"trk", "trkinfo", "refid", "lipi", "midtoken", "fbclid", "gclid"}
+)
+_EXTERNAL_CREDENTIAL_KEYS = frozenset(
+    {
+        "accesstoken",
+        "apikey",
+        "auth",
+        "authorization",
+        "authtoken",
+        "clientsecret",
+        "idtoken",
+        "jwt",
+        "oauthtoken",
+        "passwd",
+        "password",
+        "pwd",
+        "refreshtoken",
+        "secret",
+        "session",
+        "sessionid",
+        "sig",
+        "signature",
+        "token",
+        "xamzcredential",
+        "xamzsecuritytoken",
+        "xamzsignature",
+        "xgoogcredential",
+        "xgoogsignature",
+    }
+)
+
+
+def _normalized_host(parsed) -> str:
+    return (parsed.hostname or "").lower().removesuffix(".")
+
+
+def _has_default_port(parsed) -> bool:
+    try:
+        port = parsed.port
+    except ValueError:
+        return False
+    return port is None or port == _DEFAULT_PORTS.get(parsed.scheme.lower())
+
+
+def _is_linkedin_url(parsed, host: str) -> bool:
+    return _is_linkedin_host(host) and _has_default_port(parsed)
+
+
+def _external_query(query: str) -> str:
+    kept = []
+    for parameter in query.split("&"):
+        name = unquote_plus(parameter.partition("=")[0]).lower()
+        compact = re.sub(r"[-_]+", "", name)
+        if (
+            parameter
+            and not name.startswith("utm_")
+            and name not in _EXTERNAL_TRACKING_KEYS
+            and compact not in _EXTERNAL_CREDENTIAL_KEYS
+        ):
+            kept.append(parameter)
+    return "&".join(kept)
+
+
 def classify_link(href: str) -> tuple[ReferenceKind, str] | None:
     """Classify and canonicalize one normalized URL."""
     parsed = urlparse(href)
-    host = parsed.netloc.lower()
+    host = _normalized_host(parsed)
     path = parsed.path or "/"
 
-    if not _is_linkedin_host(host):
+    if _is_linkedin_host(host):
+        if not _has_default_port(parsed):
+            return None
+    else:
         return "external", urlunparse(
-            (parsed.scheme, parsed.netloc, parsed.path or "/", "", "", "")
+            (parsed.scheme, parsed.netloc, path, "", _external_query(parsed.query), "")
         )
 
     # The "See all employees on LinkedIn" canned-search anchor carries the
