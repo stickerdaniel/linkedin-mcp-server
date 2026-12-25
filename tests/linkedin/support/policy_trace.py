@@ -189,6 +189,10 @@ class ScriptedLocator:
     async def inner_text(self) -> str:
         return str(await self._operation("inner_text"))
 
+    async def get_attribute(self, name: str) -> str | None:
+        value = await self._operation("get_attribute", attribute=name)
+        return None if value is None else str(value)
+
     async def wait_for(
         self, *, state: str = "visible", timeout: int | None = None
     ) -> None:
@@ -609,10 +613,12 @@ class ScriptedResponse:
         body: bytes | BaseException,
         *,
         release: asyncio.Event | None = None,
+        headers: dict[str, str] | None = None,
     ):
         self.recorder = recorder
         self.url = url
         self._body = body
+        self.headers = headers or {}
         self._release = release
 
     async def body(self) -> bytes:
@@ -681,6 +687,12 @@ def semantic_program_id(program: str) -> str:
         ("MAX_HEADING_CONTAINERS", "root_content"),
         ("wheelLoadMain", "wheel_load_text_length"),
         ("settleMain", "settle_text_length"),
+        ("reason: 'existing_dialog'", "post_schedule_preflight"),
+        ("dialog.__linkedinMcpScheduleRead = token", "post_schedule_ui"),
+        (
+            "if (dialog.__linkedinMcpScheduleRead !== token) return false",
+            "post_schedule_cleanup",
+        ),
         ("collectPostBoundaries", "feed_post_boundaries"),
         ("SIDEBAR_SECTIONS", "sidebar_profiles"),
         ("showAllUrls", "sidebar_profiles"),
