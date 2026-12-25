@@ -90,7 +90,7 @@ def register_feed_tools(
             sections["feed"] = extracted.text
             if extracted.references:
                 references["feed"] = extracted.references
-        elif extracted.text == RATE_LIMITED_SECTION_TEXT:
+        if extracted.text == RATE_LIMITED_SECTION_TEXT:
             section_errors["feed"] = rate_limited_section_error()
         elif extracted.error:
             section_errors["feed"] = extracted.error
