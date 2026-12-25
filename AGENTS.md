@@ -4,6 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 - Before changing repository knowledge, invariant comments, or temporary migration artifacts, read the [knowledge policy](docs/knowledge-policy.md).
 - To cut a release, read [.agents/skills/release/SKILL.md](.agents/skills/release/SKILL.md).
+- To use the server, install it natively, not with Docker, which is experimental and looks far more suspicious to LinkedIn: virtual display, no GPU, few fonts.
 
 ## Development Commands
 
