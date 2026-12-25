@@ -5,6 +5,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from dataclasses import FrozenInstanceError
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import ast
@@ -12,6 +13,7 @@ import asyncio
 import logging
 import re
 
+import anyio
 import pytest
 
 from linkedin_mcp_server.core.exceptions import (
@@ -273,6 +275,203 @@ class TestExtractPage:
 
         assert result.text == ""
         assert result.references == []
+
+
+class TestRetryAfter:
+    @staticmethod
+    def _doc_response(
+        status: int,
+        url: str,
+        retry_after: int | None = None,
+    ) -> SimpleNamespace:
+        headers = {} if retry_after is None else {"retry-after": str(retry_after)}
+        return SimpleNamespace(status=status, url=url, headers=headers)
+
+    @pytest.mark.parametrize(
+        ("status", "retry_after", "expected_wait"),
+        [
+            (429, 30, 30.0),
+            (999, 12, 12.0),
+            (429, 31, None),
+            (429, None, 5.0),
+            (429, 2, 5.0),
+            (429, 0, 5.0),
+            (200, 60, 5.0),
+        ],
+    )
+    async def test_retry_after_from_document_response_bounds_one_retry(
+        self, mock_page, status, retry_after, expected_wait
+    ):
+        url = "https://www.linkedin.com/in/testuser/recent-activity/all/"
+        mock_page.url = url
+        mock_page.goto = AsyncMock(
+            return_value=self._doc_response(status, url, retry_after)
+        )
+        limited = ExtractedSection(text=RATE_LIMITED_SECTION_TEXT, references=[])
+        capture = _capture(mock_page)
+
+        with (
+            patch.object(
+                capture,
+                "_extract_loaded_section",
+                AsyncMock(return_value=limited),
+            ) as extract,
+            patch.object(PageSession, "delay", new_callable=AsyncMock) as delay,
+        ):
+            result = await capture.capture(url, "posts", CapturePlan())
+
+        assert result is limited
+        if expected_wait is None:
+            assert mock_page.goto.await_count == 1
+            assert extract.await_count == 1
+            delay.assert_not_awaited()
+        else:
+            assert mock_page.goto.await_count == 2
+            assert extract.await_count == 2
+            delay.assert_awaited_once_with(expected_wait)
+
+    async def test_refused_beacon_in_throttle_record_does_not_skip_document_retry(
+        self, mock_page
+    ):
+        from linkedin_mcp_server.core.throttle import (
+            browser_call_record,
+            watch_responses,
+        )
+
+        url = "https://www.linkedin.com/in/testuser/recent-activity/all/"
+        mock_page.url = url
+        mock_page.goto = AsyncMock(return_value=self._doc_response(200, url))
+        limited = ExtractedSection(text=RATE_LIMITED_SECTION_TEXT, references=[])
+        capture = _capture(mock_page)
+
+        watcher_page = MagicMock()
+        watch_responses(watcher_page)
+        listeners = {
+            call.args[0]: call.args[1] for call in watcher_page.on.call_args_list
+        }
+
+        class _Req:
+            pass
+
+        beacon = SimpleNamespace(
+            status=429,
+            url="https://www.linkedin.com/li/track",
+            headers={"retry-after": "120"},
+            request=_Req(),
+        )
+
+        async def _extract_with_beacon(*args, **kwargs):
+            if mock_page.goto.await_count == 1:
+                listeners["request"](beacon.request)
+                listeners["response"](beacon)
+            return limited
+
+        with (
+            browser_call_record(),
+            patch.object(
+                capture,
+                "_extract_loaded_section",
+                AsyncMock(side_effect=_extract_with_beacon),
+            ) as extract,
+            patch.object(PageSession, "delay", new_callable=AsyncMock) as delay,
+        ):
+            await capture.capture(url, "posts", CapturePlan())
+
+        assert mock_page.goto.await_count == 2
+        assert extract.await_count == 2
+        delay.assert_awaited_once_with(RATE_LIMIT_RETRY_DELAY)
+
+    async def test_cancelled_scope_skips_retry(self):
+        with anyio.CancelScope() as scope:
+            scope.cancel()
+            assert capture_module.rate_limit_retry_delay(None) is None
+
+    async def test_retry_on_rate_limit_false_skips_second_attempt(self, mock_page):
+        url = "https://www.linkedin.com/in/testuser/"
+        mock_page.url = url
+        mock_page.goto = AsyncMock(return_value=self._doc_response(200, url))
+        limited = ExtractedSection(text=RATE_LIMITED_SECTION_TEXT, references=[])
+        capture = _capture(mock_page)
+
+        with (
+            patch.object(
+                capture,
+                "_extract_loaded_section",
+                AsyncMock(return_value=limited),
+            ),
+            patch.object(PageSession, "delay", new_callable=AsyncMock) as delay,
+        ):
+            result = await capture.capture(
+                url, "main_profile", CapturePlan(), retry_on_rate_limit=False
+            )
+
+        assert result is limited
+        assert mock_page.goto.await_count == 1
+        delay.assert_not_awaited()
+
+    @pytest.mark.parametrize(
+        ("retry_after", "budget_seconds", "expected_wait"),
+        [
+            (20, 26.0, None),
+            (20, 30.0, 20.0),
+            (None, 11.0, None),
+            (None, 15.0, 5.0),
+        ],
+    )
+    async def test_call_deadline_skips_retry_that_will_not_fit(
+        self, mock_page, retry_after, budget_seconds, expected_wait
+    ):
+        url = "https://www.linkedin.com/in/testuser/details/experience/"
+        mock_page.url = url
+        mock_page.goto = AsyncMock(
+            return_value=self._doc_response(429, url, retry_after)
+        )
+        limited = ExtractedSection(text=RATE_LIMITED_SECTION_TEXT, references=[])
+        capture = _capture(mock_page)
+
+        with (
+            anyio.fail_after(budget_seconds),
+            patch.object(
+                capture,
+                "_extract_loaded_section",
+                AsyncMock(return_value=limited),
+            ),
+            patch.object(PageSession, "delay", new_callable=AsyncMock) as delay,
+        ):
+            result = await capture.capture(url, "experience", CapturePlan())
+
+        assert result is limited
+        if expected_wait is None:
+            assert mock_page.goto.await_count == 1
+            delay.assert_not_awaited()
+        else:
+            assert mock_page.goto.await_count == 2
+            delay.assert_awaited_once_with(expected_wait)
+
+    async def test_previous_capture_response_does_not_leak_to_next_capture(
+        self, mock_page
+    ):
+        url = "https://www.linkedin.com/in/testuser/details/skills/"
+        mock_page.url = url
+        limited = ExtractedSection(text=RATE_LIMITED_SECTION_TEXT, references=[])
+        capture = _capture(mock_page)
+
+        mock_page.goto = AsyncMock(return_value=self._doc_response(429, url, 60))
+        with (
+            patch.object(
+                capture,
+                "_extract_loaded_section",
+                AsyncMock(return_value=limited),
+            ),
+            patch.object(PageSession, "delay", new_callable=AsyncMock) as delay,
+        ):
+            await capture.capture(url, "skills", CapturePlan())
+            delay.assert_not_awaited()
+
+            mock_page.goto = AsyncMock(return_value=self._doc_response(200, url))
+            await capture.capture(url, "skills", CapturePlan())
+
+        delay.assert_awaited_once_with(RATE_LIMIT_RETRY_DELAY)
 
 
 class TestActivityFeedExtraction:
