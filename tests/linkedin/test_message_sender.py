@@ -104,12 +104,16 @@ class TestMessageTargetUrls:
             ("https://www.linkedin.com/in/testuser/edit/intro/", None),
             ("https://www.linkedin.com/in/testuser%2Fedit/", None),
             ("https://www.linkedin.com/in/testuser/?trk=profile", None),
-            # The 2026 profile page lands on this flag; it is the only query allowed.
+            # The 2026 profile page lands on these flags; they are the only queries allowed.
             (
                 "https://www.linkedin.com/in/testuser/?isSelfProfile=false",
                 "/in/testuser/",
             ),
-            ("https://www.linkedin.com/in/testuser/?isSelfProfile=true", None),
+            (
+                # Viewing your own profile (e.g. via /in/me/) lands on this flag.
+                "https://www.linkedin.com/in/testuser/?isSelfProfile=true",
+                "/in/testuser/",
+            ),
             ("https://www.linkedin.com/in/testuser/?isSelfProfile=false&trk=x", None),
             ("https://www.linkedin.com/in/testuser/#details", None),
         ],
