@@ -89,8 +89,8 @@ class PostSearch:
             anchors in the DOM; the permalinks come from the JSON/document
             responses instead, in either ``/feed/update/<urn>/`` or
             ``/posts/<slug>`` form (both valid). The LLM should parse the raw
-            text to extract each post's author, headline, body, date, and
-            reaction counts.
+            text for reaction counts. The top-level ``posts`` list carries
+            rendered authors, text, and verified permalinks where available.
             If the settled URL drops or changes an explicit sort, results are
             retained with a ``filters_dropped`` section error.
         """
@@ -112,7 +112,9 @@ class PostSearch:
             url,
             section_name="search_results",
             plan=CapturePlan(
-                CaptureMode.SEARCH_RESULTS | CaptureMode.POST_PERMALINKS,
+                CaptureMode.SEARCH_RESULTS
+                | CaptureMode.POST_PERMALINKS
+                | CaptureMode.POST_CARDS,
                 max_scrolls,
             ),
         )
@@ -144,7 +146,11 @@ class PostSearch:
                     ),
                 }
 
-        result: dict[str, Any] = {"url": url, "sections": sections}
+        result: dict[str, Any] = {
+            "url": url,
+            "sections": sections,
+            "posts": extracted.posts or [],
+        }
         if references:
             result["references"] = references
         if section_errors:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import math
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote
 
 import anyio
@@ -16,6 +16,9 @@ from linkedin_mcp_server.linkedin.identifiers import (
     person_profile_url,
 )
 from linkedin_mcp_server.linkedin.link_metadata import Reference
+
+if TYPE_CHECKING:
+    from linkedin_mcp_server.linkedin.post_cards import PostCard
 
 # Returned as section text when a page comes back with its content gone and
 # only LinkedIn's own navigation and footer left.
@@ -291,6 +294,7 @@ class ExtractedSection:
     text: str
     references: list[Reference]
     error: dict[str, Any] | None = None
+    posts: list[PostCard] | None = None
 
 
 class FilterValidationError(ValueError):

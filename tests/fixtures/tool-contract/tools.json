@@ -256,7 +256,7 @@
       "openWorldHint": true,
       "readOnlyHint": true
     },
-    "description": "Get recent posts from a company's LinkedIn feed.",
+    "description": "Get recent posts from a company's LinkedIn feed.\n\nReturns rendered post cards alongside raw text and references.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -452,7 +452,7 @@
       "openWorldHint": true,
       "readOnlyHint": true
     },
-    "description": "Get posts from the authenticated user's LinkedIn feed.",
+    "description": "Get posts from the authenticated user's LinkedIn feed.\n\nReturns rendered post cards alongside raw text and references.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -1193,7 +1193,7 @@
       "openWorldHint": true,
       "readOnlyHint": true
     },
-    "description": "Search LinkedIn posts/content globally by keyword (the \"Posts\" tab).\n\nUse this to catch informal hiring posts (\"we're hiring\", \"Buscamos\n...\", \"estamos contratando\", \"join our team\") that often appear before\na formal job listing exists. This is global content search, distinct\nfrom get_feed (your own home feed) and get_company_posts (one\ncompany's page).",
+    "description": "Search LinkedIn posts/content globally by keyword (the \"Posts\" tab).\n\nReturns rendered post cards alongside raw text and references.\n\nUse this to catch informal hiring posts (\"we're hiring\", \"Buscamos\n...\", \"estamos contratando\", \"join our team\") that often appear before\na formal job listing exists. This is global content search, distinct\nfrom get_feed (your own home feed) and get_company_posts (one\ncompany's page).",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {

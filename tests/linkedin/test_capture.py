@@ -1557,6 +1557,37 @@ class TestPostPermalinkCapture:
         assert result.references[1]["kind"] == "feed_post"
         assert result.references[1]["context"] == "search_results"
 
+    @pytest.mark.parametrize("parser_fails", [False, True])
+    async def test_legacy_permalinks_survive_bad_structured_evidence(
+        self, mock_page, parser_fails
+    ):
+        oversized = "7" * 5000
+        path = "/posts/ada_engines-never-tire-ugcPost-7424761688761069570-Z91"
+        response = self._response(
+            body=(
+                f'{{"activityId":"{oversized}",'
+                f'"postSlugUrl":"https://www.linkedin.com{path}"}}'
+            ).encode()
+        )
+        listener = capture_module._PermalinkResponseListener(
+            mock_page, capture_cards=True
+        )
+        listener.install()
+        try:
+            evidence = listener.post_evidence
+            assert evidence is not None
+            with patch.object(
+                evidence,
+                "add_payload",
+                wraps=evidence.add_payload,
+                side_effect=ValueError if parser_fails else None,
+            ):
+                listener._handle_response(response)
+                assert await listener.collect() == [path]
+        finally:
+            listener.remove()
+            await listener.drain()
+
     async def test_binary_responses_are_never_read(self, mock_page):
         ops, listeners = self._page_with_listeners(mock_page, [])
         response = self._response(
@@ -2293,7 +2324,9 @@ class TestCapturePlans:
             ),
             (
                 "https://www.linkedin.com/company/acme/posts/?viewAsMember=true",
-                CaptureMode.ACTIVITY | CaptureMode.POST_PERMALINKS,
+                CaptureMode.ACTIVITY
+                | CaptureMode.POST_PERMALINKS
+                | CaptureMode.POST_CARDS,
             ),
             (
                 "https://www.linkedin.com/search/results/people/"

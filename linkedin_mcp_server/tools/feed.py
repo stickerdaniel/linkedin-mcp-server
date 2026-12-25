@@ -43,6 +43,8 @@ def register_feed_tools(
         """
         Get posts from the authenticated user's LinkedIn feed.
 
+        Returns rendered post cards alongside raw text and references.
+
         Args:
             ctx: FastMCP context for progress reporting
             num_posts: Number of posts to fetch (1-50, default 10).
@@ -65,9 +67,8 @@ def register_feed_tools(
             - section_errors: present when the feed is rate-limited or
               extraction fails.
 
-            Truncated posts are not auto-expanded; full text for any post
-            is reachable via its permalink in references["feed"]. The LLM
-            should parse sections["feed"] for post bodies.
+            The top-level posts list contains rendered cards in feed order.
+            A card may have truncated text or an unresolved permalink.
         """
         extractor = await get_ready_extractor(ctx, tool_name="get_feed")
         logger.info(
@@ -97,7 +98,11 @@ def register_feed_tools(
 
         await ctx.report_progress(progress=100, total=100, message="Complete")
 
-        result: dict[str, Any] = {"url": url, "sections": sections}
+        result: dict[str, Any] = {
+            "url": url,
+            "sections": sections,
+            "posts": extracted.posts or [],
+        }
         if references:
             result["references"] = references
         if section_errors:

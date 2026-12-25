@@ -166,8 +166,12 @@ async def boundaries(
     async def scroll_body(*args: Any, **kwargs: Any) -> None:
         values = bind_effective(real_scroll_body, *args, **kwargs)
         values.pop("page")
+        after_scroll = values.pop("after_scroll")
         recorder.record("boundary.scroll_body", **values, actual_scrolls=2)
-        clock.advance(values["pause_time"] * 2)
+        for _ in range(2):
+            clock.advance(values["pause_time"])
+            if after_scroll is not None:
+                await after_scroll()
 
     async def scroll_sidebar(*args: Any, **kwargs: Any) -> bool:
         values = bind_effective(real_scroll_sidebar, *args, **kwargs)
@@ -710,7 +714,7 @@ async def _feed_stale_scenario() -> dict[str, Any]:
     page.assert_clean()
     return recorder.trace(
         {"method": "extract_feed", "arguments": {"num_posts": 10}},
-        {"references": result.references, "text": result.text},
+        {"references": result.references, "text": result.text, "posts": result.posts},
     )
 
 
@@ -728,7 +732,7 @@ async def _feed_response_scenario(*, body_failure: bool) -> dict[str, Any]:
     else:
         body = (
             b'{"postSlugUrl":"https://www.linkedin.com/posts/'
-            b'policy-ugcPost-123-example"}'
+            b'policy-ugcPost-1234567890-example"}'
         )
     response = ScriptedResponse(
         recorder,
@@ -744,7 +748,7 @@ async def _feed_response_scenario(*, body_failure: bool) -> dict[str, Any]:
     page.assert_clean()
     return recorder.trace(
         {"method": "extract_feed", "arguments": {"num_posts": 1}},
-        {"references": result.references, "text": result.text},
+        {"references": result.references, "text": result.text, "posts": result.posts},
     )
 
 

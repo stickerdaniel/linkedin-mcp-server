@@ -535,6 +535,8 @@ class ScriptedPage:
         self.recorder.record("evaluate", **values)
         if operation == "document_origin":
             return self.time_origin
+        if operation == "post_cards":
+            return self._take("evaluate:post_cards", default=[])
         return self._take(f"evaluate:{operation}")
 
     async def evaluate_handle(
@@ -609,9 +611,11 @@ class ScriptedResponse:
         body: bytes | BaseException,
         *,
         release: asyncio.Event | None = None,
+        content_type: str = "",
     ):
         self.recorder = recorder
         self.url = url
+        self.headers = {"content-type": content_type}
         self._body = body
         self._release = release
 
@@ -682,6 +686,7 @@ def semantic_program_id(program: str) -> str:
         ("wheelLoadMain", "wheel_load_text_length"),
         ("settleMain", "settle_text_length"),
         ("collectPostBoundaries", "feed_post_boundaries"),
+        ("body_for_slug", "post_cards"),
         ("SIDEBAR_SECTIONS", "sidebar_profiles"),
         ("showAllUrls", "sidebar_profiles"),
         ("hasInvite", "connection_action_signals"),

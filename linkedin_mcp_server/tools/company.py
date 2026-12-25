@@ -114,6 +114,8 @@ def register_company_tools(
         """
         Get recent posts from a company's LinkedIn feed.
 
+        Returns rendered post cards alongside raw text and references.
+
         Args:
             company_name: LinkedIn company name (e.g., "docker", "anthropic", "microsoft"). A full company URL is accepted too and is reduced to the slug.
             ctx: FastMCP context for progress reporting
@@ -122,7 +124,8 @@ def register_company_tools(
 
         Returns:
             Dict with url, sections (name -> raw text), and optional references.
-            The LLM should parse the raw text to extract individual posts.
+            The top-level posts list contains rendered cards with verified
+            permalinks where available.
             references["posts"] may carry kind "feed_post" permalinks read
             from the page's payload responses (/feed/update/<urn>/ or
             /posts/<slug>, both valid permalinks). They are not aligned to
@@ -158,6 +161,7 @@ def register_company_tools(
         result: dict[str, Any] = {
             "url": url,
             "sections": sections,
+            "posts": extracted.posts or [],
         }
         if references:
             result["references"] = references

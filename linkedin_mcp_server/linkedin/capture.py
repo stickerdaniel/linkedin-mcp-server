@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Flag, auto
+from functools import partial
 from urllib.parse import urlparse
 
 import logging
@@ -34,12 +35,15 @@ from linkedin_mcp_server.linkedin.contracts import (
     unsettled_page_section_error,
 )
 from linkedin_mcp_server.linkedin.feed_payload import (
+    PostPayloadEvidence,
     append_permalink_references,
     is_permalink_payload_response,
+    is_post_component_response,
     permalink_paths_from_payload,
 )
 from linkedin_mcp_server.linkedin.link_metadata import build_references
 from linkedin_mcp_server.linkedin.navigation import PageNavigator
+from linkedin_mcp_server.linkedin.post_cards import PostCardAccumulator
 from linkedin_mcp_server.linkedin.session import PageSession
 from linkedin_mcp_server.linkedin.text import (
     DETAIL_CAPTURE_EN_US,
@@ -92,6 +96,7 @@ class CaptureMode(Flag):
     JOB_POSTING = auto()
     WHEEL_LOAD = auto()
     SETTLE = auto()
+    POST_CARDS = auto()
 
 
 @dataclass(frozen=True)
@@ -112,6 +117,8 @@ def capture_plan_for_url(url: str, max_scrolls: int | None = None) -> CapturePla
         mode |= CaptureMode.ACTIVITY | CaptureMode.POST_PERMALINKS
     if "/search/results/" in path:
         mode |= CaptureMode.SEARCH_RESULTS
+    if path.startswith("/company/") and path.rstrip("/").endswith("/posts"):
+        mode |= CaptureMode.POST_CARDS
     if path.startswith("/search/results/content"):
         mode |= CaptureMode.POST_PERMALINKS
     if "/company/" in path and "/people/" in path:
@@ -223,8 +230,9 @@ class _PermalinkResponseListener:
     _READ_DRAIN_TIMEOUT = 2.0
     _CANCEL_DRAIN_TIMEOUT = 1.0
 
-    def __init__(self, page: Any):
+    def __init__(self, page: Any, *, capture_cards: bool = False):
         self._page = page
+        self.post_evidence = PostPayloadEvidence() if capture_cards else None
         self._urls: list[str] = []
         self._seen: set[str] = set()
         self._pending: list[asyncio.Task[None]] = []
@@ -254,7 +262,11 @@ class _PermalinkResponseListener:
             content_type = response.headers.get("content-type", "")
         except Exception:
             return
-        if not is_permalink_payload_response(response.url, content_type):
+        legacy = is_permalink_payload_response(response.url, content_type)
+        structured = self.post_evidence
+        if not legacy and not (
+            structured and is_post_component_response(response.url, content_type)
+        ):
             return
 
         async def _read() -> None:
@@ -265,10 +277,15 @@ class _PermalinkResponseListener:
             if not body:
                 return
             text = body.decode("utf-8", errors="replace")
-            for path in permalink_paths_from_payload(text):
+            for path in permalink_paths_from_payload(text) if legacy else ():
                 if path not in self._seen:
                     self._seen.add(path)
                     self._urls.append(path)
+            if structured is not None:
+                try:
+                    structured.add_payload(text)
+                except Exception:
+                    logger.debug("Post identity payload read failed", exc_info=True)
 
         self._pending.append(asyncio.create_task(_read()))
 
@@ -284,6 +301,8 @@ class _PermalinkResponseListener:
         await self.drain()
         self._urls.clear()
         self._seen.clear()
+        if self.post_evidence is not None:
+            self.post_evidence = PostPayloadEvidence()
 
     async def drain(self) -> None:
         """Bounded teardown for fire-and-forget response listener tasks.
@@ -363,7 +382,9 @@ class SectionCapture:
         # and the retry would otherwise leak the first registration.
         listener: _PermalinkResponseListener | None = None
         if CaptureMode.POST_PERMALINKS in plan.mode:
-            listener = _PermalinkResponseListener(self._session.page)
+            listener = _PermalinkResponseListener(
+                self._session.page, capture_cards=CaptureMode.POST_CARDS in plan.mode
+            )
             listener.install()
         tracker: _HydrationTracker | None = None
         if CaptureMode.SETTLE in plan.mode:
@@ -646,12 +667,20 @@ class SectionCapture:
             except PlaywrightTimeoutError:
                 logger.debug("Job description did not appear on %s", url)
 
-        if CaptureMode.ACTIVITY in plan.mode:
-            scrolls = plan.max_scrolls if plan.max_scrolls is not None else 10
-            await self._session.scroll_body(pause_time=1.0, max_scrolls=scrolls)
+        activity = CaptureMode.ACTIVITY in plan.mode
+        pause = 1.0 if activity else 0.5
+        default_scrolls = 10 if activity else 5
+        scrolls = plan.max_scrolls if plan.max_scrolls is not None else default_scrolls
+        accumulator = None
+        if CaptureMode.POST_CARDS in plan.mode:
+            accumulator = PostCardAccumulator()
+            read_cards = partial(accumulator.read, self._session)
+            await read_cards()
+            await self._session.scroll_body(
+                pause_time=pause, max_scrolls=scrolls, after_scroll=read_cards
+            )
         else:
-            scrolls = plan.max_scrolls if plan.max_scrolls is not None else 5
-            await self._session.scroll_body(pause_time=0.5, max_scrolls=scrolls)
+            await self._session.scroll_body(pause_time=pause, max_scrolls=scrolls)
 
         # Checked after the read's own scroll, which can bring back a pager
         # the click loop saw gone.
@@ -662,7 +691,18 @@ class SectionCapture:
         raw = raw_result["text"]
 
         if not raw:
-            return ExtractedSection(text="", references=[])
+            if accumulator is None:
+                return ExtractedSection(text="", references=[])
+            # A virtualized list can be between batches at the final text read.
+            if permalink_capture is not None:
+                await permalink_capture.collect()
+            return ExtractedSection(
+                text="",
+                references=[],
+                posts=accumulator.finalize_from(
+                    permalink_capture.post_evidence if permalink_capture else None
+                ),
+            )
         truncated = truncate_linkedin_noise(raw)
         if not truncated and raw.strip():
             logger.warning(
@@ -676,18 +716,26 @@ class SectionCapture:
             references = append_permalink_references(
                 references, captured, context=section_name
             )
+        posts = (
+            accumulator.finalize_from(
+                permalink_capture.post_evidence if permalink_capture else None
+            )
+            if accumulator is not None
+            else None
+        )
         list_error = wheel_error or pager_error
         if list_error is not None:
             return ExtractedSection(
-                text=cleaned, references=references, error=list_error
+                text=cleaned, references=references, error=list_error, posts=posts
             )
         if not settled:
             return ExtractedSection(
                 text=cleaned,
                 references=references,
                 error=unsettled_page_section_error(_SETTLE_CAP),
+                posts=posts,
             )
-        return ExtractedSection(text=cleaned, references=references)
+        return ExtractedSection(text=cleaned, references=references, posts=posts)
 
     async def _pager_outlasted(
         self, clicks: int, *, ended: bool
