@@ -257,6 +257,30 @@ class TestIsPermalinkPayloadResponse:
             "text/html",
         )
 
+    def test_rsc_media_type_counts(self):
+        assert is_permalink_payload_response(
+            "https://www.linkedin.com/search/results/content/?keywords=python",
+            "text/x-component; charset=utf-8",
+        )
+
+    def test_octet_stream_counts_for_rsc_actions_only(self):
+        assert is_permalink_payload_response(
+            "https://www.linkedin.com/flagship-web/rsc-action/search",
+            "application/octet-stream",
+        )
+        assert not is_permalink_payload_response(
+            "https://www.linkedin.com/flagship-web/rsc-action-other/search",
+            "application/octet-stream",
+        )
+        assert not is_permalink_payload_response(
+            "https://www.linkedin.com/flagship-web/rsc-action/actions/server-stream-request",
+            "application/octet-stream",
+        )
+        assert not is_permalink_payload_response(
+            "https://www.linkedin.com/flagship-web/rsc-action/actions/server-stream-request",
+            "text/x-component",
+        )
+
     def test_binary_media_does_not_count(self):
         for media in ("image/png", "text/css", "font/woff2", "video/mp4", ""):
             assert not is_permalink_payload_response(
@@ -264,13 +288,28 @@ class TestIsPermalinkPayloadResponse:
             )
 
     def test_non_linkedin_hosts_never_count(self):
-        assert not is_permalink_payload_response(
-            "https://evil.example/voyager/api/graphql",
+        for media in (
             "application/json",
-        )
+            "text/x-component",
+            "application/octet-stream",
+        ):
+            assert not is_permalink_payload_response(
+                "https://www.linkedin.com.evil.example/flagship-web/rsc-action/search",
+                media,
+            )
 
 
 class TestPermalinkPathsFromPayload:
+    def test_post_links_in_rsc_rows(self):
+        payload = (
+            '1:{"postSlugUrl":"https://www.linkedin.com/posts/alice_x-ugcPost-1234567890-z"}\n'
+            '2:{"entityUrn":"urn:li:activity:7505583248597512192"}\n'
+        )
+        assert permalink_paths_from_payload(payload) == [
+            "/posts/alice_x-ugcPost-1234567890-z",
+            "/feed/update/urn:li:activity:7505583248597512192/",
+        ]
+
     def test_slug_urls_in_both_escape_forms(self):
         payload = (
             '{"a":"https://www.linkedin.com/posts/alice_hi-ugcPost-1234567890-x",'
