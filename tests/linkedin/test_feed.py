@@ -21,9 +21,8 @@ from linkedin_mcp_server.linkedin import session as session_module
 from linkedin_mcp_server.linkedin.content import PageContentReader
 from linkedin_mcp_server.linkedin.contracts import (
     RATE_LIMITED_SECTION_TEXT,
-    ExtractedSection,
 )
-from linkedin_mcp_server.linkedin.feed import FeedReader
+from linkedin_mcp_server.linkedin.feed import FeedReader, FeedSection, _FeedCaptures
 from linkedin_mcp_server.linkedin.navigation import PageNavigator
 from linkedin_mcp_server.linkedin.session import PageSession
 
@@ -107,13 +106,14 @@ class TestFeedListenerLifecycle:
         async def body(
             url: str,
             num_posts: int,
-            captured_urls: list[str],
+            captures: _FeedCaptures,
             pending_reads: list[asyncio.Task[None]],
             max_scrolls: int | None = None,
-        ) -> ExtractedSection:
+            **kwargs: Any,
+        ) -> FeedSection:
             assert url == "https://www.linkedin.com/feed/"
             assert num_posts == 3
-            return ExtractedSection(text="Feed content", references=[])
+            return FeedSection(text="Feed content", references=[])
 
         with (
             patch.object(reader, "_extract_feed_body", body),
@@ -140,15 +140,16 @@ class TestFeedListenerLifecycle:
         async def body(
             url: str,
             num_posts: int,
-            captured_urls: list[str],
+            captures: _FeedCaptures,
             pending_reads: list[asyncio.Task[None]],
             max_scrolls: int | None = None,
-        ) -> ExtractedSection:
+            **kwargs: Any,
+        ) -> FeedSection:
             task = asyncio.create_task(failing_read())
             await asyncio.wait({task})
             pending_reads.append(task)
             reads.append(task)
-            return ExtractedSection(text="Feed content", references=[])
+            return FeedSection(text="Feed content", references=[])
 
         with (
             patch.object(reader, "_extract_feed_body", body),
@@ -189,8 +190,11 @@ class TestExtractFeedFailures:
     @staticmethod
     def _once_raising(error: Exception):
         async def _extract_feed_once(
-            num_posts: int, max_scrolls: int | None = None
-        ) -> ExtractedSection:
+            num_posts: int,
+            max_scrolls: int | None = None,
+            *,
+            sort_by: str | None = None,
+        ) -> FeedSection:
             raise error
 
         return _extract_feed_once
@@ -260,6 +264,7 @@ class TestFeedScrollCeiling:
         )
         clock = FakeClock(recorder)
         page = _page(recorder).script("evaluate:root_content", _root("Feed content"))
+        page.script("evaluate:feed_sort", "unknown")
         page.script("evaluate:feed_post_boundaries", {"posts": []})
         page.script(
             "mouse.wheel",
@@ -290,6 +295,7 @@ class TestFeedScrollCeiling:
         )
         clock = FakeClock(recorder)
         page = _page(recorder).script("evaluate:root_content", _root("Feed content"))
+        page.script("evaluate:feed_sort", "unknown")
         page.script("evaluate:feed_post_boundaries", {"posts": []})
         page.script(
             "mouse.wheel",
@@ -334,6 +340,7 @@ class TestFeedScrollRecovery:
             release=release,
         )
         page = _page(recorder).script("evaluate:root_content", _root("Feed content"))
+        page.script("evaluate:feed_sort", "unknown")
         page.script("evaluate:feed_post_boundaries", {"posts": []})
         page.script("mouse.wheel", lambda: page.emit("response", response))
         reader = _reader(page)
@@ -398,6 +405,7 @@ class TestFeedScrollRecovery:
         )
         valid = self._response(recorder, "valid-ugcPost-1234567890-example")
         page = _page(recorder).script("evaluate:root_content", _root("Feed content"))
+        page.script("evaluate:feed_sort", "unknown")
         page.script("evaluate:feed_post_boundaries", {"posts": []})
         page.script(
             "mouse.wheel",
@@ -432,6 +440,7 @@ class TestFeedScrollRecovery:
         clock = FakeClock(recorder)
         duplicate = self._response(recorder, "same-ugcPost-1234567890-example")
         page = _page(recorder).script("evaluate:root_content", _root("Feed content"))
+        page.script("evaluate:feed_sort", "unknown")
         page.script("evaluate:feed_post_boundaries", {"posts": []})
         page.script(
             "mouse.wheel",
@@ -477,10 +486,14 @@ class TestFeedOutputBoundaries:
         )
         clock = FakeClock(recorder)
         page = _page(recorder).script("evaluate:root_content", _root(raw))
+        page.script("evaluate:feed_sort", "unknown")
         if raw and not warns:
             page.script("evaluate:feed_post_boundaries", {"posts": []})
         reader = _reader(page)
-        captured = ["https://www.linkedin.com/posts/output-ugcPost-1234567890-example"]
+        captures = _FeedCaptures()
+        captures.urls[
+            "https://www.linkedin.com/posts/output-ugcPost-1234567890-example"
+        ] = None
 
         async with boundaries(recorder, clock):
             with (
@@ -490,14 +503,285 @@ class TestFeedOutputBoundaries:
                 result = await reader._extract_feed_body(
                     "https://www.linkedin.com/feed/",
                     1,
-                    captured,
+                    captures,
                     [],
+                    sort_by=None,
                 )
 
         assert result.text == expected_text
         assert len(result.references) == reference_count
         warning = "returned only LinkedIn chrome (likely rate-limited)"
         assert (warning in caplog.text) is warns
+        page.assert_clean()
+
+
+class TestFeedSort:
+    @pytest.mark.parametrize("current", ["recent", "unknown"])
+    async def test_current_or_unavailable_sort_leaves_the_feed_control_alone(
+        self, current
+    ):
+        recorder = TraceRecorder("feed-sort-unchanged", _COMMON_ALLOWED)
+        page = _page(recorder).script("evaluate:root_content", _root("Feed content"))
+        page.script("evaluate:feed_sort", current, current)
+        page.script("evaluate:feed_post_boundaries", {"posts": []})
+
+        async with boundaries(recorder, FakeClock(recorder)):
+            with recorder.context("extract_feed", "feed"):
+                result = await _reader(page).extract_feed(
+                    max_scrolls=0, sort_by="recent"
+                )
+
+        assert result.effective_sort == current
+        assert result.text == "Feed content"
+        assert [
+            event["arg"]
+            for event in recorder.events
+            if event.get("operation") == "feed_sort"
+        ] == ["read", "read"]
+        page.assert_clean()
+
+    @staticmethod
+    def _response(recorder, slug, started_at, *, release=None):
+        url = "https://www.linkedin.com/feed/"
+        body = f'{{"postSlugUrl":"https://www.linkedin.com/posts/{slug}"}}'
+        captured = ScriptedResponse(recorder, url, body.encode(), release=release)
+        return SimpleNamespace(
+            url=url,
+            request=SimpleNamespace(timing={"startTime": started_at}),
+            body=captured.body,
+        )
+
+    async def test_switch_ignores_old_responses_across_the_option_click(self):
+        recorder = TraceRecorder(
+            "feed-sort-recent",
+            _COMMON_ALLOWED | {"response.body.start", "response.body.finish"},
+        )
+        page = _page(recorder)
+        before = {"posts": [{"text": "Top feed", "urn": None}]}
+        after = {"posts": [{"text": "Recent feed", "urn": None}]}
+        page.script("evaluate:feed_post_boundaries", after, after)
+        release_old_body = asyncio.Event()
+        old = self._response(recorder, "old-activity-123-example", 100)
+        slow = self._response(
+            recorder, "slow-activity-234-example", 200, release=release_old_body
+        )
+        click_gap = self._response(recorder, "gap-activity-345-example", 299)
+        late = self._response(recorder, "late-activity-456-example", 299)
+        recent = self._response(recorder, "recent-activity-567-example", 301)
+
+        def initial_load():
+            page.emit("response", old)
+            page.emit("response", slow)
+            return "top"
+
+        def choose_recent():
+            # Menu rendering yields before the option is clicked at 300.
+            page.emit("response", click_gap)
+            page.emit("response", late)
+            release_old_body.set()
+            page.emit("response", recent)
+            return {"clickedAt": 300, "before": before}
+
+        page.script(
+            "evaluate:feed_sort", initial_load, choose_recent, "top", "recent", "recent"
+        )
+        page.script("evaluate:root_content", _root("Recent feed"))
+        async with boundaries(recorder, FakeClock(recorder)):
+            with recorder.context("extract_feed", "feed"):
+                result = await _reader(page).extract_feed(
+                    num_posts=1, max_scrolls=0, sort_by="recent"
+                )
+
+        assert result.effective_sort == "recent"
+        assert result.text == "Recent feed"
+        assert [ref["url"] for ref in result.references] == [
+            "/posts/recent-activity-567-example"
+        ]
+        page.assert_clean()
+
+    @pytest.mark.parametrize("label", ["top", "recent"])
+    async def test_unconfirmed_click_discards_stale_captures_and_resumes_pagination(
+        self, label
+    ):
+        recorder = TraceRecorder(
+            "feed-sort-unconfirmed",
+            _COMMON_ALLOWED
+            | {
+                "response.body.start",
+                "response.body.finish",
+                "mouse.move",
+                "mouse.wheel",
+            },
+        )
+        page = _page(recorder).script("evaluate:root_content", _root("Top feed"))
+        unchanged = {"posts": [{"text": "Top feed\n1 like", "urn": None}]}
+        count_only_change = {"posts": [{"text": "Top feed\n2 likes", "urn": None}]}
+        old = self._response(recorder, "old-activity-123-example", 100)
+        unverified = self._response(recorder, "unverified-activity-234-example", 301)
+        scrolled = self._response(recorder, "scrolled-activity-345-example", 900)
+
+        def initial_load():
+            page.emit("response", old)
+            return "top"
+
+        def choose_recent():
+            page.emit("response", unverified)
+            return {"clickedAt": 300, "before": unchanged}
+
+        page.script(
+            "evaluate:feed_sort",
+            initial_load,
+            choose_recent,
+            *([label] * 6),
+        )
+        page.script(
+            "evaluate:feed_post_boundaries",
+            *([count_only_change] * (6 if label == "recent" else 1)),
+        )
+        page.script("mouse.wheel", lambda: page.emit("response", scrolled))
+
+        async with boundaries(recorder, FakeClock(recorder)):
+            with recorder.context("extract_feed", "feed"):
+                result = await _reader(page).extract_feed(
+                    num_posts=5, max_scrolls=1, sort_by="recent"
+                )
+
+        assert result.effective_sort == ("unknown" if label == "recent" else "top")
+        assert result.text == "Top feed"
+        # Neither the stale pre-click permalink nor the unverified transition
+        # permalink leaks; fresh post-timeout scroll pagination is still captured.
+        assert [ref["url"] for ref in result.references] == [
+            "/posts/scrolled-activity-345-example"
+        ]
+        assert [
+            event["key"]
+            for event in recorder.events
+            if event["kind"] == "keyboard.press"
+        ] == ["Escape"]
+        page.assert_clean()
+
+    async def test_late_refresh_after_timeout_never_mixes_old_permalink(self):
+        recorder = TraceRecorder(
+            "feed-sort-late-refresh",
+            _COMMON_ALLOWED
+            | {
+                "response.body.start",
+                "response.body.finish",
+                "mouse.move",
+                "mouse.wheel",
+            },
+        )
+        page = _page(recorder).script("evaluate:root_content", _root("Recent feed"))
+        before = {"posts": [{"text": "Top post", "urn": "urn:li:activity:100"}]}
+        late_dom = {"posts": [{"text": "Recent post", "urn": "urn:li:activity:200"}]}
+        old = self._response(recorder, "old-activity-100-example", 100)
+        late = self._response(recorder, "recent-activity-200-example", 800)
+
+        def initial_load():
+            page.emit("response", old)
+            return "top"
+
+        def choose_recent():
+            return {"clickedAt": 300, "before": before}
+
+        page.script(
+            "evaluate:feed_sort",
+            initial_load,
+            choose_recent,
+            *([("recent")] * 6),
+        )
+        page.script("evaluate:feed_post_boundaries", *([before] * 5), late_dom)
+        page.script("mouse.wheel", lambda: page.emit("response", late))
+
+        async with boundaries(recorder, FakeClock(recorder)):
+            with recorder.context("extract_feed", "feed"):
+                result = await _reader(page).extract_feed(
+                    num_posts=5, max_scrolls=1, sort_by="recent"
+                )
+
+        assert result.effective_sort == "unknown"
+        urls = [ref["url"] for ref in result.references]
+        assert "/posts/old-activity-100-example" not in urls
+        assert "/feed/update/urn:li:activity:200/" in urls
+        assert "/posts/recent-activity-200-example" in urls
+        page.assert_clean()
+
+    async def test_late_body_after_transition_never_enters_post_switch_captures(self):
+        recorder = TraceRecorder(
+            "feed-sort-late-body",
+            _COMMON_ALLOWED | {"response.body.start", "response.body.finish"},
+        )
+        page = _page(recorder).script("evaluate:root_content", _root("Recent feed"))
+        before = {"posts": [{"text": "Top post", "urn": "urn:li:activity:100"}]}
+        after = {"posts": [{"text": "Recent post", "urn": "urn:li:activity:200"}]}
+        release_late_top = asyncio.Event()
+        late_top = self._response(
+            recorder, "late-top-activity-100-example", 150, release=release_late_top
+        )
+        recent = self._response(recorder, "recent-activity-200-example", 350)
+
+        def initial_load():
+            page.emit("response", late_top)
+            return "top"
+
+        def choose_recent():
+            page.emit("response", recent)
+            return {"clickedAt": 300, "before": before, "locale": "en"}
+
+        def read_after_confirm():
+            release_late_top.set()
+            return after
+
+        page.script(
+            "evaluate:feed_sort", initial_load, choose_recent, "recent", "recent"
+        )
+        page.script("evaluate:feed_post_boundaries", after, read_after_confirm)
+
+        async with boundaries(recorder, FakeClock(recorder)):
+            with recorder.context("extract_feed", "feed"):
+                result = await _reader(page).extract_feed(
+                    num_posts=5, max_scrolls=0, sort_by="recent"
+                )
+
+        assert result.effective_sort == "recent"
+        assert [ref["url"] for ref in result.references] == [
+            "/feed/update/urn:li:activity:200/",
+            "/posts/recent-activity-200-example",
+        ]
+        page.assert_clean()
+
+    async def test_missing_sort_option_keeps_top_feed_captures(self):
+        recorder = TraceRecorder(
+            "feed-sort-missing-choice",
+            _COMMON_ALLOWED | {"response.body.start", "response.body.finish"},
+        )
+        page = _page(recorder).script("evaluate:root_content", _root("Top feed"))
+        old = self._response(recorder, "old-activity-123-example", 100)
+
+        page.script("goto", lambda: page.emit("response", old))
+        page.script("evaluate:feed_sort", "top", False, "top")
+        page.script("evaluate:feed_post_boundaries", {"posts": []})
+        evaluate = page.evaluate
+
+        async def allow_initial_capture(*args, **kwargs):
+            # Give the navigation response its turn before the sort click.
+            await asyncio.sleep(0)
+            return await evaluate(*args, **kwargs)
+
+        async with boundaries(recorder, FakeClock(recorder)):
+            with (
+                recorder.context("extract_feed", "feed"),
+                patch.object(page, "evaluate", allow_initial_capture),
+            ):
+                result = await _reader(page).extract_feed(
+                    max_scrolls=0, sort_by="recent"
+                )
+
+        assert result.effective_sort == "top"
+        assert result.text == "Top feed"
+        assert [ref["url"] for ref in result.references] == [
+            "/posts/old-activity-123-example"
+        ]
         page.assert_clean()
 
 
@@ -508,6 +792,7 @@ class TestFeedPostBoundaries:
         recorder = TraceRecorder("feed-paired-posts", _COMMON_ALLOWED)
         clock = FakeClock(recorder)
         page = _page(recorder).script("evaluate:root_content", _root("Feed content"))
+        page.script("evaluate:feed_sort", "unknown")
         page.script(
             "evaluate:feed_post_boundaries",
             {
@@ -524,7 +809,11 @@ class TestFeedPostBoundaries:
         async with boundaries(recorder, clock):
             with recorder.context("extract_feed", "feed"):
                 result = await reader._extract_feed_body(
-                    "https://www.linkedin.com/feed/", 1, [], []
+                    "https://www.linkedin.com/feed/",
+                    1,
+                    _FeedCaptures(),
+                    [],
+                    sort_by=None,
                 )
 
         assert result.references == [
@@ -544,15 +833,23 @@ class TestFeedPostBoundaries:
         recorder = TraceRecorder("feed-boundary-read-failure", _COMMON_ALLOWED)
         clock = FakeClock(recorder)
         page = _page(recorder).script("evaluate:root_content", _root("Feed content"))
+        page.script("evaluate:feed_sort", "unknown")
         page.script("evaluate:feed_post_boundaries", RuntimeError("detached frame"))
         reader = _reader(page)
-        captured = ["https://www.linkedin.com/posts/fallback-activity-1234567890-ex"]
+        captures = _FeedCaptures()
+        captures.urls[
+            "https://www.linkedin.com/posts/fallback-activity-1234567890-ex"
+        ] = None
 
         async with boundaries(recorder, clock):
             with recorder.context("extract_feed", "feed"):
                 try:
                     result = await reader._extract_feed_body(
-                        "https://www.linkedin.com/feed/", 1, captured, []
+                        "https://www.linkedin.com/feed/",
+                        1,
+                        captures,
+                        [],
+                        sort_by=None,
                     )
                 except RuntimeError:
                     result = None
@@ -1009,8 +1306,11 @@ class TestFeedToolDeadline:
         reads: list[asyncio.Task[None]] = []
 
         async def extract_feed(
-            num_posts: int = 1, max_scrolls: int | None = None
-        ) -> ExtractedSection:
+            num_posts: int = 1,
+            max_scrolls: int | None = None,
+            *,
+            sort_by: str | None = None,
+        ) -> FeedSection:
             started = asyncio.Event()
 
             async def read() -> None:
@@ -1027,7 +1327,7 @@ class TestFeedToolDeadline:
             reads.append(task)
             await started.wait()
             await FeedReader._drain_listener_tasks([task])
-            return ExtractedSection(text="synthetic feed", references=[])
+            return FeedSection(text="synthetic feed", references=[])
 
         mcp = FastMCP("deadline-test")
         register_feed_tools(mcp, tool_timeout=mcp_timeout)

@@ -16,8 +16,12 @@ from pydantic import Field
 
 from linkedin_mcp_server.config.schema import DEFAULT_TOOL_TIMEOUT_SECONDS
 from linkedin_mcp_server.dependencies import get_ready_extractor, tool_errors
-from linkedin_mcp_server.linkedin.contracts import RATE_LIMITED_SECTION_TEXT
-from linkedin_mcp_server.linkedin.contracts import rate_limited_section_error
+from linkedin_mcp_server.error_handler import CodedToolError, ErrorCode
+from linkedin_mcp_server.linkedin.contracts import (
+    RATE_LIMITED_SECTION_TEXT,
+    FilterValidationError,
+    rate_limited_section_error,
+)
 from linkedin_mcp_server.linkedin.link_metadata import Reference
 
 logger = logging.getLogger(__name__)
@@ -39,6 +43,7 @@ def register_feed_tools(
         ctx: Context,
         num_posts: Annotated[int, Field(ge=1, le=50)] = 10,
         max_scrolls: Annotated[int, Field(ge=1, le=12)] | None = None,
+        sort_by: str | None = None,
     ) -> dict[str, Any]:
         """
         Get posts from the authenticated user's LinkedIn feed.
@@ -52,9 +57,13 @@ def register_feed_tools(
                 (1-12). Default (None) uses 12. Each scroll can wait up to
                 ~12 s for a new batch, so a lower value returns sooner with
                 fewer posts.
+            sort_by: Optional "top" or "recent". Omit or leave blank to keep
+                the current feed order.
 
         Returns:
-            Dict with url, sections (name -> raw text), and optional keys:
+            Dict with url, sections (name -> raw text), and effective_sort
+            ("top", "recent", or "unknown" when the order could not be read).
+            Optional keys:
             - references["feed"]: list of {kind: "feed_post", url, ...}
               entries. URLs are relative paths and may carry either
               ``/feed/update/<urn>/`` (DOM-anchor-derived) or
@@ -69,6 +78,15 @@ def register_feed_tools(
             is reachable via its permalink in references["feed"]. The LLM
             should parse sections["feed"] for post bodies.
         """
+        try:
+            sort_by = (sort_by or "").strip() or None
+            if sort_by not in (None, "top", "recent"):
+                raise FilterValidationError(
+                    f"Invalid sort_by {sort_by!r}; expected one of ['top', 'recent']."
+                )
+        except FilterValidationError as e:
+            raise CodedToolError(str(e), ErrorCode.INVALID_ARGUMENT) from e
+
         extractor = await get_ready_extractor(ctx, tool_name="get_feed")
         logger.info(
             "Reading feed (num_posts=%d, max_scrolls=%s)", num_posts, max_scrolls
@@ -79,7 +97,7 @@ def register_feed_tools(
         )
 
         extracted = await extractor.extract_feed(
-            num_posts=num_posts, max_scrolls=max_scrolls
+            num_posts=num_posts, max_scrolls=max_scrolls, sort_by=sort_by
         )
 
         url = "https://www.linkedin.com/feed/"
@@ -97,7 +115,11 @@ def register_feed_tools(
 
         await ctx.report_progress(progress=100, total=100, message="Complete")
 
-        result: dict[str, Any] = {"url": url, "sections": sections}
+        result: dict[str, Any] = {
+            "url": url,
+            "sections": sections,
+            "effective_sort": extracted.effective_sort,
+        }
         if references:
             result["references"] = references
         if section_errors:

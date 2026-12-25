@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Literal
 
 import asyncio
 import logging
+import re
 
 import anyio
 import anyio.lowlevel
 from patchright.async_api import TimeoutError as PlaywrightTimeoutError
+from patchright.async_api import Response
 
 from linkedin_mcp_server.core.exceptions import LinkedInOperationError
 from linkedin_mcp_server.error_diagnostics import build_issue_diagnostics
@@ -41,12 +44,13 @@ logger = logging.getLogger(__name__)
 # permalink anchor proves only that a post is linked, not that it is this
 # one. A boundary that does not name exactly one post gets no URN, and the
 # caller emits no paired reference for it rather than a guessed one.
-FEED_POST_BOUNDARIES_JS = r"""() => {
+FEED_POST_BOUNDARIES_JS = r"""visibleOnly => {
     const POST_URN = /^urn:li:(activity|share|ugcPost):\d+$/;
     const collectPostBoundaries = main => {
         const roots = Array.from(
             main.querySelectorAll('article, [data-id^="urn:li:activity:"]')
-        );
+        ).filter(root => !visibleOnly || (root.getClientRects().length
+            && getComputedStyle(root).visibility === 'visible'));
         const outermost = roots.filter(
             root => !roots.some(other => other !== root && other.contains(root))
         );
@@ -73,6 +77,203 @@ FEED_POST_BOUNDARIES_JS = r"""() => {
     const main = document.querySelector('main');
     return { posts: main ? collectPostBoundaries(main) : [] };
 }"""
+
+
+# The sort control has no destination URL or stable attribute for the current
+# order. Match its visible label and menu choices for the document's locale.
+_FEED_SORT_JS = r"""async action => {
+    const lang = document.documentElement.lang.toLowerCase().split('-')[0];
+    const labels = new Map([
+        ['en', { prefix: 'Sort by:', choices: { top: 'Top', recent: 'Recent' } }]
+    ]).get(lang);
+    const main = document.querySelector('main');
+    if (!labels || !main) return action === 'read' ? 'unknown' : false;
+
+    const text = element => (element.innerText || '').replace(/\s+/g, ' ').trim();
+    const visible = element => element.getClientRects().length
+        && getComputedStyle(element).visibility === 'visible';
+    const clickable = element => visible(element)
+        && !element.matches(':disabled, [aria-disabled="true"]');
+
+    const current = button => {
+        const label = text(button);
+        const parent = text(button.parentElement);
+        const prefix = button.previousElementSibling;
+        for (const [sort, choice] of Object.entries(labels.choices)) {
+            const full = value => value.startsWith(labels.prefix)
+                && value.slice(labels.prefix.length).trim() === choice;
+            if (full(label) || (label === choice && (full(parent)
+                || (prefix && text(prefix) === labels.prefix)))) return sort;
+        }
+        return null;
+    };
+    const controls = [...main.querySelectorAll('button, [role="button"]')]
+        .filter(visible)
+        .map(button => [button, current(button)])
+        .filter(([, sort]) => sort);
+    if (controls.length !== 1) return action === 'read' ? 'unknown' : false;
+    const [[trigger, sort]] = controls;
+    if (action === 'read') return sort;
+    if (!clickable(trigger)) return false;
+
+    const close = menu => {
+        if (trigger.getAttribute('aria-expanded') === 'true' || (menu && visible(menu))) {
+            trigger.click();
+        } else {
+            trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        }
+    };
+    const menuSelector = '[role="menu"], [role="listbox"]';
+    const visibleMenus = () => [...document.querySelectorAll(menuSelector)].filter(visible);
+    const previouslyVisible = new Set(visibleMenus());
+    const associatedMenus = () => {
+        const ids = ['aria-controls', 'aria-owns'].flatMap(attribute =>
+            (trigger.getAttribute(attribute) || '').split(/\s+/).filter(Boolean)
+        );
+        if (ids.length) {
+            return [...new Set(ids.map(id => document.getElementById(id)))].filter(menu =>
+                menu && !menu.contains(trigger) && visible(menu)
+            );
+        }
+        const opened = visibleMenus().filter(menu =>
+            !previouslyVisible.has(menu) && !menu.contains(trigger)
+        );
+        const wrapper = trigger.parentElement;
+        const local = opened.filter(menu => wrapper !== main && wrapper.contains(menu));
+        return local.length ? local : opened;
+    };
+    const matchesChoice = element => clickable(element)
+        && text(element) === labels.choices[action];
+
+    trigger.click();
+    for (let attempt = 0; attempt < 5; attempt++) {
+        const menus = associatedMenus();
+        if (menus.length === 1) {
+            const items = [...menus[0].querySelectorAll(
+                '[role="menuitem"], [role="menuitemradio"], [role="option"], ' +
+                'button, [role="button"]'
+            )].filter(matchesChoice);
+            const options = items.filter(item =>
+                !items.some(other => other !== item && item.contains(other))
+            );
+            if (options.length === 1) {
+                const before = (POST_BOUNDARIES)(true);
+                // Use the browser clock so requests emitted during click() can be classified.
+                const clickedAt = performance.timeOrigin + performance.now();
+                options[0].click();
+                return { clickedAt, before, locale: lang };
+            }
+        }
+        await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    const menus = associatedMenus();
+    close(menus.length === 1 ? menus[0] : null);
+    return false;
+}""".replace("POST_BOUNDARIES", FEED_POST_BOUNDARIES_JS)
+
+
+# Counter/timestamp lines ignored when comparing URN-less cards across a sort
+# switch, keyed explicitly by document.documentElement.lang per AGENTS.md.
+_COUNTER_LINE_BY_LOCALE: dict[str, re.Pattern[str]] = {
+    "en": re.compile(
+        r"^(?:[\d,]+(?:\.\d+)?[KkMm]?\s*"
+        r"(?:likes?|reactions?|comments?|reposts?|views?|impressions?|followers?)?"
+        r"|[\d,]+[smhdwy](?:\s*[•·].*)?|just now|edited|[•·])$",
+        re.IGNORECASE,
+    )
+}
+
+
+def _post_key(post: dict[str, Any], *, locale: str | None = None) -> str:
+    if post.get("urn"):
+        return str(post["urn"])
+    counter_re = _COUNTER_LINE_BY_LOCALE.get((locale or "").split("-", 1)[0].lower())
+    lines = [
+        " ".join(line.split())
+        for line in str(post.get("text") or "").splitlines()
+        if line.strip() and not (counter_re and counter_re.match(line.strip()))
+    ]
+    return "\n".join(lines[:4])[:200]
+
+
+def _post_keys(snapshot: dict[str, Any], *, locale: str | None = None) -> list[str]:
+    return [
+        key for post in snapshot["posts"] if (key := _post_key(post, locale=locale))
+    ]
+
+
+class _FeedCaptures:
+    def __init__(self) -> None:
+        self.urls: dict[str, None] = {}
+        self.epoch = 0
+        self._original = self.urls
+        self._transition: dict[str, None] | None = {}
+        self._transition_active = False
+        self._min_start_time: float | None = None
+        self._discarded_epochs: set[int] = set()
+        self.click_time: asyncio.Future[float | None] | None = None
+
+    def begin_transition(self, click_time: asyncio.Future[float | None]) -> None:
+        self.epoch += 1
+        self._transition = {}
+        self._transition_active = True
+        self.click_time = click_time
+
+    async def record(self, response: Response, body: bytes, *, epoch: int = 0) -> None:
+        if epoch in self._discarded_epochs:
+            return
+        target = self.urls
+        if self._transition_active and self.click_time is not None:
+            clicked_at = await asyncio.shield(self.click_time)
+            if (
+                clicked_at is not None
+                and response.request.timing["startTime"] > clicked_at
+            ):
+                if self._transition is None:
+                    return
+                target = self._transition
+            else:
+                target = self._original
+        elif (
+            self._min_start_time is not None
+            and response.request.timing["startTime"] <= self._min_start_time
+        ):
+            return
+        for match in POST_SLUG_URL_RE.finditer(body.decode("utf-8", errors="replace")):
+            target[f"https://www.linkedin.com/posts/{match.group('slug')}"] = None
+
+    def finish_transition(
+        self, confirmed: bool, *, discard_original: bool = False
+    ) -> None:
+        clicked_at = (
+            self.click_time.result()
+            if self.click_time is not None
+            and self.click_time.done()
+            and not self.click_time.cancelled()
+            else None
+        )
+        transition_epoch = self.epoch
+        self._transition_active = False
+        self.click_time = None
+        if confirmed and self._transition is not None:
+            self.urls = self._transition
+            if clicked_at is not None:
+                self._min_start_time = clicked_at
+        elif discard_original:
+            self._discarded_epochs.add(transition_epoch)
+            if clicked_at is not None:
+                self._min_start_time = clicked_at
+            self.urls = {}
+            self._transition = None
+        else:
+            self.urls = self._original
+            self._transition = None
+        self.epoch += 1
+
+
+@dataclass
+class FeedSection(ExtractedSection):
+    effective_sort: Literal["top", "recent", "unknown"] = "unknown"
 
 
 class FeedReader:
@@ -151,18 +352,22 @@ class FeedReader:
         self,
         num_posts: int = 10,
         max_scrolls: int | None = None,
-    ) -> ExtractedSection:
+        *,
+        sort_by: str | None = None,
+    ) -> FeedSection:
         """Read the LinkedIn home feed, scrolling until *num_posts* are loaded.
 
         *max_scrolls* caps the scroll loop; None keeps the default of 12.
         """
         try:
-            return await self._extract_feed_once(num_posts, max_scrolls)
+            return await self._extract_feed_once(
+                num_posts, max_scrolls, sort_by=sort_by
+            )
         except LinkedInOperationError:
             raise
         except Exception as e:
             logger.warning("Failed to extract feed: %s", e)
-            return ExtractedSection(
+            return FeedSection(
                 text="",
                 references=[],
                 error=build_issue_diagnostics(e, context="extract_feed"),
@@ -172,7 +377,9 @@ class FeedReader:
         self,
         num_posts: int,
         max_scrolls: int | None = None,
-    ) -> ExtractedSection:
+        *,
+        sort_by: str | None = None,
+    ) -> FeedSection:
         """Single attempt: navigate, scroll until post count, extract."""
         url = "https://www.linkedin.com/feed/"
         page = self._session.page
@@ -180,62 +387,113 @@ class FeedReader:
         # Post permalinks live in the SDUI pagination response (field:
         # "postSlugUrl"). The initial /feed/ HTML embeds the same data in
         # an RSC flight payload. Listen for both during the whole scroll
-        # loop. ``seen_urls`` doubles as the locale-independent scroll
+        # loop. The number of unique URLs is the locale-independent scroll
         # progress signal, replacing the previous "Feed post" innerText
         # marker that broke on non-English UIs.
-        captured_urls: list[str] = []
-        seen_urls: set[str] = set()
+        captures = _FeedCaptures()
         pending_reads: list[asyncio.Task[None]] = []
 
-        def _handle_response(resp: Any) -> None:
+        def _handle_response(resp: Response) -> None:
             if not is_feed_payload_response(resp.url):
                 return
+            epoch = captures.epoch
 
             async def _read() -> None:
                 try:
                     body = await resp.body()
                 except Exception:
                     return
-                if not body:
-                    return
-                text = body.decode("utf-8", errors="replace")
-                for match in POST_SLUG_URL_RE.finditer(text):
-                    post_url = f"https://www.linkedin.com/posts/{match.group('slug')}"
-                    if post_url not in seen_urls:
-                        seen_urls.add(post_url)
-                        captured_urls.append(post_url)
+                if body:
+                    await captures.record(resp, body, epoch=epoch)
 
             pending_reads.append(asyncio.create_task(_read()))
 
         page.on("response", _handle_response)
         try:
             return await self._extract_feed_body(
-                url, num_posts, captured_urls, pending_reads, max_scrolls
+                url,
+                num_posts,
+                captures,
+                pending_reads,
+                max_scrolls,
+                sort_by=sort_by,
             )
         finally:
             try:
-                # The very object that was registered, never a fresh equivalent:
-                # Playwright matches a listener by identity, so a re-created
-                # closure removes nothing and leaves the read subscribed for the
-                # rest of the page's life. The drain below runs either way,
-                # because a removal that raised is exactly the case where the
-                # reads still need stopping.
                 page.remove_listener("response", _handle_response)
             except Exception:
-                logger.debug(
-                    "Failed to remove feed response listener",
-                    exc_info=True,
-                )
+                logger.debug("Failed to remove feed response listener", exc_info=True)
             await self._drain_listener_tasks(pending_reads)
+
+    async def _read_sort(self) -> Literal["top", "recent", "unknown"]:
+        try:
+            current = await self._session.run_on_linkedin(_FEED_SORT_JS, "read")
+        except LinkedInOperationError:
+            raise
+        except Exception:
+            logger.debug("Feed sort read failed", exc_info=True)
+            return "unknown"
+        return current if current in ("top", "recent") else "unknown"
+
+    async def _set_sort(self, sort_by: str, captures: _FeedCaptures) -> bool:
+        """Return whether the click left the requested order unverified."""
+        current = await self._read_sort()
+        if current in ("unknown", sort_by):
+            return False
+
+        click_time = asyncio.get_running_loop().create_future()
+        captures.begin_transition(click_time)
+        clicked = False
+        confirmed = False
+        try:
+            selection = await self._session.run_on_linkedin(_FEED_SORT_JS, sort_by)
+            if not selection:
+                return False
+            click_time.set_result(selection["clickedAt"])
+            clicked = True
+            locale = selection.get("locale") or "en"
+            before = _post_keys(selection["before"], locale=locale)
+            for _ in range(5):
+                await self._session.delay(1.0)
+                if await self._read_sort() == sort_by:
+                    after = _post_keys(
+                        await self._session.run_on_linkedin(
+                            FEED_POST_BOUNDARIES_JS, True
+                        ),
+                        locale=locale,
+                    )
+                    # Appending posts to the same feed does not confirm a reorder.
+                    if any(old != new for old, new in zip(before, after, strict=False)):
+                        confirmed = True
+                        return False
+        except LinkedInOperationError:
+            raise
+        except Exception:
+            logger.debug("Feed sort change failed", exc_info=True)
+        finally:
+            if not click_time.done():
+                click_time.set_result(None)
+            captures.finish_transition(
+                confirmed, discard_original=clicked and not confirmed
+            )
+
+        if clicked:
+            try:
+                await self._session.page.keyboard.press("Escape")
+            except Exception:
+                logger.debug("Failed to close feed sort menu", exc_info=True)
+        return clicked
 
     async def _extract_feed_body(
         self,
         url: str,
         num_posts: int,
-        captured_urls: list[str],
+        captures: _FeedCaptures,
         pending_reads: list[asyncio.Task[None]],
         max_scrolls: int | None = None,
-    ) -> ExtractedSection:
+        *,
+        sort_by: str | None,
+    ) -> FeedSection:
         page = self._session.page
         await self._navigator._navigate_to_page(url)
         await self._session.check_rate_limit()
@@ -258,6 +516,11 @@ class FeedReader:
             )
         except PlaywrightTimeoutError:
             logger.debug("Feed content did not appear on %s", url)
+
+        unverified_sort = sort_by is not None and await self._set_sort(
+            sort_by, captures
+        )
+        captured_urls = captures.urls
 
         # The feed has its own scroll container — window.scrollTo is a no-op.
         # mouse.wheel over the viewport center triggers the real scroll.
@@ -330,17 +593,20 @@ class FeedReader:
         # Give any in-flight response reads a beat to finish recording URLs.
         await self._session.delay(0.2)
 
+        effective_sort = await self._read_sort()
+        if unverified_sort and effective_sort == sort_by:
+            effective_sort = "unknown"
         raw_result = await self._content._extract_root_content(["main"])
         raw = raw_result["text"]
 
         if not raw:
-            return ExtractedSection(text="", references=[])
+            return FeedSection(text="", references=[], effective_sort=effective_sort)
         truncated = truncate_linkedin_noise(raw)
         if not truncated and raw.strip():
             logger.warning(
                 "Page %s returned only LinkedIn chrome (likely rate-limited)", url
             )
-            return ExtractedSection(text=RATE_LIMITED_SECTION_TEXT, references=[])
+            return FeedSection(text=RATE_LIMITED_SECTION_TEXT, references=[])
         cleaned = filter_linkedin_noise_lines(truncated)
         try:
             post_boundaries = await self._session.run_on_linkedin(
@@ -351,11 +617,12 @@ class FeedReader:
             # feed that already extracted cleanly.
             logger.debug("Feed post boundary read failed", exc_info=True)
             post_boundaries = None
-        return ExtractedSection(
+        return FeedSection(
             text=cleaned,
+            effective_sort=effective_sort,
             references=build_feed_references(
                 raw_result["references"],
-                captured_urls,
+                list(captured_urls),
                 post_boundaries=(post_boundaries or {}).get("posts"),
             ),
         )

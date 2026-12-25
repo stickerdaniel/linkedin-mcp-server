@@ -476,6 +476,18 @@
           "maximum": 50,
           "minimum": 1,
           "type": "integer"
+        },
+        "sort_by": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional \"top\" or \"recent\". Omit or leave blank to keep\nthe current feed order."
         }
       },
       "type": "object"
