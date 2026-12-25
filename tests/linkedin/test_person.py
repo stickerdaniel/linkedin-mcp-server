@@ -1449,6 +1449,153 @@ class TestGetMyProfileAlias:
         assert "main_profile" in result["sections"]
         mock_extract.assert_not_called()
 
+    async def test_resolves_username_from_canonical_link_when_me_does_not_redirect(
+        self, mock_page
+    ):
+        """When /in/me/ does not redirect, a canonical link resolves the real slug."""
+        mock_page.url = "https://www.linkedin.com/in/me/"
+        reader = _reader(mock_page)
+        with (
+            patch.object(
+                reader._profile_page,
+                "_resolve_self_profile_username",
+                new_callable=AsyncMock,
+                return_value="ada-lovelace",
+            ),
+            patch.object(
+                reader._capture,
+                "_extract_loaded_section",
+                new_callable=AsyncMock,
+                return_value=extracted("Main profile text"),
+            ) as mock_reuse,
+            patch.object(
+                reader._capture,
+                "capture",
+                new_callable=AsyncMock,
+                return_value=extracted("English\nCroatian"),
+            ) as mock_capture,
+            patch.object(PageNavigator, "_navigate_to_page", new_callable=AsyncMock),
+            patch.object(
+                reader._profile_page,
+                "_extract_profile_urn",
+                new_callable=AsyncMock,
+                return_value=None,
+            ),
+            patch(
+                "linkedin_mcp_server.linkedin.session.asyncio.sleep",
+                new_callable=AsyncMock,
+            ),
+        ):
+            result = await reader.get_my_profile(sections={"languages"})
+
+        assert result["url"] == "https://www.linkedin.com/in/ada-lovelace/"
+        assert result["sections"]["main_profile"] == "Main profile text"
+        assert result["sections"]["languages"] == "English\nCroatian"
+        assert "section_errors" not in result
+        mock_reuse.assert_awaited_once()
+        mock_capture.assert_awaited_once()
+        assert (
+            mock_capture.call_args.args[0]
+            == "https://www.linkedin.com/in/ada-lovelace/details/languages/"
+        )
+
+    async def test_reports_unresolved_alias_error_for_detail_sections(self, mock_page):
+        """Unresolved /in/me/ keeps main_profile and errors detail sections instead of reading empty pages."""
+        mock_page.url = "https://www.linkedin.com/in/me/"
+        reader = _reader(mock_page)
+        with (
+            patch.object(
+                reader._profile_page,
+                "_resolve_self_profile_username",
+                new_callable=AsyncMock,
+                return_value=None,
+            ),
+            patch.object(
+                reader._capture,
+                "_extract_loaded_section",
+                new_callable=AsyncMock,
+                return_value=extracted("Main profile text"),
+            ) as mock_reuse,
+            patch.object(
+                reader._capture,
+                "capture",
+                new_callable=AsyncMock,
+            ) as mock_capture,
+            patch.object(
+                reader._capture,
+                "_extract_overlay",
+                new_callable=AsyncMock,
+            ) as mock_overlay,
+            patch.object(PageNavigator, "_navigate_to_page", new_callable=AsyncMock),
+            patch.object(
+                reader._profile_page,
+                "_extract_profile_urn",
+                new_callable=AsyncMock,
+                return_value=None,
+            ),
+            patch(
+                "linkedin_mcp_server.linkedin.session.asyncio.sleep",
+                new_callable=AsyncMock,
+            ),
+        ):
+            result = await reader.get_my_profile(sections={"languages", "contact_info"})
+
+        assert result["url"] == "https://www.linkedin.com/in/me/"
+        assert result["sections"] == {"main_profile": "Main profile text"}
+        assert (
+            result["section_errors"]["languages"]["error_type"]
+            == "unresolved_self_alias"
+        )
+        assert (
+            result["section_errors"]["contact_info"]["error_type"]
+            == "unresolved_self_alias"
+        )
+        mock_reuse.assert_awaited_once()
+        mock_capture.assert_not_awaited()
+        mock_overlay.assert_not_awaited()
+
+    async def test_resolve_self_profile_username_prefers_canonical_and_refuses_ambiguity(
+        self, mock_page
+    ):
+        reader = _reader(mock_page)
+        with patch.object(
+            PageSession,
+            "run_on_linkedin",
+            new_callable=AsyncMock,
+            side_effect=[
+                {
+                    "canonical": "https://www.linkedin.com/in/ada-lovelace/",
+                    "edit": ["/in/other-person/edit/intro/"],
+                    "contact": [],
+                    "details": [],
+                },
+                {
+                    "canonical": "https://www.linkedin.com/in/me/",
+                    "edit": ["/in/grace-hopper/edit/intro/"],
+                    "contact": [],
+                    "details": [],
+                },
+                {
+                    "canonical": "",
+                    "edit": [],
+                    "contact": [],
+                    "details": [
+                        "/in/alice/details/languages/",
+                        "/in/bob/details/languages/",
+                    ],
+                },
+            ],
+        ):
+            assert (
+                await reader._profile_page._resolve_self_profile_username()
+                == "ada-lovelace"
+            )
+            assert (
+                await reader._profile_page._resolve_self_profile_username()
+                == "grace-hopper"
+            )
+            assert await reader._profile_page._resolve_self_profile_username() is None
+
     async def test_refuses_the_alias_from_an_ordinary_caller(self, mock_page):
         reader = _reader(mock_page)
         with patch.object(
