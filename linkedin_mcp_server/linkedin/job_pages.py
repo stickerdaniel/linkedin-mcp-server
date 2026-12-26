@@ -1132,6 +1132,39 @@ TRACKER_MENU_ITEM_JS = r"""(opts) => {
     return {menus: menus.length, items: items.length};
 }"""
 
+# The dialog Change stage opens, told from any other by its radios. A radio is
+# named by its `aria-label`, from the locale table, and is covered by its own
+# `<label>`, which is what takes the click. Update is marked only once the
+# wanted radio is the one checked, so no other stage can be sent.
+# Measured on 2026-12-26.
+TRACKER_STAGE_DIALOG_JS = r"""(opts) => {
+    const {stage, update, stageMark, updateMark} = opts;
+    const visible = (el) => {
+        const box = el.getBoundingClientRect();
+        return box.width > 0 && box.height > 0;
+    };
+    for (const mark of [stageMark, updateMark]) {
+        for (const old of document.querySelectorAll('[' + mark + ']')) {
+            old.removeAttribute(mark);
+        }
+    }
+    const dialogs = [...document.querySelectorAll('[role="dialog"]')].filter(
+        (el) => visible(el) && el.querySelector('input[type="radio"]'));
+    if (dialogs.length !== 1) return {offered: false, chosen: false};
+    const radios = [...dialogs[0].querySelectorAll('input[type="radio"]')];
+    const wanted = radios.filter((el) => el.getAttribute('aria-label') === stage);
+    const updates = [...dialogs[0].querySelectorAll('button')].filter(
+        (el) => visible(el) && (el.innerText || '').trim() === update);
+    if (wanted.length !== 1 || !wanted[0].labels.length || updates.length !== 1) {
+        return {offered: false, chosen: false};
+    }
+    wanted[0].labels[0].setAttribute(stageMark, '');
+    const checked = radios.filter((el) => el.checked);
+    const chosen = checked.length === 1 && checked[0] === wanted[0];
+    if (chosen) updates[0].setAttribute(updateMark, '');
+    return {offered: true, chosen};
+}"""
+
 # The pager under a tracker tab. LinkedIn drops `start=` from the tracker's
 # address (#764), so every page after the first is reachable only by clicking
 # its number. Numbers are numerals in every locale the account can serve,
@@ -1173,6 +1206,8 @@ TRACKER_PAGER_JS = r"""(opts) => {
 _TRACKER_MENU_MARK = "data-mcp-tracker-menu"
 _TRACKER_ITEM_MARK = "data-mcp-tracker-item"
 _TRACKER_PAGER_MARK = "data-mcp-tracker-pager"
+_TRACKER_STAGE_MARK = "data-mcp-tracker-stage"
+_TRACKER_UPDATE_MARK = "data-mcp-tracker-update"
 
 # How long a tracker tab gets to render its cards, the menu to open, the
 # pager to serve another page, and the card to leave the list once its item is
@@ -1200,6 +1235,9 @@ TrackerCardOutcome = Literal[
     "no_menu",
     # The menu opened without the item, as an applied card's has no Unsave.
     "no_item",
+    # The Change stage dialog did not offer the stage or did not take the
+    # choice, so Update was never clicked.
+    "no_stage",
     # The item was clicked and the card stayed.
     "not_removed",
 ]
@@ -3505,6 +3543,7 @@ class JobPageReader:
         item: str,
         text: JobTrackerTextTable = JOB_TRACKER_EN_US,
         max_pages: int = _TRACKER_MAX_PAGES,
+        into: JobsTrackerStage | None = None,
     ) -> TrackerCardAction:
         """Choose ``item`` from ``job_id``'s overflow menu on a tracker tab.
 
@@ -3513,7 +3552,8 @@ class JobPageReader:
         The card is found by structure, the item by its text from the locale
         table, and each is clicked through a mark set the moment before.
         Success is the card leaving the list; the caller confirms it against a
-        fresh load of the tab.
+        fresh load of the tab. ``into`` is the stage to choose in the dialog
+        an item such as Change stage opens.
 
         A job the walk never meets is ``absent`` only when the walk saw the
         end of the tab. A budget that ran out, a pager that stopped answering,
@@ -3568,12 +3608,44 @@ class JobPageReader:
             )
 
         await page.locator(f"[{_TRACKER_ITEM_MARK}]").click(timeout=5000)
+        if into is not None and not await self._choose_tracker_stage(into, text):
+            await page.keyboard.press("Escape")
+            return TrackerCardAction("no_stage", pages_read)
         deadline = self._session.monotonic() + _TRACKER_REMOVAL_TIMEOUT
         while self._session.monotonic() < deadline:
             await self._session.delay(_TRACKER_POLL)
             if not (await self._find_tracker_card(job_id, text))["listed"]:
                 return TrackerCardAction("removed", pages_read)
         return TrackerCardAction("not_removed", pages_read)
+
+    async def _choose_tracker_stage(
+        self, stage: JobsTrackerStage, text: JobTrackerTextTable
+    ) -> bool:
+        """Choose ``stage`` in the open Change stage dialog and click Update.
+
+        False means Update was not clicked: the dialog did not open, does not
+        offer the stage, or did not show it as the one checked.
+        """
+        page = self._session.page
+        options = {
+            "stage": text.tab_labels[stage],
+            "update": text.update_button,
+            "stageMark": _TRACKER_STAGE_MARK,
+            "updateMark": _TRACKER_UPDATE_MARK,
+        }
+        clicked = False
+        deadline = self._session.monotonic() + _TRACKER_MENU_TIMEOUT
+        while self._session.monotonic() < deadline:
+            dialog = await page.evaluate(TRACKER_STAGE_DIALOG_JS, options)
+            if dialog["chosen"]:
+                await page.locator(f"[{_TRACKER_UPDATE_MARK}]").click(timeout=5000)
+                return True
+            if dialog["offered"] and not clicked:
+                await page.locator(f"[{_TRACKER_STAGE_MARK}]").click(timeout=5000)
+                clicked = True
+                continue
+            await self._session.delay(_TRACKER_POLL)
+        return False
 
     async def dismiss_listed_card(
         self, job_id: str, deadline: float | None = None
