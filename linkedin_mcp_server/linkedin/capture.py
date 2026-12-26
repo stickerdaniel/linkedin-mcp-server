@@ -7,6 +7,7 @@ from enum import Flag, auto
 from urllib.parse import urlparse
 
 import logging
+import math
 
 import asyncio
 from typing import Any
@@ -24,7 +25,11 @@ from linkedin_mcp_server.core.exceptions import (
     LinkedInOperationError,
     OffLinkedInLandingError,
 )
-from linkedin_mcp_server.core.throttle import throttle_evidence, throttled_count
+from linkedin_mcp_server.core.throttle import (
+    response_retry_after,
+    throttle_evidence,
+    throttled_count,
+)
 from linkedin_mcp_server.error_diagnostics import build_issue_diagnostics
 from linkedin_mcp_server.linkedin.content import PageContentReader
 from linkedin_mcp_server.linkedin.contracts import (
@@ -57,6 +62,59 @@ logger = logging.getLogger(__name__)
 # constants would let one relocation give the two retry paths different policies
 # without anything failing.
 RATE_LIMIT_RETRY_DELAY = 5.0
+_MAX_RETRY_AFTER_SECONDS = 30.0
+# What the rate-limit retry has to have left after its backoff before it is
+# worth starting. The retry is a whole page again, and a search page measured
+# 6.5s on average (ten navigations of a Paris developer search, 83s). One
+# admitted with less times out in navigation, which trades the rate-limit
+# answer the first attempt already had for a timeout that explains nothing.
+_RETRY_PAGE_ALLOWANCE = 6.5
+
+
+def _remaining_call_budget() -> float | None:
+    """Seconds left before the enclosing AnyIO call deadline, if any."""
+    try:
+        deadline = anyio.current_effective_deadline()
+        now = anyio.current_time()
+    except anyio.NoEventLoopError:
+        return None
+    if deadline == math.inf:
+        return None
+    return deadline - now
+
+
+def rate_limit_retry_delay(
+    response: Any = None,
+    *,
+    budget_left: float | None = None,
+) -> float | None:
+    """Return the backoff before one soft-rate-limit retry, or None to skip it.
+
+    Reads ``Retry-After`` only from the attempt's own document ``response``
+    (never the call-wide throttle listener), and skips the retry when
+    ``Retry-After`` exceeds ``_MAX_RETRY_AFTER_SECONDS`` or when neither
+    ``budget_left`` nor the enclosing AnyIO call deadline leaves room for the
+    backoff plus ``_RETRY_PAGE_ALLOWANCE``.
+    """
+    retry_after = response_retry_after(response)
+    if retry_after is not None and retry_after > _MAX_RETRY_AFTER_SECONDS:
+        return None
+    wait = (
+        max(RATE_LIMIT_RETRY_DELAY, float(retry_after))
+        if retry_after is not None
+        else RATE_LIMIT_RETRY_DELAY
+    )
+    call_left = _remaining_call_budget()
+    if budget_left is None:
+        left = call_left
+    elif call_left is None:
+        left = budget_left
+    else:
+        left = min(budget_left, call_left)
+    if left is not None and left < wait + _RETRY_PAGE_ALLOWANCE:
+        return None
+    return wait
+
 
 # Wheel loading (CaptureMode.WHEEL_LOAD). The delta matches the feed's wheel
 # scroll. A list stops loading after this many rounds in a row without growth,
@@ -337,6 +395,7 @@ class SectionCapture:
         self._content = content
         self._detail_text = detail_text
         self._job_posting_text = job_posting_text
+        self._last_document_response: Any = None
 
     async def extract_page(
         self,
@@ -371,24 +430,23 @@ class SectionCapture:
             tracker.install()
         try:
             try:
+                self._last_document_response = None
                 result = await self._capture_once(
                     url, section_name, plan, listener, tracker
                 )
+                document_response = self._last_document_response
+                self._last_document_response = None
                 if result.text != RATE_LIMITED_SECTION_TEXT:
                     return result
 
-                if CaptureMode.OVERLAY in plan.mode:
+                wait = rate_limit_retry_delay(document_response)
+                if wait is None:
                     logger.info(
-                        "Retrying overlay %s after %.0fs backoff",
+                        "Skipping retry for %s: Retry-After or remaining call budget does not allow it",
                         url,
-                        RATE_LIMIT_RETRY_DELAY,
                     )
-                else:
-                    logger.info(
-                        "Retrying %s after %.0fs backoff",
-                        url,
-                        RATE_LIMIT_RETRY_DELAY,
-                    )
+                    return result
+
                 if listener is not None:
                     # The noise-only first attempt never collected, but the
                     # listener already stored whatever payloads arrived. Drop
@@ -396,7 +454,14 @@ class SectionCapture:
                     # backoff, then arm again before the retry navigates.
                     listener.remove()
                     await listener.discard_attempt()
-                await self._session.delay(RATE_LIMIT_RETRY_DELAY)
+
+                logger.info(
+                    "Retrying %s%s after %.0fs backoff",
+                    "overlay " if CaptureMode.OVERLAY in plan.mode else "",
+                    url,
+                    wait,
+                )
+                await self._session.delay(wait)
                 if listener is not None:
                     listener.install()
                 if tracker is not None:
@@ -443,6 +508,7 @@ class SectionCapture:
                 )
 
         finally:
+            self._last_document_response = None
             if tracker is not None:
                 tracker.remove()
             if listener is not None:
@@ -458,7 +524,7 @@ class SectionCapture:
         hydration: _HydrationTracker | None = None,
     ) -> ExtractedSection:
         """Single attempt to navigate and capture a section."""
-        await self._navigator._navigate_to_page(url)
+        self._last_document_response = await self._navigator._navigate_to_page(url)
         if CaptureMode.OVERLAY in plan.mode:
             return await self._extract_overlay_content(url, section_name)
         return await self._extract_loaded_section(
