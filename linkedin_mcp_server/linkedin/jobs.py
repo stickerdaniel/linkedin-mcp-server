@@ -30,7 +30,9 @@ from linkedin_mcp_server.linkedin.job_pages import (
     DISMISS_CLICK_RESERVE,
     EasyApplyDraftLeftError,
     JobPageReader,
+    TrackerCardAction,
     TrackerCardOutcome,
+    TrackerListing,
 )
 from linkedin_mcp_server.linkedin.job_policy import (
     EasyApplyAnswer,
@@ -44,6 +46,7 @@ from linkedin_mcp_server.linkedin.job_policy import (
     SCROLL_DEADLINE_MAX,
     SEARCH_TIMEOUT_FRACTION,
     WORLDWIDE_GEO_ID,
+    ActiveTrackerStage,
     JobsTrackerStage,
     apply_link_missing_section_error,
     dropped_filters_section_error,
@@ -911,7 +914,8 @@ class JobReader:
 
         Args:
             max_pages: Maximum pages to load (1-10, default 3)
-            stage: Tracker tab to read: saved, in_progress, applied, archived
+            stage: Tracker tab to read: saved, in_progress, applied,
+                interview, archived
 
         Returns:
             {url, sections: {saved_jobs: text}, job_ids: [str]}
@@ -1248,30 +1252,9 @@ class JobReader:
             listing = await self._pages.read_tracker_listing(
                 "archived", job_id, self._tracker_text
             )
-            if not listing.listed and not listing.loaded:
-                # The archived tab shows no job count, so an empty read of it
-                # is never proof: it may simply not have loaded.
-                raise LinkedInOperationError(
-                    f"Job {job_id} is not in the job tracker's {stage} tab, "
-                    "and its archived tab showed no jobs, so whether the job "
-                    "is already archived could not be told. Nothing was changed."
-                )
             if not listing.listed:
-                if outcome == "beyond_first_page":
-                    raise _beyond_first_page(job_id, stage)
-                if not listing.ended:
-                    raise LinkedInOperationError(
-                        f"Job {job_id} is not in the job tracker's {stage} "
-                        "tab, and its archived tab could not be read past "
-                        f"page {listing.pages_read}, so whether the job is "
-                        "already archived could not be told. Nothing was "
-                        "changed."
-                    )
-                # The caller's to correct, not a page that failed: the tab it
-                # named was read whole and does not list the job.
-                raise InvalidReferenceError(
-                    f"Job {job_id} is in neither the job tracker's {stage} tab "
-                    "nor its archived one. Pass the tab it is in as stage."
+                raise _in_neither_tab(
+                    job_id, stage, "archived", outcome, listing, argument="stage"
                 )
         return {
             "url": tracker_stage_url("archived"),
@@ -1281,18 +1264,80 @@ class JobReader:
             "already_archived": outcome != "removed",
         }
 
-    async def _act_on_tracker_card(
-        self, stage: JobsTrackerStage, job_id: str, item: str
-    ) -> TrackerCardOutcome:
-        """Choose ``item`` for ``job_id`` on a tracker tab, and prove it held.
+    async def set_job_stage(
+        self,
+        job_id: str,
+        stage: ActiveTrackerStage,
+        from_stage: JobsTrackerStage = "saved",
+    ) -> dict[str, Any]:
+        """Move a job from one job-tracker tab to another with Change stage.
+
+        Confirmed by the job being listed on a fresh load of the ``stage`` tab,
+        which says more than its absence from ``from_stage``. A job
+        ``from_stage`` does not list but ``stage`` does is already there; one
+        neither lists is an error, because the caller named a tab it is not in.
+
+        Returns:
+            {url, job_id, stage, already_in_stage}
+        """
+        job_id = normalize_job_id(job_id)
+        if stage == from_stage:
+            raise InvalidReferenceError(
+                f"stage and from_stage are both {stage!r}. Pass the tab the job "
+                "is in now as from_stage."
+            )
+        action = await self._choose_on_tracker_card(
+            from_stage, job_id, self._tracker_text.change_stage_item, into=stage
+        )
+        moved = action.outcome == "removed"
+        await asyncio.sleep(NAV_DELAY)
+        listing = await self._pages.read_tracker_listing(
+            stage, job_id, self._tracker_text
+        )
+        if moved and not listing.loaded:
+            # A tab now and then renders nothing within its wait, and a move
+            # that worked should not be reported as unconfirmed over that.
+            await asyncio.sleep(NAV_DELAY)
+            listing = await self._pages.read_tracker_listing(
+                stage, job_id, self._tracker_text
+            )
+        if not listing.listed:
+            if moved:
+                raise LinkedInOperationError(
+                    f"Job {job_id} left the job tracker's {from_stage} tab, but "
+                    f"a reload did not show it in the {stage} one, so whether "
+                    "the change held could not be confirmed. Check the job "
+                    "tracker before trying again."
+                )
+            raise _in_neither_tab(
+                job_id,
+                from_stage,
+                stage,
+                action.outcome,
+                listing,
+                argument="from_stage",
+            )
+        return {
+            "url": tracker_stage_url(stage),
+            "job_id": job_id,
+            "stage": stage,
+            "already_in_stage": not moved,
+        }
+
+    async def _choose_on_tracker_card(
+        self,
+        stage: JobsTrackerStage,
+        job_id: str,
+        item: str,
+        into: JobsTrackerStage | None = None,
+    ) -> TrackerCardAction:
+        """Choose ``item`` for ``job_id`` on a tracker tab.
 
         Answers ``removed``, ``absent`` or ``beyond_first_page``, which only
-        the caller can settle, and raises for everything else. A card that left
-        the list is not yet a change LinkedIn kept, so the tab is loaded again
-        and must not list the job either.
+        the caller can settle, and raises for everything else.
         """
         action = await self._pages.act_on_tracker_card(
-            stage, job_id, item, self._tracker_text
+            stage, job_id, item, self._tracker_text, into=into
         )
         outcome = action.outcome
         tab = f"the job tracker's {stage} tab"
@@ -1310,10 +1355,28 @@ class JobReader:
             raise LinkedInOperationError(
                 f"The menu of job {job_id} in {tab} has no {item!r} item."
             )
+        if outcome == "no_stage":
+            raise LinkedInOperationError(
+                f"{item!r} was opened for job {job_id} in {tab}, but the {into} "
+                "stage could not be chosen there. Nothing was changed."
+            )
         if outcome == "not_removed":
             raise LinkedInOperationError(
                 f"{item!r} was chosen for job {job_id}, but it stayed in {tab}."
             )
+        return action
+
+    async def _act_on_tracker_card(
+        self, stage: JobsTrackerStage, job_id: str, item: str
+    ) -> TrackerCardOutcome:
+        """Choose ``item`` for ``job_id`` on a tracker tab, and prove it held.
+
+        A card that left the list is not yet a change LinkedIn kept, so the tab
+        is loaded again and must not list the job either.
+        """
+        action = await self._choose_on_tracker_card(stage, job_id, item)
+        outcome = action.outcome
+        tab = f"the job tracker's {stage} tab"
         if outcome == "removed":
             await asyncio.sleep(NAV_DELAY)
             # As far as the card was found and no further: a job the first
@@ -1344,6 +1407,42 @@ class JobReader:
                     "be confirmed."
                 )
         return outcome
+
+
+def _in_neither_tab(
+    job_id: str,
+    source: JobsTrackerStage,
+    target: JobsTrackerStage,
+    outcome: TrackerCardOutcome,
+    listing: TrackerListing,
+    *,
+    argument: str,
+) -> LinkedInOperationError | InvalidReferenceError:
+    """The error for a job seen in neither the tab it leaves nor the one it enters.
+
+    Only two tabs read whole make it the caller's to correct, by passing
+    another tab as ``argument``.
+    """
+    unknown = f"so whether the job is already {target} could not be told."
+    if not listing.loaded:
+        # The archived tab shows no job count, so an empty read of it is never
+        # proof: it may simply not have loaded.
+        return LinkedInOperationError(
+            f"Job {job_id} is not in the job tracker's {source} tab, and its "
+            f"{target} tab showed no jobs, {unknown} Nothing was changed."
+        )
+    if outcome == "beyond_first_page":
+        return _beyond_first_page(job_id, source)
+    if not listing.ended:
+        return LinkedInOperationError(
+            f"Job {job_id} is not in the job tracker's {source} tab, and its "
+            f"{target} tab could not be read past page {listing.pages_read}, "
+            f"{unknown} Nothing was changed."
+        )
+    return InvalidReferenceError(
+        f"Job {job_id} is in neither the job tracker's {source} tab nor its "
+        f"{target} one. Pass the tab it is in as {argument}."
+    )
 
 
 def _beyond_first_page(job_id: str, stage: JobsTrackerStage) -> LinkedInOperationError:
