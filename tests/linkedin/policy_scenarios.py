@@ -697,6 +697,45 @@ async def _archive_job_scenario() -> dict[str, Any]:
     return recorder.trace({"method": "archive_job", "arguments": arguments}, result)
 
 
+async def _set_job_stage_scenario() -> dict[str, Any]:
+    recorder = TraceRecorder("set_job_stage__moved", _COMMON_ALLOWED)
+    clock = FakeClock(recorder)
+    page = _page(recorder)
+    page.goto_landings.extend(
+        [
+            "https://www.linkedin.com/jobs-tracker/?stage=saved",
+            "https://www.linkedin.com/jobs-tracker/?stage=applied",
+        ]
+    )
+    page.declare_locator("main button[data-mcp-tracker-menu]", "tracker_card_menu")
+    page.declare_locator("[data-mcp-tracker-item]", "tracker_menu_item")
+    page.declare_locator("[data-mcp-tracker-stage]", "tracker_stage_choice")
+    page.declare_locator("[data-mcp-tracker-update]", "tracker_stage_update")
+    page.script(
+        "evaluate:job_tracker_card",
+        {"cards": 3, "listed": True, "menus": 1, "lang": "en"},
+        {"cards": 2, "listed": False, "menus": 0, "lang": "en"},
+        {"cards": 5, "listed": True, "menus": 1, "lang": "en"},
+    )
+    page.script("evaluate:job_tracker_menu_item", {"menus": 1, "items": 1})
+    page.script(
+        "evaluate:job_tracker_stage_dialog",
+        {"offered": True, "chosen": False},
+        {"offered": True, "chosen": True},
+    )
+    page.script("tracker_card_menu.click", None)
+    page.script("tracker_menu_item.click", None)
+    page.script("tracker_stage_choice.click", None)
+    page.script("tracker_stage_update.click", None)
+    extractor = _extractor(page)
+    arguments = {"job_id": "123", "stage": "applied"}
+    async with boundaries(recorder, clock):
+        with recorder.context("set_job_stage"):
+            result = await extractor.set_job_stage("123", "applied")
+    page.assert_clean()
+    return recorder.trace({"method": "set_job_stage", "arguments": arguments}, result)
+
+
 async def _feed_stale_scenario() -> dict[str, Any]:
     name = "extract_feed__stale_stop"
     recorder = TraceRecorder(name, _COMMON_ALLOWED)
@@ -1469,6 +1508,7 @@ TOOL_FACADE_METHODS = {
     "get_saved_jobs",
     "get_sidebar_profiles",
     "archive_job",
+    "set_job_stage",
     "unsave_job",
     "read_company",
     "read_job",
@@ -1515,6 +1555,7 @@ async def build_policy_traces() -> dict[str, dict[str, Any]]:
         "saved-jobs.json": await _saved_jobs_scenario(),
         "unsave-job.json": await _unsave_job_scenario(),
         "archive-job.json": await _archive_job_scenario(),
+        "set-job-stage.json": await _set_job_stage_scenario(),
         "dismiss-job.json": await _dismiss_job_scenario(),
         "save-job.json": await _save_job_scenario(already_saved=False),
         "save-job-already-saved.json": await _save_job_scenario(already_saved=True),
