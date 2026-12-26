@@ -132,7 +132,13 @@ def build_job_search_url(
     """
     params = f"keywords={quote_plus(keywords)}"
     if location:
-        params += f"&location={quote_plus(location)}"
+        # A numeric location is a LinkedIn geo id. The redesigned search keeps
+        # `geoId` but drops a plain-text `location`, so ids travel as `geoId`.
+        geo_id = location.strip()
+        if geo_id.isascii() and geo_id.isdigit():
+            params += f"&geoId={geo_id}"
+        else:
+            params += f"&location={quote_plus(location)}"
 
     if date_posted:
         mapped = JOB_DATE_POSTED_MAP.get(date_posted.strip(), date_posted)
