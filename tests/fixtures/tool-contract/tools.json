@@ -59,11 +59,12 @@
         },
         "stage": {
           "default": "applied",
-          "description": "Tracker tab the job is in now: applied (default), saved or\nin_progress.",
+          "description": "Tracker tab the job is in now: applied (default), saved,\nin_progress or interview.",
           "enum": [
             "saved",
             "in_progress",
-            "applied"
+            "applied",
+            "interview"
           ],
           "type": "string"
         }
@@ -722,11 +723,12 @@
         },
         "stage": {
           "default": "saved",
-          "description": "Tracker tab: saved (default), in_progress, applied or\narchived. applied lists Easy Apply submissions and external\napplications the user confirmed to LinkedIn.",
+          "description": "Tracker tab: saved (default), in_progress, applied,\ninterview or archived. applied lists Easy Apply submissions and\nexternal applications the user confirmed to LinkedIn.",
           "enum": [
             "saved",
             "in_progress",
             "applied",
+            "interview",
             "archived"
           ],
           "type": "string"
@@ -1312,6 +1314,64 @@
       "type": "object"
     },
     "title": "Send Message"
+  },
+  {
+    "_meta": {
+      "fastmcp": {
+        "tags": [
+          "job"
+        ]
+      }
+    },
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true,
+      "readOnlyHint": false
+    },
+    "description": "Move a job to another stage of LinkedIn's job tracker.\n\nRecords where an application stands, such as applied after applying on\nan employer's site. Sends no application. The tracker must already list\nthe job: save_job adds an open posting. Use archive_job for an\napplication that ended.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "from_stage": {
+          "default": "saved",
+          "description": "Tracker tab the job is in now: saved (default),\nin_progress, applied, interview or archived.",
+          "enum": [
+            "saved",
+            "in_progress",
+            "applied",
+            "interview",
+            "archived"
+          ],
+          "type": "string"
+        },
+        "job_id": {
+          "description": "LinkedIn job ID (e.g., \"4252026496\", \"3856789012\")",
+          "type": "string"
+        },
+        "stage": {
+          "description": "Stage to move the job to: in_progress, applied, interview or\nsaved.",
+          "enum": [
+            "saved",
+            "in_progress",
+            "applied",
+            "interview"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "job_id",
+        "stage"
+      ],
+      "type": "object"
+    },
+    "name": "set_job_stage",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "title": "Set Job Stage"
   },
   {
     "_meta": {
