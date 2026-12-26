@@ -113,10 +113,17 @@ class JobTrackerTextTable:
     # same without Unsave. Measured on 2026-09-21.
     unsave_item: str
     archive_item: str
+    change_stage_item: str
+    # The whole visible text of the button that applies the stage chosen in
+    # the dialog Change stage opens. It has no aria-label, and neither has the
+    # Cancel beside it. Measured on 2026-12-26.
+    update_button: str
     # The tab strip's label for each stage, which LinkedIn follows with the
     # tab's job count ("Applied · 10"). The archived tab shows no count.
     # Measured on 2026-10-06. The count is the only evidence that a tab which
-    # rendered no card is empty rather than still loading.
+    # rendered no card is empty rather than still loading. The same words are
+    # the `aria-label`s of the Change stage dialog's radios, which offer every
+    # stage but the card's own and the archived one. Measured on 2026-12-26.
     tab_labels: dict[str, str]
     # The values of `document.documentElement.lang` the labels hold for. A
     # tracker in any other language is refused before a card is marked, since
@@ -128,10 +135,13 @@ _JOB_TRACKER_TEXT: dict[str, JobTrackerTextTable] = {
     "en-US": JobTrackerTextTable(
         unsave_item="Unsave",
         archive_item="Archive",
+        change_stage_item="Change stage",
+        update_button="Update",
         tab_labels={
             "saved": "Saved",
             "in_progress": "In Progress",
             "applied": "Applied",
+            "interview": "Interview",
             "archived": "Archived",
         },
         page_languages=("en", "en-US"),
