@@ -242,6 +242,7 @@ def build_content_search_url(
     date_posted: str | None = None,
     content_type: str | None = None,
     sort_by: str | None = None,
+    from_member: str | list[str] | None = None,
 ) -> str:
     """Build a LinkedIn content (post) search URL.
 
@@ -294,6 +295,18 @@ def build_content_search_url(
             f"{list(CONTENT_SORT_BY_MAP)!r}."
         )
 
+    members = [from_member] if isinstance(from_member, str) else from_member or []
+    member_ids = []
+    for member in members:
+        member_id = (
+            member.removeprefix(_PROFILE_URN_PREFIX) if isinstance(member, str) else ""
+        )
+        if not _CONNECTION_OF_ID.fullmatch(member_id):
+            raise FilterValidationError(
+                f"from_member must be a LinkedIn profile id (e.g. 'ACoAAB...'). "
+                f'Got {member!r}. Look up "profile_urn" via get_person_profile.'
+            )
+        member_ids.append(member_id)
     params = f"keywords={quote_plus(keywords)}&origin=FACETED_SEARCH"
     if date_posted and date_posted.strip():
         token = CONTENT_DATE_POSTED_MAP.get(date_posted.strip(), date_posted.strip())
@@ -304,4 +317,6 @@ def build_content_search_url(
     if sort_by and sort_by.strip():
         token = CONTENT_SORT_BY_MAP[sort_by.strip()]
         params += f"&sortBy={_encode_list_facet([token])}"
+    if member_ids:
+        params += f"&fromMember={_encode_list_facet(member_ids)}"
     return f"https://www.linkedin.com/search/results/content/?{params}"

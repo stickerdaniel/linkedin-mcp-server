@@ -33,6 +33,7 @@ class Reference(TypedDict):
     text: NotRequired[str]
     context: NotRequired[str]
     value: NotRequired[str]
+    published_at: NotRequired[str]
 
 
 class RawReference(TypedDict, total=False):
@@ -182,11 +183,13 @@ def build_references(
     section_name: str,
     *,
     apply_cap: bool = True,
+    cap: int | None = None,
 ) -> list[Reference]:
     """Filter and normalize raw DOM anchors into compact references."""
-    cap = (
-        _REFERENCE_CAPS.get(section_name, _DEFAULT_REFERENCE_CAP) if apply_cap else None
-    )
+    if not apply_cap:
+        cap = None
+    elif cap is None:
+        cap = _REFERENCE_CAPS.get(section_name, _DEFAULT_REFERENCE_CAP)
     normalized_references: list[Reference] = []
 
     for raw in raw_references:

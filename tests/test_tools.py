@@ -64,6 +64,8 @@ def _make_mock_extractor(result: dict) -> MagicMock:
     mock.get_my_profile = AsyncMock(return_value=result)
     mock.search_companies = AsyncMock(return_value=result)
     mock.search_posts = AsyncMock(return_value=result)
+    mock.get_person_posts = AsyncMock(return_value=result)
+    mock.get_company_posts = AsyncMock(return_value=result)
     mock.get_company_employees = AsyncMock(return_value=result)
     mock.extract_page = AsyncMock(
         return_value=ExtractedSection(text="some text", references=[])
@@ -230,6 +232,28 @@ def serve_extractor(monkeypatch: pytest.MonkeyPatch) -> Callable[[Any], AsyncMoc
             "Invalid sort_by",
         ),
         (
+            "post",
+            "get_person_posts",
+            {"linkedin_username": "/feed/"},
+            "not a personal profile",
+        ),
+        (
+            "post",
+            "get_person_posts",
+            {"linkedin_username": "alice", "since_date": "2024-99-01"},
+            "YYYY-MM-DD",
+        ),
+        (
+            "company",
+            "get_company_posts",
+            {
+                "company_name": "anthropic",
+                "since_date": "2025-02-01",
+                "until_date": "2025-01-01",
+            },
+            "since_date",
+        ),
+        (
             "messaging",
             "reply_to_conversation",
             {"thread_id": "/feed/", "message": "Hello", "confirm_send": False},
@@ -389,6 +413,7 @@ _A_VALID_CALL = [
         {"thread_id": "2-abc123", "message": "Hello", "confirm_send": False},
     ),
     ("feed", "get_feed", {}),
+    ("post", "get_person_posts", {"linkedin_username": "alice"}),
     ("post", "search_posts", {"keywords": "python"}),
 ]
 
@@ -1394,20 +1419,22 @@ class TestCompanyTools:
     async def test_get_company_posts_normalizes_a_pasted_link(
         self, mock_context, serve_extractor
     ):
-        """get_company_posts builds its URL in the tool, not in the extractor.
-
-        That makes it the one wiring point the extractor tests cannot reach, and
-        the only place a pasted company link would still become
-        /company/https://de.linkedin.com/company/testcorp/posts/.
-        """
-        mock_extractor = _make_mock_extractor({})
-
+        """A pasted regional company link resolves to the canonical /posts/ URL."""
+        from linkedin_mcp_server.linkedin.company import CompanyReader
         from linkedin_mcp_server.tools.company import register_company_tools
+
+        session = MagicMock()
+        session.monotonic.return_value = 0.0
+        capture = MagicMock()
+        capture.capture = AsyncMock(
+            return_value=ExtractedSection(text="Post 1", references=[])
+        )
+        reader = CompanyReader(session, capture)
 
         mcp = FastMCP("test")
         register_company_tools(mcp)
 
-        serve_extractor(mock_extractor)
+        serve_extractor(reader)
         tool_fn = await get_tool_fn(mcp, "get_company_posts")
         result = await tool_fn(
             "https://de.linkedin.com/company/testcorp/",
@@ -1415,7 +1442,7 @@ class TestCompanyTools:
         )
         assert result["url"] == "https://www.linkedin.com/company/testcorp/posts/"
         assert (
-            mock_extractor.extract_page.call_args.args[0]
+            capture.capture.call_args.args[0]
             == "https://www.linkedin.com/company/testcorp/posts/"
         )
 
@@ -1433,7 +1460,7 @@ class TestCompanyTools:
         tool_fn = await get_tool_fn(mcp, "get_company_posts")
         with pytest.raises(Exception):
             await tool_fn("../../feed", mock_context)
-        mock_extractor.extract_page.assert_not_called()
+        mock_extractor.get_company_posts.assert_not_called()
 
     async def test_get_company_profile_passes_callbacks(
         self, mock_context, serve_extractor
@@ -1478,10 +1505,11 @@ class TestCompanyTools:
         assert result["unknown_sections"] == ["bogus"]
 
     async def test_get_company_posts(self, mock_context, serve_extractor):
-        mock_extractor = MagicMock()
-        mock_extractor.extract_page = AsyncMock(
-            return_value=ExtractedSection(text="Post 1\nPost 2", references=[])
-        )
+        expected = {
+            "url": "https://www.linkedin.com/company/testcorp/posts/",
+            "sections": {"posts": "Post 1\nPost 2"},
+        }
+        mock_extractor = _make_mock_extractor(expected)
 
         from linkedin_mcp_server.tools.company import register_company_tools
 
@@ -1499,8 +1527,10 @@ class TestCompanyTools:
     async def test_get_company_posts_passes_max_scrolls(
         self, mock_context, serve_extractor
     ):
-        """Verify max_scrolls parameter is forwarded to extract_page."""
-        mock_extractor = _make_mock_extractor({})
+        """Verify max_scrolls and date parameters are forwarded to get_company_posts."""
+        mock_extractor = _make_mock_extractor(
+            {"url": "https://www.linkedin.com/company/testcorp/posts/", "sections": {}}
+        )
 
         from linkedin_mcp_server.tools.company import register_company_tools
 
@@ -1509,9 +1539,23 @@ class TestCompanyTools:
 
         serve_extractor(mock_extractor)
         tool_fn = await get_tool_fn(mcp, "get_company_posts")
-        await tool_fn("testcorp", mock_context, max_scrolls=25)
+        await tool_fn(
+            "testcorp",
+            mock_context,
+            max_posts=40,
+            max_scrolls=25,
+            since_date="2024-01-01",
+            until_date="2025-12-31",
+        )
 
-        assert mock_extractor.extract_page.call_args.kwargs["max_scrolls"] == 25
+        mock_extractor.get_company_posts.assert_awaited_once_with(
+            "testcorp",
+            max_posts=40,
+            max_scrolls=25,
+            since_date="2024-01-01",
+            until_date="2025-12-31",
+            tool_timeout=pytest.approx(180.0, abs=5.0),
+        )
 
     async def test_get_company_profile_passes_max_scrolls(
         self, mock_context, serve_extractor
@@ -1549,9 +1593,17 @@ class TestCompanyTools:
     async def test_get_company_posts_omits_rate_limited_sentinel(
         self, mock_context, serve_extractor
     ):
-        mock_extractor = MagicMock()
-        mock_extractor.extract_page = AsyncMock(
-            return_value=ExtractedSection(text=RATE_LIMITED_SECTION_TEXT, references=[])
+        mock_extractor = _make_mock_extractor(
+            {
+                "url": "https://www.linkedin.com/company/testcorp/posts/",
+                "sections": {},
+                "section_errors": {
+                    "posts": {
+                        "error_type": "rate_limit",
+                        "error_message": "Rate limited",
+                    }
+                },
+            }
         )
 
         from linkedin_mcp_server.tools.company import register_company_tools
@@ -1568,13 +1620,14 @@ class TestCompanyTools:
     async def test_get_company_posts_returns_section_errors(
         self, mock_context, serve_extractor
     ):
-        mock_extractor = MagicMock()
-        mock_extractor.extract_page = AsyncMock(
-            return_value=ExtractedSection(
-                text="",
-                references=[],
-                error={"issue_template_path": "/tmp/company-posts-issue.md"},
-            )
+        mock_extractor = _make_mock_extractor(
+            {
+                "url": "https://www.linkedin.com/company/testcorp/posts/",
+                "sections": {},
+                "section_errors": {
+                    "posts": {"issue_template_path": "/tmp/company-posts-issue.md"}
+                },
+            }
         )
 
         from linkedin_mcp_server.tools.company import register_company_tools
@@ -1593,18 +1646,11 @@ class TestCompanyTools:
     async def test_get_company_posts_omits_orphaned_references(
         self, mock_context, serve_extractor
     ):
-        mock_extractor = MagicMock()
-        mock_extractor.extract_page = AsyncMock(
-            return_value=ExtractedSection(
-                text="",
-                references=[
-                    {
-                        "kind": "company",
-                        "url": "/company/testcorp/",
-                        "text": "TestCorp",
-                    }
-                ],
-            )
+        mock_extractor = _make_mock_extractor(
+            {
+                "url": "https://www.linkedin.com/company/testcorp/posts/",
+                "sections": {},
+            }
         )
 
         from linkedin_mcp_server.tools.company import register_company_tools
@@ -3339,6 +3385,11 @@ class TestPostTools:
             max_pages=2,
             content_type="documents",
             sort_by=sort_by,
+            from_member=None,
+            since_date=None,
+            until_date=None,
+            max_posts=None,
+            tool_timeout=pytest.approx(180.0, abs=5.0),
         )
 
     async def test_search_posts_success(self, mock_context, serve_extractor):
@@ -3371,6 +3422,46 @@ class TestPostTools:
             content_type="documents",
             max_pages=3,
             sort_by=None,
+            from_member=None,
+            since_date=None,
+            until_date=None,
+            max_posts=None,
+            tool_timeout=pytest.approx(180.0, abs=5.0),
+        )
+
+    async def test_get_person_posts_success(self, mock_context, serve_extractor):
+        expected = {
+            "url": "https://www.linkedin.com/in/alice/recent-activity/all/",
+            "sections": {"posts": "Post body"},
+            "pagination": {"scrolls_done": 2, "posts_found": 5, "reason": "complete"},
+        }
+        mock_extractor = _make_mock_extractor(expected)
+
+        from linkedin_mcp_server.tools.post import register_post_tools
+
+        mcp = FastMCP("test")
+        register_post_tools(mcp)
+
+        serve_extractor(mock_extractor)
+        tool_fn = await get_tool_fn(mcp, "get_person_posts")
+        result = await tool_fn(
+            "alice",
+            mock_context,
+            activity_type="comments",
+            max_posts=20,
+            max_scrolls=10,
+            since_date="2024-01-01",
+            until_date="2025-01-01",
+        )
+        assert result == expected
+        mock_extractor.get_person_posts.assert_awaited_once_with(
+            "alice",
+            activity_type="comments",
+            max_posts=20,
+            max_scrolls=10,
+            since_date="2024-01-01",
+            until_date="2025-01-01",
+            tool_timeout=pytest.approx(180.0, abs=5.0),
         )
 
     async def test_search_posts_validation_error_surfaced_as_tool_error(
@@ -3440,6 +3531,7 @@ class TestToolTimeouts:
             "send_message",
             "reply_to_conversation",
             "get_feed",
+            "get_person_posts",
             "search_posts",
             "close_session",
         )
@@ -3476,6 +3568,7 @@ class TestToolTimeouts:
             "send_message",
             "reply_to_conversation",
             "get_feed",
+            "get_person_posts",
             "search_posts",
             "close_session",
         )

@@ -7,16 +7,23 @@ from urllib.parse import quote_plus
 
 import logging
 
+from linkedin_mcp_server.config.schema import DEFAULT_TOOL_TIMEOUT_SECONDS
 from linkedin_mcp_server.core.exceptions import LinkedInOperationError
 from linkedin_mcp_server.error_diagnostics import build_issue_diagnostics
 from linkedin_mcp_server.linkedin.capture import (
     CaptureMode,
     CapturePlan,
     SectionCapture,
+    deep_scroll_budget,
 )
 from linkedin_mcp_server.linkedin.contracts import (
     RATE_LIMITED_SECTION_TEXT,
     rate_limited_section_error,
+    validate_date_range,
+)
+from linkedin_mcp_server.linkedin.feed_payload import (
+    filter_post_references,
+    post_reference_stats,
 )
 from linkedin_mcp_server.linkedin.fields import COMPANY_SECTIONS, _company_section_specs
 from linkedin_mcp_server.linkedin.identifiers import (
@@ -185,6 +192,77 @@ class CompanyReader:
             result["references"] = references
         if section_errors:
             result["section_errors"] = section_errors
+        return result
+
+    async def get_company_posts(
+        self,
+        company_name: str,
+        max_posts: int | None = None,
+        max_scrolls: int | None = None,
+        since_date: str | None = None,
+        until_date: str | None = None,
+        tool_timeout: float = DEFAULT_TOOL_TIMEOUT_SECONDS,
+    ) -> dict[str, Any]:
+        """Read posts from a company's feed with optional date bounds."""
+        company_name = normalize_company_identifier(company_name)
+        since, until = validate_date_range(since_date, until_date)
+        url = company_page_url(company_name, "/posts/")
+        effective_scrolls = max_scrolls
+        if effective_scrolls is None:
+            effective_scrolls = 30 if since or (max_posts and max_posts > 30) else 10
+
+        permalink_cap = (
+            200 if max_posts or since or (max_scrolls and max_scrolls > 10) else 50
+        )
+        extracted = await self._capture.capture(
+            url,
+            "posts",
+            CapturePlan(
+                CaptureMode.ACTIVITY
+                | CaptureMode.POST_PERMALINKS
+                | CaptureMode.DEEP_SCROLL,
+                max_scrolls=effective_scrolls,
+                permalink_cap=permalink_cap,
+                include_published_at=True,
+                max_posts=max_posts,
+                since_date=since,
+                until_date=until,
+                stop_on_since_date=True,
+                deadline=self._session.monotonic() + deep_scroll_budget(tool_timeout),
+            ),
+        )
+
+        result: dict[str, Any] = {"url": url, "sections": {}}
+        if extracted.text == RATE_LIMITED_SECTION_TEXT:
+            result["section_errors"] = {"posts": rate_limited_section_error()}
+            return result
+
+        references = []
+        if extracted.text:
+            result["sections"]["posts"] = extracted.text
+            references = filter_post_references(extracted.references, until)
+            if references:
+                result["references"] = {"posts": references}
+
+        metadata = extracted.metadata
+        if extracted.error:
+            result["section_errors"] = {"posts": extracted.error}
+        elif metadata:
+            if metadata.get("throttled"):
+                result["section_errors"] = {"posts": rate_limited_section_error()}
+            else:
+                result["pagination"] = {
+                    key: metadata[key]
+                    for key in (
+                        "scrolls_done",
+                        "posts_found",
+                        "oldest_date",
+                        "newest_date",
+                        "reason",
+                    )
+                }
+                if len(references) != len(extracted.references):
+                    result["pagination"].update(post_reference_stats(references))
         return result
 
     async def search_companies(

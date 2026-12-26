@@ -1,0 +1,278 @@
+{
+  "call": {
+    "arguments": {
+      "username": "ada-lovelace"
+    },
+    "method": "get_person_posts"
+  },
+  "events": [
+    {
+      "call": "get_person_posts",
+      "callback_id": "callback-1",
+      "event": "response",
+      "kind": "listener.add"
+    },
+    {
+      "call": "get_person_posts",
+      "callback_id": "callback-2",
+      "event": "framenavigated",
+      "kind": "listener.add"
+    },
+    {
+      "call": "get_person_posts",
+      "extra": {
+        "target_url": "https://www.linkedin.com/in/ada-lovelace/recent-activity/all/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-before-goto"
+    },
+    {
+      "call": "get_person_posts",
+      "kind": "navigate",
+      "landed_url": "https://www.linkedin.com/in/ada-lovelace/recent-activity/all/",
+      "requested_url": "https://www.linkedin.com/in/ada-lovelace/recent-activity/all/",
+      "timeout_ms": 30000,
+      "wait_until": "domcontentloaded"
+    },
+    {
+      "call": "get_person_posts",
+      "description": "goto https://www.linkedin.com/in/ada-lovelace/recent-activity/all/",
+      "kind": "boundary.stabilize",
+      "result": null
+    },
+    {
+      "call": "get_person_posts",
+      "extra": {
+        "target_url": "https://www.linkedin.com/in/ada-lovelace/recent-activity/all/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-after-goto"
+    },
+    {
+      "call": "get_person_posts",
+      "kind": "boundary.auth_quick",
+      "result": null
+    },
+    {
+      "call": "get_person_posts",
+      "callback_id": "callback-2",
+      "event": "framenavigated",
+      "kind": "listener.remove"
+    },
+    {
+      "call": "get_person_posts",
+      "kind": "boundary.rate_limit"
+    },
+    {
+      "call": "get_person_posts",
+      "kind": "wait_for_selector",
+      "operation": "main",
+      "selector": "main",
+      "state": "visible",
+      "timeout_ms": null
+    },
+    {
+      "call": "get_person_posts",
+      "dismissed": false,
+      "kind": "boundary.modal"
+    },
+    {
+      "arg": null,
+      "call": "get_person_posts",
+      "kind": "wait_for_function",
+      "operation": "main_text_200",
+      "program_digest": "24943facf9de",
+      "timeout_ms": 10000
+    },
+    {
+      "call": "get_person_posts",
+      "kind": "evaluate",
+      "operation": "deep_scroll_state",
+      "program_digest": "d9f476592c1f"
+    },
+    {
+      "call": "get_person_posts",
+      "kind": "mouse.move",
+      "x": 500.0,
+      "y": 350.0
+    },
+    {
+      "call": "get_person_posts",
+      "delta_x": 0,
+      "delta_y": 2000,
+      "kind": "mouse.wheel"
+    },
+    {
+      "call": "get_person_posts",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 1.5
+    },
+    {
+      "call": "get_person_posts",
+      "kind": "evaluate",
+      "operation": "document_lang",
+      "program_digest": "0732e6c6cf32"
+    },
+    {
+      "call": "get_person_posts",
+      "kind": "locator.create",
+      "locator": "show_more",
+      "parent": null,
+      "selector": "main button"
+    },
+    {
+      "call": "get_person_posts",
+      "kind": "locator.derive",
+      "locator": "show_more.filtered",
+      "operation": "filter:^Show (more|all)\\b/re.IGNORECASE|re.UNICODE",
+      "parent": "show_more"
+    },
+    {
+      "call": "get_person_posts",
+      "kind": "locator.count",
+      "locator": "show_more.filtered"
+    },
+    {
+      "call": "get_person_posts",
+      "kind": "evaluate",
+      "operation": "deep_scroll_state",
+      "program_digest": "d9f476592c1f"
+    },
+    {
+      "call": "get_person_posts",
+      "kind": "mouse.move",
+      "x": 500.0,
+      "y": 350.0
+    },
+    {
+      "call": "get_person_posts",
+      "delta_x": 0,
+      "delta_y": 2000,
+      "kind": "mouse.wheel"
+    },
+    {
+      "call": "get_person_posts",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 1.5
+    },
+    {
+      "call": "get_person_posts",
+      "kind": "evaluate",
+      "operation": "document_lang",
+      "program_digest": "0732e6c6cf32"
+    },
+    {
+      "call": "get_person_posts",
+      "kind": "locator.create",
+      "locator": "show_more",
+      "parent": null,
+      "selector": "main button"
+    },
+    {
+      "call": "get_person_posts",
+      "kind": "locator.derive",
+      "locator": "show_more.filtered",
+      "operation": "filter:^Show (more|all)\\b/re.IGNORECASE|re.UNICODE",
+      "parent": "show_more"
+    },
+    {
+      "call": "get_person_posts",
+      "kind": "locator.count",
+      "locator": "show_more.filtered"
+    },
+    {
+      "call": "get_person_posts",
+      "kind": "evaluate",
+      "operation": "deep_scroll_state",
+      "program_digest": "d9f476592c1f"
+    },
+    {
+      "call": "get_person_posts",
+      "kind": "mouse.move",
+      "x": 500.0,
+      "y": 350.0
+    },
+    {
+      "call": "get_person_posts",
+      "delta_x": 0,
+      "delta_y": 2000,
+      "kind": "mouse.wheel"
+    },
+    {
+      "call": "get_person_posts",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 1.5
+    },
+    {
+      "call": "get_person_posts",
+      "kind": "evaluate",
+      "operation": "document_lang",
+      "program_digest": "0732e6c6cf32"
+    },
+    {
+      "call": "get_person_posts",
+      "kind": "locator.create",
+      "locator": "show_more",
+      "parent": null,
+      "selector": "main button"
+    },
+    {
+      "call": "get_person_posts",
+      "kind": "locator.derive",
+      "locator": "show_more.filtered",
+      "operation": "filter:^Show (more|all)\\b/re.IGNORECASE|re.UNICODE",
+      "parent": "show_more"
+    },
+    {
+      "call": "get_person_posts",
+      "kind": "locator.count",
+      "locator": "show_more.filtered"
+    },
+    {
+      "call": "get_person_posts",
+      "kind": "evaluate",
+      "operation": "deep_scroll_state",
+      "program_digest": "d9f476592c1f"
+    },
+    {
+      "arg": {
+        "selectors": [
+          "main"
+        ]
+      },
+      "call": "get_person_posts",
+      "kind": "evaluate",
+      "operation": "root_content",
+      "program_digest": "e6b2be4ebddd"
+    },
+    {
+      "call": "get_person_posts",
+      "callback_id": "callback-3",
+      "event": "response",
+      "kind": "listener.remove"
+    }
+  ],
+  "result": {
+    "pagination": {
+      "newest_date": null,
+      "oldest_date": null,
+      "posts_found": 0,
+      "reason": "complete",
+      "scrolls_done": 3
+    },
+    "section_names": [
+      "posts"
+    ],
+    "sections": {
+      "posts": "Result content"
+    },
+    "url": "https://www.linkedin.com/in/ada-lovelace/recent-activity/all/"
+  },
+  "scenario": "get_person_posts__baseline",
+  "schema_version": 1
+}
