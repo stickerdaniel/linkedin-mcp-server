@@ -20,7 +20,11 @@ from linkedin_mcp_server.linkedin.contracts import (
 from linkedin_mcp_server.linkedin.conversations import ConversationReader
 from linkedin_mcp_server.linkedin.feed import FeedReader
 from linkedin_mcp_server.linkedin.job_pages import JobPageReader
-from linkedin_mcp_server.linkedin.job_policy import EasyApplyAnswer, JobsTrackerStage
+from linkedin_mcp_server.linkedin.job_policy import (
+    ActiveTrackerStage,
+    EasyApplyAnswer,
+    JobsTrackerStage,
+)
 from linkedin_mcp_server.linkedin.jobs import JobReader
 from linkedin_mcp_server.linkedin.message_sender import MessageSender
 from linkedin_mcp_server.linkedin.navigation import PageNavigator
@@ -237,6 +241,15 @@ class LinkedInExtractor:
     ) -> dict[str, Any]:
         """Move a job from one job-tracker tab to the archived one."""
         return await self._jobs.archive_job(job_id, stage)
+
+    async def set_job_stage(
+        self,
+        job_id: str,
+        stage: ActiveTrackerStage,
+        from_stage: JobsTrackerStage = "saved",
+    ) -> dict[str, Any]:
+        """Move a job from one job-tracker tab to another."""
+        return await self._jobs.set_job_stage(job_id, stage, from_stage)
 
     async def dismiss_job(self, job_id: str) -> dict[str, Any]:
         """Dismiss a job from job search through its result card."""
