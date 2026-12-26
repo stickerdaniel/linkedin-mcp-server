@@ -6,8 +6,10 @@ action against a synthetic tracker tab in headless chromium, with the
 navigation stubbed. The markup carries the structure measured on 2026-09-21:
 every card holds its job's link and two overflow buttons with `aria-label` and
 `aria-expanded`, one of them in a collapsed layout with no size, and the menu
-is a `[role="menu"]` of `[role="button"]` items. None of LinkedIn's classes, so
-it is a claim about which signals are read, not about LinkedIn's layout.
+is a `[role="menu"]` of `[role="button"]` items. The Change stage dialog, whose
+radios are covered by their labels, is as measured on 2026-12-26. None of
+LinkedIn's classes, so it is a claim about which signals are read, not about
+LinkedIn's layout.
 
 Skipped automatically when chromium is not installed; run locally after
 ``uv run patchright install chromium --no-shell``.
@@ -26,6 +28,7 @@ from linkedin_mcp_server.core.exceptions import LinkedInOperationError
 from linkedin_mcp_server.linkedin import job_pages
 from linkedin_mcp_server.linkedin.content import PageContentReader
 from linkedin_mcp_server.linkedin.job_pages import JobPageReader
+from linkedin_mcp_server.linkedin.job_policy import JobsTrackerStage
 from linkedin_mcp_server.linkedin.navigation import PageNavigator
 from linkedin_mcp_server.linkedin.session import PageSession
 from linkedin_mcp_server.linkedin.text import JOB_TRACKER_EN_US
@@ -70,6 +73,44 @@ for (const button of document.querySelectorAll('main button[aria-expanded]')) {
 };
 wire();
 """
+
+# Opens the Change stage dialog, whose radios a click reaches only through the
+# label on top of them, and records the stage Update sends.
+STAGE_SCRIPT = """
+const offer = (stages) => document.addEventListener('click', (event) => {
+    if (event.target.innerText !== 'Change stage') return;
+    const dialog = document.createElement('div');
+    dialog.setAttribute('role', 'dialog');
+    dialog.innerHTML = stages.map((stage, index) =>
+        '<p>' + stage + '</p><div style="position:relative;width:20px;height:20px">'
+        + '<input type="radio" id="r' + index + '" aria-label="' + stage + '">'
+        + '<label for="r' + index + '" style="position:absolute;inset:0"></label></div>'
+    ).join('') + '<button>Cancel</button><button>Update</button>';
+    dialog.addEventListener('change', (change) => {
+        for (const radio of dialog.querySelectorAll('input')) {
+            radio.checked = radio === change.target;
+        }
+    });
+    dialog.lastChild.addEventListener('click', () => {
+        document.body.dataset.sent =
+            dialog.querySelector('input:checked')?.ariaLabel || 'nothing';
+        dialog.remove();
+        document.querySelector('[data-moving]').remove();
+    });
+    document.body.appendChild(dialog);
+});
+"""
+
+
+def stage_tracker(*stages: str) -> str:
+    """A saved tab of two jobs, whose Change stage offers ``stages``."""
+    moving = card("111").replace("<li ", "<li data-moving ")
+    script = "document.body.setAttribute('data-refuse', '');" + MENU_SCRIPT
+    return tracker(
+        moving,
+        card("222"),
+        script=f"{script}{STAGE_SCRIPT}offer({json.dumps(stages)});",
+    )
 
 
 def card(
@@ -158,14 +199,21 @@ def _short_waits(monkeypatch):
     monkeypatch.setattr(job_pages, "_TRACKER_REMOVAL_TIMEOUT", 1.0)
 
 
-async def act(page, html: str, job_id: str, item: str = UNSAVE) -> str:
+async def act(
+    page,
+    html: str,
+    job_id: str,
+    item: str = UNSAVE,
+    into: JobsTrackerStage | None = None,
+) -> str:
     """Serve ``html`` as the saved tab and act on it the way the workflow does."""
     await page.goto(SAVED_URL)
     await page.set_content(html)
     session = PageSession(page)
     reader = JobPageReader(session, PageNavigator(session), PageContentReader(session))
     with patch.object(reader._navigator, "_navigate_to_page", new_callable=AsyncMock):
-        return (await reader.act_on_tracker_card("saved", job_id, item)).outcome
+        action = await reader.act_on_tracker_card("saved", job_id, item, into=into)
+    return action.outcome
 
 
 async def chosen(page) -> list[list[str]]:
@@ -178,6 +226,37 @@ async def test_the_item_is_chosen_from_the_jobs_own_menu(dom_page):
     assert await act(dom_page, html, "222") == "removed"
     assert await chosen(dom_page) == [["222", UNSAVE]]
     assert await dom_page.locator("[data-card]").count() == 2
+
+
+@pytest.mark.parametrize(
+    ("into", "label"),
+    [
+        ("in_progress", "In Progress"),
+        ("applied", "Applied"),
+        ("interview", "Interview"),
+    ],
+)
+async def test_the_stage_asked_for_is_the_one_sent(dom_page, into, label):
+    html = stage_tracker("In Progress", "Applied", "Interview")
+
+    assert await act(dom_page, html, "111", "Change stage", into) == "removed"
+    assert await dom_page.evaluate("document.body.dataset.sent") == label
+
+
+async def test_a_stage_the_dialog_does_not_offer_sends_nothing(dom_page):
+    html = stage_tracker("Applied", "Interview")
+
+    assert await act(dom_page, html, "111", "Change stage", "saved") == "no_stage"
+    assert await dom_page.evaluate("document.body.dataset.sent") is None
+
+
+async def test_a_choice_the_dialog_does_not_take_sends_nothing(dom_page):
+    html = stage_tracker("Applied", "Interview").replace(
+        "radio.checked = radio === change.target;", "radio.checked = false;"
+    )
+
+    assert await act(dom_page, html, "111", "Change stage", "applied") == "no_stage"
+    assert await dom_page.evaluate("document.body.dataset.sent") is None
 
 
 async def test_a_menu_without_the_item_chooses_nothing(dom_page):
