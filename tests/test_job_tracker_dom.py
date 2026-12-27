@@ -74,6 +74,20 @@ for (const button of document.querySelectorAll('main button[aria-expanded]')) {
 wire();
 """
 
+# Swallows the first click on the page, as a button does before its handler.
+IGNORE_FIRST_CLICK = """
+document.addEventListener(
+    'click', (event) => event.stopPropagation(), {capture: true, once: true});
+"""
+
+# Counts the clicks on a button that turns expanded and never shows its menu.
+OPEN_WITHOUT_A_MENU = """
+document.addEventListener('click', (event) => {
+    event.target.setAttribute('aria-expanded', 'true');
+    document.body.dataset.clicks = Number(document.body.dataset.clicks || 0) + 1;
+});
+"""
+
 # Opens the Change stage dialog, whose radios a click reaches only through the
 # label on top of them, and records the stage Update sends.
 STAGE_SCRIPT = """
@@ -196,6 +210,7 @@ async def dom_page():
 def _short_waits(monkeypatch):
     monkeypatch.setattr(job_pages, "_TRACKER_READY_TIMEOUT", 1.0)
     monkeypatch.setattr(job_pages, "_TRACKER_MENU_TIMEOUT", 1.0)
+    monkeypatch.setattr(job_pages, "_TRACKER_MENU_RETRY", 0.3)
     monkeypatch.setattr(job_pages, "_TRACKER_REMOVAL_TIMEOUT", 1.0)
 
 
@@ -257,6 +272,22 @@ async def test_a_choice_the_dialog_does_not_take_sends_nothing(dom_page):
 
     assert await act(dom_page, html, "111", "Change stage", "applied") == "no_stage"
     assert await dom_page.evaluate("document.body.dataset.sent") is None
+
+
+async def test_a_menu_that_ignores_the_first_click_is_opened_by_another(dom_page):
+    """LinkedIn renders the button before it answers to it."""
+    html = tracker(card("111"), card("222"), script=IGNORE_FIRST_CLICK + MENU_SCRIPT)
+
+    assert await act(dom_page, html, "222") == "removed"
+    assert await chosen(dom_page) == [["222", UNSAVE]]
+
+
+async def test_a_button_that_says_it_is_open_is_not_clicked_again(dom_page):
+    """A second click would close a menu that is still rendering."""
+    html = tracker(card("111"), script=OPEN_WITHOUT_A_MENU)
+
+    assert await act(dom_page, html, "111") == "no_menu"
+    assert await dom_page.evaluate("document.body.dataset.clicks") == "1"
 
 
 async def test_a_menu_without_the_item_chooses_nothing(dom_page):

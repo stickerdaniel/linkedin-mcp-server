@@ -1214,6 +1214,8 @@ _TRACKER_UPDATE_MARK = "data-mcp-tracker-update"
 # clicked.
 _TRACKER_READY_TIMEOUT = 10.0
 _TRACKER_MENU_TIMEOUT = 5.0
+# How long a clicked menu button may stay collapsed before it is clicked again.
+_TRACKER_MENU_RETRY = 1.0
 _TRACKER_REMOVAL_TIMEOUT = 10.0
 _TRACKER_POLL = 0.25
 # How many pages of a tab one call walks. The tracker holds an account's whole
@@ -3591,16 +3593,7 @@ class JobPageReader:
             return TrackerCardAction("no_menu", pages_read)
 
         page = self._session.page
-        await page.locator(f"main button[{_TRACKER_MENU_MARK}]").click(timeout=5000)
-        deadline = self._session.monotonic() + _TRACKER_MENU_TIMEOUT
-        menu: dict[str, int] = {"menus": 0, "items": 0}
-        while self._session.monotonic() < deadline:
-            menu = await page.evaluate(
-                TRACKER_MENU_ITEM_JS, {"label": item, "mark": _TRACKER_ITEM_MARK}
-            )
-            if menu["items"] == 1:
-                break
-            await self._session.delay(_TRACKER_POLL)
+        menu = await self._open_tracker_menu(job_id, item, text)
         if menu["items"] != 1:
             await page.keyboard.press("Escape")
             return TrackerCardAction(
@@ -3617,6 +3610,41 @@ class JobPageReader:
             if not (await self._find_tracker_card(job_id, text))["listed"]:
                 return TrackerCardAction("removed", pages_read)
         return TrackerCardAction("not_removed", pages_read)
+
+    async def _open_tracker_menu(
+        self, job_id: str, item: str, text: JobTrackerTextTable
+    ) -> dict[str, int]:
+        """Open ``job_id``'s marked overflow menu and mark ``item`` in it.
+
+        The tracker renders the button before it answers to it, and a click
+        that comes too early is lost: measured on 2026-12-26 on two of four
+        loads, once two seconds after the cards had rendered. So the button is
+        clicked again while it still says it is collapsed. One that says it is
+        expanded is left alone, since another click would close its menu.
+        """
+        page = self._session.page
+        button = page.locator(f"main button[{_TRACKER_MENU_MARK}]")
+        await button.click(timeout=5000)
+        deadline = self._session.monotonic() + _TRACKER_MENU_TIMEOUT
+        retry_at = self._session.monotonic() + _TRACKER_MENU_RETRY
+        menu: dict[str, int] = {"menus": 0, "items": 0}
+        while self._session.monotonic() < deadline:
+            menu = await page.evaluate(
+                TRACKER_MENU_ITEM_JS, {"label": item, "mark": _TRACKER_ITEM_MARK}
+            )
+            if menu["items"] == 1:
+                break
+            if not menu["menus"] and self._session.monotonic() >= retry_at:
+                found = await self._find_tracker_card(job_id, text)
+                if (
+                    found["menus"] == 1
+                    and await button.get_attribute("aria-expanded", timeout=5000)
+                    == "false"
+                ):
+                    await button.click(timeout=5000)
+                retry_at = self._session.monotonic() + _TRACKER_MENU_RETRY
+            await self._session.delay(_TRACKER_POLL)
+        return menu
 
     async def _choose_tracker_stage(
         self, stage: JobsTrackerStage, text: JobTrackerTextTable
