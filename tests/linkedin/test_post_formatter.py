@@ -31,3 +31,23 @@ def test_build_raw_post_keeps_literal_dashes_and_exact_length() -> None:
     assert res.character_count == LINKEDIN_POST_MAX_CHARS
     assert res.formatted_text.startswith("---\n")
     assert to_unicode_bold("a") not in res.formatted_text
+
+
+def test_bold_link_and_bold_bare_url_preserve_destination() -> None:
+    bold_link = format_linkedin_post("**[docs](https://example.com)**")
+    assert "\x00" not in bold_link.formatted_text
+    assert "\ue000" not in bold_link.formatted_text
+    assert (
+        f"{to_unicode_bold('docs')} (https://example.com)" == bold_link.formatted_text
+    )
+
+    bold_url_plain = format_linkedin_post("**See https://example.com**", style="plain")
+    assert bold_url_plain.formatted_text == "See https://example.com"
+
+    bold_url_unicode = format_linkedin_post(
+        "**See https://example.com**", style="unicode"
+    )
+    assert (
+        bold_url_unicode.formatted_text
+        == f"{to_unicode_bold('See')} https://example.com"
+    )

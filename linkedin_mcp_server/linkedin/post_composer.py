@@ -14,7 +14,7 @@ from pathlib import Path
 import time
 from typing import Any
 
-from patchright.async_api import TimeoutError as PlaywrightTimeoutError
+from patchright.async_api import Page, TimeoutError as PlaywrightTimeoutError
 
 from linkedin_mcp_server.core.exceptions import LinkedInOperationError
 from linkedin_mcp_server.linkedin.navigation import PageNavigator
@@ -73,6 +73,8 @@ _FIND_START_POST_BUTTON_JS = r"""() => {
     return {status: 'clicked'};
 }"""
 
+# The composer is a contenteditable [role="textbox"] inside [role="dialog"];
+# URL navigation and innerText cannot focus or insert text into the editor.
 _WRITE_POST_EDITOR_JS = r"""(arg) => {
     const visible = el => {
         if (!el) return false;
@@ -162,6 +164,8 @@ _SUBMIT_POST_JS = r"""() => {
     return {status: 'clicked'};
 }"""
 
+# Dialog open/close and [role="alert"] error state live only in [role="dialog"],
+# because LinkedIn keeps /feed/ as the URL while the composer modal is open.
 _CHECK_DIALOG_STATE_JS = r"""() => {
     const visible = el => {
         if (!el) return false;
@@ -181,6 +185,8 @@ _CHECK_DIALOG_STATE_JS = r"""() => {
     return {open: true, alert: alertText || null};
 }"""
 
+# File inputs carry no visible text and are hidden inside [role="dialog"], so
+# matching accept attributes requires inspecting input[type="file"] in the DOM.
 _FIND_MATCHING_FILE_INPUT_JS = r"""(kind) => {
     const visible = el => {
         if (!el) return false;
@@ -242,6 +248,8 @@ _TOOLBAR_BUTTON_COUNT_JS = r"""() => {
     return Math.max(0, buttons.length - 1);
 }"""
 
+# Media/document toolbar buttons are icon-only controls inside [role="dialog"]
+# with locale-dependent labels and no href, so they are probed structurally.
 _CLICK_TOOLBAR_BUTTON_JS = r"""(index) => {
     const visible = el => {
         if (!el) return false;
@@ -360,7 +368,7 @@ class PostComposer:
         self._navigator = navigator
 
     @property
-    def _page(self):
+    def _page(self) -> Page:
         return self._session.page
 
     async def _wait_for_composer_dialog(self) -> bool:

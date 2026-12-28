@@ -730,6 +730,12 @@ def semantic_program_id(program: str) -> str:
         ("lines.includes(heading)", "job_description_ready"),
         ("premium/", "premium_dialog_text"),
         ('main a[href*="/in/"]', "sidebar_expanded_profiles"),
+        ("btn.offsetWidth >= 150", "post_start_button_click"),
+        ("document.execCommand('insertText', false, arg.text)", "post_editor_write"),
+        (
+            'const composer = dialogs.find(d => d.querySelector(\'[role="textbox"][contenteditable="true"]\'));',
+            "post_dialog_state",
+        ),
     )
     for marker, operation in checks:
         if marker in compact:

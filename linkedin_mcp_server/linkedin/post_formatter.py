@@ -143,14 +143,32 @@ def to_unicode_strikethrough(text: str) -> str:
     return "".join(ch if ch.isspace() else f"{ch}{_COMBINING_STROKE}" for ch in text)
 
 
+_PH_RE = re.compile(r"\uE000\d+\uE001")
+
+
+def _transform_outside_placeholders(text: str, fn) -> str:
+    """Apply *fn* only to substrings outside stashed placeholder tokens."""
+    parts: list[str] = []
+    last = 0
+    for match in _PH_RE.finditer(text):
+        if match.start() > last:
+            parts.append(fn(text[last : match.start()]))
+        parts.append(match.group(0))
+        last = match.end()
+    if last < len(text):
+        parts.append(fn(text[last:]))
+    return "".join(parts)
+
+
 def _format_inline(text: str, *, style: PostFormatStyle) -> str:
     """Convert inline Markdown spans (links, code, bold, italic, strike)."""
     # Preserve inline code spans and URLs first so underscores/asterisks inside
-    # them are never rewritten by emphasis substitutions.
+    # them are never rewritten by emphasis substitutions, and protect the
+    # placeholders themselves from being altered by bold/italic/strike rules.
     placeholders: list[str] = []
 
     def _stash(value: str) -> str:
-        token = f"\x00PH{len(placeholders)}\x00"
+        token = f"\ue000{len(placeholders)}\ue001"
         placeholders.append(value)
         return token
 
@@ -169,20 +187,40 @@ def _format_inline(text: str, *, style: PostFormatStyle) -> str:
             return stashed_url
         return f"{label} ({stashed_url})"
 
+    def _stash_bare_url(match: re.Match[str]) -> str:
+        raw = match.group(0)
+        stripped = raw.rstrip("*_~")
+        trailing = raw[len(stripped) :]
+        return _stash(stripped) + trailing
+
     text = _LINK_RE.sub(_replace_link, text)
-    text = re.sub(r"https?://\S+", lambda m: _stash(m.group(0)), text)
+    text = re.sub(r"https?://\S+", _stash_bare_url, text)
 
     if style == "unicode":
         text = _BOLD_ITALIC_RE.sub(
-            lambda m: to_unicode_bold_italic(m.group(1) or m.group(2) or ""), text
+            lambda m: _transform_outside_placeholders(
+                m.group(1) or m.group(2) or "", to_unicode_bold_italic
+            ),
+            text,
         )
         text = _BOLD_RE.sub(
-            lambda m: to_unicode_bold(m.group(1) or m.group(2) or ""), text
+            lambda m: _transform_outside_placeholders(
+                m.group(1) or m.group(2) or "", to_unicode_bold
+            ),
+            text,
         )
         text = _ITALIC_RE.sub(
-            lambda m: to_unicode_italic(m.group(1) or m.group(2) or ""), text
+            lambda m: _transform_outside_placeholders(
+                m.group(1) or m.group(2) or "", to_unicode_italic
+            ),
+            text,
         )
-        text = _STRIKE_RE.sub(lambda m: to_unicode_strikethrough(m.group(1)), text)
+        text = _STRIKE_RE.sub(
+            lambda m: _transform_outside_placeholders(
+                m.group(1), to_unicode_strikethrough
+            ),
+            text,
+        )
     else:
         text = _BOLD_ITALIC_RE.sub(lambda m: m.group(1) or m.group(2) or "", text)
         text = _BOLD_RE.sub(lambda m: m.group(1) or m.group(2) or "", text)
@@ -190,7 +228,7 @@ def _format_inline(text: str, *, style: PostFormatStyle) -> str:
         text = _STRIKE_RE.sub(lambda m: m.group(1), text)
 
     for idx, rendered in enumerate(placeholders):
-        text = text.replace(f"\x00PH{idx}\x00", rendered)
+        text = text.replace(f"\ue000{idx}\ue001", rendered)
 
     return text
 
