@@ -70,6 +70,7 @@ TOOL_DELEGATES = {
     "search_jobs": "search_jobs",
     "search_people": "search_people",
     "search_posts": "search_posts",
+    "create_post": "create_post",
     "submit_easy_apply": "submit_easy_apply",
     "send_message": "send_message",
     "reply_to_conversation": "reply_to_conversation",
@@ -110,6 +111,7 @@ async def test_constructor_export_and_dependency_use_the_same_facade(monkeypatch
         "_jobs",
         "_message_sender",
         "_person",
+        "_post_composer",
         "_posts",
     }
     assert set(vars(extractor)) == expected_state
@@ -133,11 +135,11 @@ async def test_registered_tools_match_extractor_delegates():
     tools = await create_mcp_server().list_tools()
     tool_names = {tool.name for tool in tools}
 
-    # The two session tools read no LinkedIn page, so neither has a delegate.
-    session_tools = {"close_session", "get_session_status"}
-    assert tool_names == {*TOOL_DELEGATES, *session_tools}
+    # Session and pure-formatting tools read no LinkedIn page, so none has a delegate.
+    non_page_tools = {"close_session", "format_post", "get_session_status"}
+    assert tool_names == {*TOOL_DELEGATES, *non_page_tools}
     assert set(TOOL_DELEGATES.values()) == TOOL_FACADE_METHODS
-    assert not session_tools & set(TOOL_DELEGATES)
+    assert not non_page_tools & set(TOOL_DELEGATES)
 
 
 async def test_company_posts_delegate_matches_registered_tool_consumer():

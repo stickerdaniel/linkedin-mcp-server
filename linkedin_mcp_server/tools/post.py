@@ -241,6 +241,7 @@ def register_post_tools(
             LINKEDIN_POST_MAX_CHARS,
             BulletStyle,
             PostFormatStyle,
+            build_raw_post,
             format_linkedin_post,
             validate_media_paths,
         )
@@ -255,17 +256,7 @@ def register_post_tools(
                     bullet_style=cast(BulletStyle, bullet_style),
                 )
             else:
-                normalized = content.replace("\r\n", "\n").replace("\r", "\n").strip()
-                if not normalized:
-                    raise ValueError(
-                        "Post content must contain non-whitespace characters."
-                    )
-                checked = format_linkedin_post(normalized, style="plain")
-                if len(normalized) > LINKEDIN_POST_MAX_CHARS:
-                    raise ValueError(
-                        f"Post is {len(normalized)} characters, exceeding LinkedIn's "
-                        f"{LINKEDIN_POST_MAX_CHARS}-character limit."
-                    )
+                checked = build_raw_post(content)
             if not checked.within_limit:
                 raise ValueError(
                     f"Post is {checked.character_count} characters, exceeding LinkedIn's "

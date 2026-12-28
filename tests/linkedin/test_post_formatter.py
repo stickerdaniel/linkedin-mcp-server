@@ -1,0 +1,33 @@
+"""Workflow tests for linkedin_mcp_server.linkedin.post_formatter."""
+
+from __future__ import annotations
+
+from linkedin_mcp_server.linkedin.post_formatter import (
+    LINKEDIN_POST_MAX_CHARS,
+    build_raw_post,
+    format_linkedin_post,
+    to_unicode_bold,
+)
+
+
+def test_link_urls_with_underscores_are_not_mangled() -> None:
+    raw = "Check [docs](https://example.com/a__b__c) and https://example.com/x_y_z."
+    unicode_res = format_linkedin_post(raw, style="unicode")
+    plain_res = format_linkedin_post(raw, style="plain")
+
+    assert "docs (https://example.com/a__b__c)" in unicode_res.formatted_text
+    assert "https://example.com/x_y_z." in unicode_res.formatted_text
+    assert "docs (https://example.com/a__b__c)" in plain_res.formatted_text
+    assert "https://example.com/x_y_z." in plain_res.formatted_text
+
+
+def test_build_raw_post_keeps_literal_dashes_and_exact_length() -> None:
+    # A 3-char '---' stays 3 chars (not expanded to a 10-char rule).
+    raw = "---\n" + ("a" * (LINKEDIN_POST_MAX_CHARS - 4))
+    assert len(raw) == LINKEDIN_POST_MAX_CHARS
+
+    res = build_raw_post(raw)
+    assert res.within_limit is True
+    assert res.character_count == LINKEDIN_POST_MAX_CHARS
+    assert res.formatted_text.startswith("---\n")
+    assert to_unicode_bold("a") not in res.formatted_text

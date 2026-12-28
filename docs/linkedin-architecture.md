@@ -36,7 +36,7 @@ a page-owning collaborator.
 | `navigation` | `PageNavigator`, `WaitUntil` | `page-owning` |
 | `person` | `PersonReader` | `page-owning` |
 | `post_composer` | `PostComposer` | `browser-free` |
-| `post_formatter` | `BulletStyle`, `DOCUMENT_EXTENSIONS`, `FormattedPost`, `IMAGE_EXTENSIONS`, `LINKEDIN_MAX_IMAGES_PER_POST`, `LINKEDIN_POST_MAX_CHARS`, `LINKEDIN_RECOMMENDED_MAX_HASHTAGS`, `LINKEDIN_SEE_MORE_CHARS`, `LINKEDIN_SEE_MORE_LINES`, `MediaKind`, `PostFormatStyle`, `VIDEO_EXTENSIONS`, `format_linkedin_post()`, `to_unicode_bold()`, `to_unicode_bold_italic()`, `to_unicode_italic()`, `to_unicode_monospace()`, `to_unicode_strikethrough()`, `validate_media_paths()` | `browser-free` |
+| `post_formatter` | `BulletStyle`, `DOCUMENT_EXTENSIONS`, `FormattedPost`, `IMAGE_EXTENSIONS`, `LINKEDIN_MAX_IMAGES_PER_POST`, `LINKEDIN_POST_MAX_CHARS`, `LINKEDIN_RECOMMENDED_MAX_HASHTAGS`, `LINKEDIN_SEE_MORE_CHARS`, `LINKEDIN_SEE_MORE_LINES`, `MediaKind`, `PostFormatStyle`, `VIDEO_EXTENSIONS`, `build_raw_post()`, `format_linkedin_post()`, `to_unicode_bold()`, `to_unicode_bold_italic()`, `to_unicode_italic()`, `to_unicode_monospace()`, `to_unicode_strikethrough()`, `validate_media_paths()` | `browser-free` |
 | `posts` | `PostSearch` | `page-owning` |
 | `profile_page` | `MessageTarget`, `MessageTargetResolution`, `ProfilePageReader`, `ReadMessageTarget` | `browser-free` |
 | `search_urls` | `CONTENT_DATE_POSTED_MAP`, `CONTENT_SORT_BY_MAP`, `CONTENT_TYPE_MAP`, `EXPERIENCE_LEVEL_MAP`, `JOB_DATE_POSTED_MAP`, `JOB_TYPE_MAP`, `NETWORK_TOKENS`, `SORT_BY_MAP`, `WORK_TYPE_MAP`, `build_company_search_url()`, `build_content_search_url()`, `build_job_search_url()`, `build_people_search_url()` | `browser-free` |

@@ -23,6 +23,7 @@ from linkedin_mcp_server.linkedin.post_formatter import (
     BulletStyle,
     MediaKind,
     PostFormatStyle,
+    build_raw_post,
     format_linkedin_post,
     validate_media_paths,
 )
@@ -289,6 +290,17 @@ _SETTLE_MEDIA_SUBSTEP_JS = r"""(docTitle) => {
         return tb && visible(tb);
     });
     if (composer) {
+        const alertEl = composer.querySelector('[role="alert"]');
+        if (alertEl && visible(alertEl) && (alertEl.innerText || '').trim()) {
+            return {state: 'alert', alert: (alertEl.innerText || '').trim()};
+        }
+        const progressEl = composer.querySelector('[role="progressbar"]');
+        if (progressEl && visible(progressEl)) {
+            return {state: 'uploading'};
+        }
+        const hasAttachmentPreview = Array.from(
+            composer.querySelectorAll('img, video, iframe, embed, object')
+        ).some(visible);
         const buttons = Array.from(composer.querySelectorAll('button')).filter(btn => {
             if (!visible(btn)) return false;
             if (btn.hasAttribute('aria-haspopup') || btn.hasAttribute('aria-expanded')) return false;
@@ -296,6 +308,7 @@ _SETTLE_MEDIA_SUBSTEP_JS = r"""(docTitle) => {
         });
         const submit = buttons.length ? buttons[buttons.length - 1] : null;
         const submitReady = !!(
+            hasAttachmentPreview &&
             submit &&
             !submit.disabled &&
             (submit.getAttribute('aria-disabled') || '').toLowerCase() !== 'true'
@@ -306,6 +319,10 @@ _SETTLE_MEDIA_SUBSTEP_JS = r"""(docTitle) => {
     // A media/document sub-step dialog is active: optionally fill document title
     // and click the last enabled action button (Next / Done).
     const activeDialog = dialogs[dialogs.length - 1];
+    const subAlert = activeDialog.querySelector('[role="alert"]');
+    if (subAlert && visible(subAlert) && (subAlert.innerText || '').trim()) {
+        return {state: 'alert', alert: (subAlert.innerText || '').trim()};
+    }
     if (docTitle) {
         const textInputs = Array.from(
             activeDialog.querySelectorAll('input[type="text"], input:not([type])')
@@ -443,8 +460,12 @@ class PostComposer:
         deadline = time.monotonic() + _MEDIA_UPLOAD_TIMEOUT_MS / 1_000
         while time.monotonic() < deadline:
             res = await self._page.evaluate(_SETTLE_MEDIA_SUBSTEP_JS, document_title)
-            if isinstance(res, dict) and res.get("state") == "composer_ready":
-                if res.get("submitReady"):
+            if isinstance(res, dict):
+                if res.get("state") == "alert":
+                    raise LinkedInOperationError(
+                        f"LinkedIn rejected {media_kind} attachment: {res.get('alert')}"
+                    )
+                if res.get("state") == "composer_ready" and res.get("submitReady"):
                     return True
             await asyncio.sleep(0.25)
         return False
@@ -475,21 +496,7 @@ class PostComposer:
                 content, style=style, bullet_style=bullet_style
             )
         else:
-            normalized = content.replace("\r\n", "\n").replace("\r", "\n").strip()
-            if not normalized:
-                raise ValueError("Post content must contain non-whitespace characters.")
-            formatted = format_linkedin_post(normalized, style="plain")
-            # Keep caller's exact raw text when format_markdown=False
-            formatted = type(formatted)(
-                formatted_text=normalized,
-                character_count=len(normalized),
-                remaining_characters=LINKEDIN_POST_MAX_CHARS - len(normalized),
-                within_limit=len(normalized) <= LINKEDIN_POST_MAX_CHARS,
-                line_count=len(normalized.splitlines()),
-                see_more_preview=formatted.see_more_preview,
-                hashtags=formatted.hashtags,
-                warnings=formatted.warnings,
-            )
+            formatted = build_raw_post(content)
 
         if not formatted.within_limit:
             raise ValueError(
@@ -562,6 +569,15 @@ class PostComposer:
                 "status": "preview",
                 "posted": False,
                 "retry_safe": True,
+            }
+
+        if attachments and not attachments_verified:
+            return {
+                **base_result,
+                "status": "attachment_failed",
+                "posted": False,
+                "retry_safe": True,
+                "error": "Requested attachment did not finish uploading or rendering in the composer; post was not submitted.",
             }
 
         submit_res = await self._page.evaluate(_SUBMIT_POST_JS)

@@ -145,26 +145,32 @@ def to_unicode_strikethrough(text: str) -> str:
 
 def _format_inline(text: str, *, style: PostFormatStyle) -> str:
     """Convert inline Markdown spans (links, code, bold, italic, strike)."""
-    # Preserve inline code spans first so asterisks/underscores inside code are untouched.
-    code_placeholders: list[str] = []
+    # Preserve inline code spans and URLs first so underscores/asterisks inside
+    # them are never rewritten by emphasis substitutions.
+    placeholders: list[str] = []
+
+    def _stash(value: str) -> str:
+        token = f"\x00PH{len(placeholders)}\x00"
+        placeholders.append(value)
+        return token
 
     def _stash_code(match: re.Match[str]) -> str:
         inner = match.group(1)
         rendered = to_unicode_monospace(inner) if style == "unicode" else inner
-        token = f"\x00CODE{len(code_placeholders)}\x00"
-        code_placeholders.append(rendered)
-        return token
+        return _stash(rendered)
 
     text = _INLINE_CODE_RE.sub(_stash_code, text)
 
-    # Convert [label](url) -> "label (url)" or just "url" when label matches url.
+    # Convert [label](url) -> "label (url)" or just "url", stashing the URL.
     def _replace_link(match: re.Match[str]) -> str:
         label, url = match.group(1).strip(), match.group(2).strip()
+        stashed_url = _stash(url)
         if not label or label == url:
-            return url
-        return f"{label} ({url})"
+            return stashed_url
+        return f"{label} ({stashed_url})"
 
     text = _LINK_RE.sub(_replace_link, text)
+    text = re.sub(r"https?://\S+", lambda m: _stash(m.group(0)), text)
 
     if style == "unicode":
         text = _BOLD_ITALIC_RE.sub(
@@ -183,8 +189,8 @@ def _format_inline(text: str, *, style: PostFormatStyle) -> str:
         text = _ITALIC_RE.sub(lambda m: m.group(1) or m.group(2) or "", text)
         text = _STRIKE_RE.sub(lambda m: m.group(1), text)
 
-    for idx, rendered in enumerate(code_placeholders):
-        text = text.replace(f"\x00CODE{idx}\x00", rendered)
+    for idx, rendered in enumerate(placeholders):
+        text = text.replace(f"\x00PH{idx}\x00", rendered)
 
     return text
 
@@ -360,6 +366,41 @@ def format_linkedin_post(
         within_limit=within_limit,
         line_count=len(formatted_text.splitlines()),
         see_more_preview=_compute_see_more_preview(formatted_text),
+        hashtags=hashtags,
+        warnings=warnings,
+    )
+
+
+def build_raw_post(content: str) -> FormattedPost:
+    """Normalize line endings and compute metrics without Markdown conversion."""
+    normalized = content.replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not normalized:
+        raise ValueError("Post content must contain non-whitespace characters.")
+
+    char_count = len(normalized)
+    remaining = LINKEDIN_POST_MAX_CHARS - char_count
+    within_limit = char_count <= LINKEDIN_POST_MAX_CHARS
+    hashtags = list(dict.fromkeys(f"#{m}" for m in _HASHTAG_RE.findall(normalized)))
+
+    warnings: list[str] = []
+    if not within_limit:
+        warnings.append(
+            f"Post is {char_count} characters, exceeding LinkedIn's "
+            f"{LINKEDIN_POST_MAX_CHARS}-character limit by {-remaining} characters."
+        )
+    if len(hashtags) > LINKEDIN_RECOMMENDED_MAX_HASHTAGS:
+        warnings.append(
+            f"Post contains {len(hashtags)} hashtags; LinkedIn recommends at most "
+            f"{LINKEDIN_RECOMMENDED_MAX_HASHTAGS} for reach."
+        )
+
+    return FormattedPost(
+        formatted_text=normalized,
+        character_count=char_count,
+        remaining_characters=remaining,
+        within_limit=within_limit,
+        line_count=len(normalized.splitlines()),
+        see_more_preview=_compute_see_more_preview(normalized),
         hashtags=hashtags,
         warnings=warnings,
     )

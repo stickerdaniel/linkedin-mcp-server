@@ -28,6 +28,10 @@
         "coroutine": true,
         "signature": "(self, username: 'str', *, note: 'str | None' = None) -> 'dict[str, Any]'"
       },
+      "create_post": {
+        "coroutine": true,
+        "signature": "(self, content: 'str', *, confirm_post: 'bool' = False, format_markdown: 'bool' = True, style: 'PostFormatStyle' = 'unicode', bullet_style: 'BulletStyle' = 'bullet', media_paths: 'list[str] | None' = None, document_title: 'str | None' = None) -> 'dict[str, Any]'"
+      },
       "dismiss_job": {
         "coroutine": true,
         "signature": "(self, job_id: 'str') -> 'dict[str, Any]'"
@@ -133,6 +137,7 @@
       "archive_conversation",
       "archive_job",
       "connect_with_person",
+      "create_post",
       "dismiss_job",
       "extract_feed",
       "extract_page",
@@ -249,6 +254,72 @@
           "type": "object"
         }
       },
+      "create_post": {
+        "input": {
+          "additionalProperties": false,
+          "properties": {
+            "bullet_style": {
+              "default": "bullet",
+              "description": "List marker when ``format_markdown`` is True: ``\"bullet\"``,\n``\"arrow\"``, ``\"square\"``, ``\"check\"``, or ``\"dash\"``.",
+              "type": "string"
+            },
+            "confirm_post": {
+              "default": false,
+              "description": "Must be True to actually publish the post. Defaults to False (preview).",
+              "type": "boolean"
+            },
+            "content": {
+              "description": "Post text (Markdown or plain text).",
+              "type": "string"
+            },
+            "document_title": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Optional title shown on LinkedIn when attaching a\nPDF/document."
+            },
+            "format_markdown": {
+              "default": true,
+              "description": "When True (default), converts Markdown to LinkedIn-ready\nformatting before inserting into the composer.",
+              "type": "boolean"
+            },
+            "media_paths": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Optional list of local file paths for images, a video,\nor a PDF/document to attach to the post."
+            },
+            "style": {
+              "default": "unicode",
+              "description": "``\"unicode\"`` (default) or ``\"plain\"`` when ``format_markdown`` is True.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "content"
+          ],
+          "type": "object"
+        },
+        "output": {
+          "additionalProperties": true,
+          "type": "object"
+        }
+      },
       "dismiss_job": {
         "input": {
           "additionalProperties": false,
@@ -260,6 +331,35 @@
           },
           "required": [
             "job_id"
+          ],
+          "type": "object"
+        },
+        "output": {
+          "additionalProperties": true,
+          "type": "object"
+        }
+      },
+      "format_post": {
+        "input": {
+          "additionalProperties": false,
+          "properties": {
+            "bullet_style": {
+              "default": "bullet",
+              "description": "Marker for unordered list items: ``\"bullet\"`` (•),\n``\"arrow\"`` (→), ``\"square\"`` (▪), ``\"check\"`` (✓), or ``\"dash\"`` (-).",
+              "type": "string"
+            },
+            "content": {
+              "description": "Raw or Markdown-formatted post text.",
+              "type": "string"
+            },
+            "style": {
+              "default": "unicode",
+              "description": "``\"unicode\"`` (default) converts bold, italic, headings, and\ninline code into Unicode Mathematical Alphanumeric characters so\nformatting survives LinkedIn's plain-text composer. ``\"plain\"``\nstrips Markdown syntax while keeping clean spacing and bullets.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "content"
           ],
           "type": "object"
         },
