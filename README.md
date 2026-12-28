@@ -122,6 +122,8 @@ inbox that need a reply.
 | `submit_easy_apply` | Answer an Easy Apply form by label and send it. Every run saves the answers. |
 | `get_feed` | Read recent posts from your home feed, with links to the original posts. |
 | `search_posts` | Search posts by keyword, optionally filtered by recency or content type. |
+| `format_post` | Format Markdown into LinkedIn-ready text with Unicode styling and fold preview. |
+| `create_post` | Format and preview or publish a LinkedIn post, with optional images, video, or PDF. |
 | `get_session_status` | Check your saved login and browser state without opening a browser. |
 | `close_session` | Close the shared browser session without deleting your saved login. |
 | `open_login` | Docker: show the LinkedIn sign-in inside the chat, in clients that show MCP Apps. |

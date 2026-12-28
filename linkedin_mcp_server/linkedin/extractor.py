@@ -25,6 +25,8 @@ from linkedin_mcp_server.linkedin.jobs import JobReader
 from linkedin_mcp_server.linkedin.message_sender import MessageSender
 from linkedin_mcp_server.linkedin.navigation import PageNavigator
 from linkedin_mcp_server.linkedin.person import PersonReader
+from linkedin_mcp_server.linkedin.post_composer import PostComposer
+from linkedin_mcp_server.linkedin.post_formatter import BulletStyle, PostFormatStyle
 from linkedin_mcp_server.linkedin.posts import PostSearch
 from linkedin_mcp_server.linkedin.profile_page import ProfilePageReader
 from linkedin_mcp_server.linkedin.session import PageSession
@@ -67,6 +69,7 @@ class LinkedInExtractor:
         job_pages = JobPageReader(session, navigator, content)
         self._jobs = JobReader(navigator, capture, job_pages)
         self._posts = PostSearch(session, capture)
+        self._post_composer = PostComposer(session, navigator)
         self._conversations = ConversationReader(
             session, navigator, content, profile_page
         )
@@ -333,4 +336,26 @@ class LinkedInExtractor:
             thread_id,
             message,
             confirm_send=confirm_send,
+        )
+
+    async def create_post(
+        self,
+        content: str,
+        *,
+        confirm_post: bool = False,
+        format_markdown: bool = True,
+        style: PostFormatStyle = "unicode",
+        bullet_style: BulletStyle = "bullet",
+        media_paths: list[str] | None = None,
+        document_title: str | None = None,
+    ) -> dict[str, Any]:
+        """Format and preview or publish a LinkedIn feed post."""
+        return await self._post_composer.create_post(
+            content,
+            confirm_post=confirm_post,
+            format_markdown=format_markdown,
+            style=style,
+            bullet_style=bullet_style,
+            media_paths=media_paths,
+            document_title=document_title,
         )

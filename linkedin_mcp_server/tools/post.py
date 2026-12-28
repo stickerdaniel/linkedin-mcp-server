@@ -19,6 +19,7 @@ from linkedin_mcp_server.dependencies import get_ready_extractor, tool_errors
 from linkedin_mcp_server.error_handler import CodedToolError, ErrorCode
 from linkedin_mcp_server.linkedin.contracts import FilterValidationError
 from linkedin_mcp_server.linkedin.search_urls import build_content_search_url
+from linkedin_mcp_server.tools.person import StrList
 
 logger = logging.getLogger(__name__)
 
@@ -123,4 +124,176 @@ def register_post_tools(
 
         await ctx.report_progress(progress=100, total=100, message="Complete")
 
+        return result
+
+    @mcp.tool(
+        timeout=tool_timeout,
+        title="Format LinkedIn Post",
+        annotations={
+            "readOnlyHint": True,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
+        tags={"post", "formatting"},
+    )
+    @tool_errors
+    async def format_post(
+        content: str,
+        style: str = "unicode",
+        bullet_style: str = "bullet",
+    ) -> dict[str, Any]:
+        """
+        Format Markdown or rich text into LinkedIn-ready post text without opening a browser.
+
+        LinkedIn's post composer strips or renders raw Markdown (``**bold**``,
+        ``*italic*``, ``# Heading``, ``- item``, ``[label](url)``) literally and
+        collapses extra spacing when copy-pasted from editors or AI chats.
+        Use this tool to convert Markdown into clean LinkedIn-compatible text
+        with Unicode bold/italic/monospace styling, normalized line breaks,
+        and LinkedIn character/fold metrics.
+
+        Args:
+            content: Raw or Markdown-formatted post text.
+            style: ``"unicode"`` (default) converts bold, italic, headings, and
+                inline code into Unicode Mathematical Alphanumeric characters so
+                formatting survives LinkedIn's plain-text composer. ``"plain"``
+                strips Markdown syntax while keeping clean spacing and bullets.
+            bullet_style: Marker for unordered list items: ``"bullet"`` (•),
+                ``"arrow"`` (→), ``"square"`` (▪), ``"check"`` (✓), or ``"dash"`` (-).
+
+        Returns:
+            Dict with formatted_text, character_count, remaining_characters
+            (out of 3000), within_limit, line_count, see_more_preview (first
+            ~210 chars / 3 lines), hashtags, and warnings.
+        """
+        from typing import cast
+
+        from linkedin_mcp_server.linkedin.post_formatter import (
+            BulletStyle,
+            PostFormatStyle,
+            format_linkedin_post,
+        )
+
+        try:
+            formatted = format_linkedin_post(
+                content,
+                style=cast(PostFormatStyle, style),
+                bullet_style=cast(BulletStyle, bullet_style),
+            )
+        except ValueError as e:
+            raise CodedToolError(str(e), ErrorCode.INVALID_ARGUMENT) from e
+        return formatted.to_dict()
+
+    @mcp.tool(
+        timeout=tool_timeout,
+        title="Create LinkedIn Post",
+        annotations={"destructiveHint": True, "openWorldHint": True},
+        tags={"post", "actions"},
+    )
+    @tool_errors
+    async def create_post(
+        content: str,
+        ctx: Context,
+        confirm_post: bool = False,
+        format_markdown: bool = True,
+        style: str = "unicode",
+        bullet_style: str = "bullet",
+        media_paths: StrList | None = None,
+        document_title: str | None = None,
+    ) -> dict[str, Any]:
+        """
+        Format and preview or publish a LinkedIn feed post via the browser UI.
+
+        Supports attaching local images (`.jpg`, `.jpeg`, `.png`, `.gif`, `.webp`),
+        a video (`.mp4`, `.mov`, `.avi`, `.wmv`, `.mkv`, `.webm`), or a document
+        (`.pdf`, `.doc`, `.docx`, `.ppt`, `.pptx`). LinkedIn allows either up to 20
+        images, 1 video, or 1 document per post without mixing types.
+
+        When ``confirm_post`` is False (the default), formats the post, opens
+        LinkedIn's post composer, inserts the text (and any attachments) to
+        verify formatting and upload readiness, and closes the modal without
+        publishing. When ``confirm_post`` is True, publishes the post and
+        confirms the composer closes.
+
+        Args:
+            content: Post text (Markdown or plain text).
+            ctx: FastMCP context for progress reporting.
+            confirm_post: Must be True to actually publish the post. Defaults to False (preview).
+            format_markdown: When True (default), converts Markdown to LinkedIn-ready
+                formatting before inserting into the composer.
+            style: ``"unicode"`` (default) or ``"plain"`` when ``format_markdown`` is True.
+            bullet_style: List marker when ``format_markdown`` is True: ``"bullet"``,
+                ``"arrow"``, ``"square"``, ``"check"``, or ``"dash"``.
+            media_paths: Optional list of local file paths for images, a video,
+                or a PDF/document to attach to the post.
+            document_title: Optional title shown on LinkedIn when attaching a
+                PDF/document.
+
+        Returns:
+            Dict with url, status (``"preview"``, ``"posted"``, or ``"post_failed"``),
+            formatted_text, character_count, remaining_characters, within_limit,
+            line_count, see_more_preview, hashtags, warnings, editor_verified,
+            optional attachments/attachments_verified, posted, and retry_safe.
+        """
+        from typing import cast
+
+        from linkedin_mcp_server.linkedin.post_formatter import (
+            LINKEDIN_POST_MAX_CHARS,
+            BulletStyle,
+            PostFormatStyle,
+            format_linkedin_post,
+            validate_media_paths,
+        )
+
+        # Validate & format before acquiring a browser session.
+        try:
+            validate_media_paths(media_paths)
+            if format_markdown:
+                checked = format_linkedin_post(
+                    content,
+                    style=cast(PostFormatStyle, style),
+                    bullet_style=cast(BulletStyle, bullet_style),
+                )
+            else:
+                normalized = content.replace("\r\n", "\n").replace("\r", "\n").strip()
+                if not normalized:
+                    raise ValueError(
+                        "Post content must contain non-whitespace characters."
+                    )
+                checked = format_linkedin_post(normalized, style="plain")
+                if len(normalized) > LINKEDIN_POST_MAX_CHARS:
+                    raise ValueError(
+                        f"Post is {len(normalized)} characters, exceeding LinkedIn's "
+                        f"{LINKEDIN_POST_MAX_CHARS}-character limit."
+                    )
+            if not checked.within_limit:
+                raise ValueError(
+                    f"Post is {checked.character_count} characters, exceeding LinkedIn's "
+                    f"{LINKEDIN_POST_MAX_CHARS}-character limit."
+                )
+        except ValueError as e:
+            raise CodedToolError(str(e), ErrorCode.INVALID_ARGUMENT) from e
+
+        extractor = await get_ready_extractor(ctx, tool_name="create_post")
+        logger.info(
+            "Creating LinkedIn post (confirm_post=%s, format_markdown=%s, media_count=%d)",
+            confirm_post,
+            format_markdown,
+            len(media_paths) if media_paths else 0,
+        )
+        await ctx.report_progress(
+            progress=0, total=100, message="Opening LinkedIn post composer"
+        )
+
+        result = await extractor.create_post(
+            content,
+            confirm_post=confirm_post,
+            format_markdown=format_markdown,
+            style=cast(PostFormatStyle, style),
+            bullet_style=cast(BulletStyle, bullet_style),
+            media_paths=media_paths,
+            document_title=document_title,
+        )
+
+        await ctx.report_progress(progress=100, total=100, message="Complete")
         return result
