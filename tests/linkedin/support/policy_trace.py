@@ -632,7 +632,7 @@ class ScriptedResponse:
 def semantic_selector_id(selector: str) -> str:
     selectors = {
         "main": "main",
-        "[role='menu']": "profile_more_menu",
+        "[role='menu']:visible": "profile_more_menu",
         "main li label[aria-label]": "conversation_rows",
         'li[data-occludable-job-id], [componentkey^="job-card-component-ref-"]': (
             "job_search_cards"
