@@ -89,3 +89,9 @@ def test_bold_link_and_bold_bare_url_preserve_destination() -> None:
     assert format_linkedin_post(stray_underscore, style="plain").formatted_text == (
         "Use foo_ then see https://example.com/docs"
     )
+
+    standalone_underscore = "Use _ as a separator in https://example.com/foo_"
+    assert (
+        format_linkedin_post(standalone_underscore, style="plain").formatted_text
+        == standalone_underscore
+    )

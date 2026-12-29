@@ -237,8 +237,18 @@ def _format_inline(text: str, *, style: PostFormatStyle) -> str:
             elif before[i] == "_":
                 prev_ch = before[i - 1] if i > 0 else ""
                 next_ch = before[i + 1] if i + 1 < n else ""
-                is_opener = not prev_ch.isalnum() and prev_ch != "_"
-                is_closer = not next_ch.isalnum() and next_ch != "_"
+                is_opener = (
+                    not prev_ch.isalnum()
+                    and prev_ch != "_"
+                    and bool(next_ch)
+                    and not next_ch.isspace()
+                )
+                is_closer = (
+                    not next_ch.isalnum()
+                    and next_ch != "_"
+                    and bool(prev_ch)
+                    and not prev_ch.isspace()
+                )
                 if "_" in opened and is_closer:
                     opened.remove("_")
                 elif "_" not in opened and is_opener:
