@@ -810,10 +810,9 @@ class TestProxyRole:
         tmp_path: Path,
     ):
         # Two shapes reach a client. A preflight that finds nobody raises before
-        # FastMCP's masking, so the SDK masks it instead: `Internal server error`
-        # in 2026-07-28, the transport's own text in the handshake era. A
-        # dispatch that fails after a preflight was answered is masked by
-        # FastMCP into `Error calling tool '<name>'`. Both are read-only here
+        # FastMCP's masking, so the SDK masks it instead, into `Internal server
+        # error`. A dispatch that fails after a preflight was answered is masked
+        # by FastMCP into `Error calling tool '<name>'`. Both are read-only here
         # and nothing was sent, so there is no unknown outcome to report.
         if preflight_answers:
             import httpx2
@@ -843,17 +842,11 @@ class TestProxyRole:
         ]
 
     @pytest.mark.parametrize(
-        ("mode", "says"),
-        [
-            ("legacy", "something unrelated broke"),
-            ("auto", "Internal server error"),
-        ],
-        ids=["handshake era", "2026-07-28 era"],
+        "mode", ["legacy", "auto"], ids=["handshake era", "2026-07-28 era"]
     )
     async def test_a_failure_that_is_not_the_owners_is_not_called_one(
         self,
         mode: str,
-        says: str,
         monkeypatch: pytest.MonkeyPatch,
         tmp_path: Path,
     ):
@@ -880,7 +873,7 @@ class TestProxyRole:
             with pytest.raises(Exception) as failed:
                 await client.list_tools()
 
-        assert str(failed.value) == says
+        assert str(failed.value) == "Internal server error"
 
     async def test_the_update_notice_still_reaches_a_forwarded_result(
         self, monkeypatch: pytest.MonkeyPatch

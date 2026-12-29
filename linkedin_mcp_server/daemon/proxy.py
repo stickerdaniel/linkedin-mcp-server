@@ -404,8 +404,8 @@ def _owner_lost(unanswered: Unanswered | None) -> str:
 def _owner_lost_from_a_listing(unanswered: Unanswered | None) -> MCPError:
     """The listing failure a client of either protocol era can read.
 
-    An ``MCPError``, the one exception the SDK carries to the wire as it is; on
-    a 2026-07-28 connection anything else becomes ``Internal server error``.
+    An ``MCPError``, the one exception the SDK carries to the wire as it is;
+    anything else becomes ``Internal server error``.
     No listing handler converts a ``ToolError``.
     """
     return MCPError(code=mt.INTERNAL_ERROR, message=_owner_lost(unanswered))
