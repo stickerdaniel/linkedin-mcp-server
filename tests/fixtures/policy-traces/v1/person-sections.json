@@ -265,6 +265,7 @@
       "call": "read_person",
       "kind": "wait_for_function",
       "operation": "profile_message_target_ready",
+      "polling": 100,
       "program_digest": "3019786723e3",
       "timeout_ms": 1000
     },
@@ -357,6 +358,7 @@
       "call": "read_person",
       "kind": "wait_for_function",
       "operation": "profile_details_ready",
+      "polling": 100,
       "program_digest": "652e003606ba",
       "timeout_ms": 10000
     },
@@ -480,6 +482,7 @@
       "call": "read_person",
       "kind": "wait_for_function",
       "operation": "profile_details_ready",
+      "polling": 100,
       "program_digest": "652e003606ba",
       "timeout_ms": 10000
     },
@@ -603,6 +606,7 @@
       "call": "read_person",
       "kind": "wait_for_function",
       "operation": "profile_details_ready",
+      "polling": 100,
       "program_digest": "652e003606ba",
       "timeout_ms": 10000
     },
@@ -726,6 +730,7 @@
       "call": "read_person",
       "kind": "wait_for_function",
       "operation": "profile_details_ready",
+      "polling": 100,
       "program_digest": "652e003606ba",
       "timeout_ms": 10000
     },
@@ -849,6 +854,7 @@
       "call": "read_person",
       "kind": "wait_for_function",
       "operation": "profile_details_ready",
+      "polling": 100,
       "program_digest": "652e003606ba",
       "timeout_ms": 10000
     },
@@ -972,6 +978,7 @@
       "call": "read_person",
       "kind": "wait_for_function",
       "operation": "profile_details_ready",
+      "polling": 100,
       "program_digest": "652e003606ba",
       "timeout_ms": 10000
     },
@@ -1095,6 +1102,7 @@
       "call": "read_person",
       "kind": "wait_for_function",
       "operation": "profile_details_ready",
+      "polling": 100,
       "program_digest": "652e003606ba",
       "timeout_ms": 10000
     },
@@ -1218,6 +1226,7 @@
       "call": "read_person",
       "kind": "wait_for_function",
       "operation": "profile_details_ready",
+      "polling": 100,
       "program_digest": "652e003606ba",
       "timeout_ms": 10000
     },
@@ -1407,6 +1416,7 @@
       "call": "read_person",
       "kind": "wait_for_function",
       "operation": "profile_details_ready",
+      "polling": 100,
       "program_digest": "652e003606ba",
       "timeout_ms": 10000
     },
@@ -1621,6 +1631,7 @@
       "call": "read_person",
       "kind": "wait_for_function",
       "operation": "main_text_200",
+      "polling": 100,
       "program_digest": "24943facf9de",
       "timeout_ms": 10000
     },

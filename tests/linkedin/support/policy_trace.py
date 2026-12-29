@@ -500,6 +500,7 @@ class ScriptedPage:
         *,
         arg: Any = None,
         timeout: int | None = None,
+        polling: int | str = "raf",
     ) -> ScriptedSnapshot | None:
         operation = semantic_program_id(expression)
         self.recorder.record(
@@ -508,6 +509,7 @@ class ScriptedPage:
             program_digest=program_digest(expression),
             arg=arg,
             timeout_ms=timeout,
+            polling=polling,
         )
         outcome = self._take(f"wait_for_function:{operation}", default=None)
         if operation != "message_confirmation_ready":

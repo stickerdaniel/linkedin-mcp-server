@@ -77,6 +77,7 @@
       "call": "search_companies",
       "kind": "wait_for_function",
       "operation": "main_text_100",
+      "polling": 100,
       "program_digest": "5a4a89d4de2a",
       "timeout_ms": 10000
     },

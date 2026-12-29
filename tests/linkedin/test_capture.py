@@ -14,6 +14,7 @@ import re
 
 import pytest
 
+from linkedin_mcp_server.linkedin.waits import WAIT_POLLING_MS
 from linkedin_mcp_server.core.exceptions import (
     AuthenticationError,
     OffLinkedInLandingError,
@@ -558,7 +559,9 @@ class TestActivityFeedExtraction:
             )
 
         mock_page.wait_for_function.assert_awaited_once_with(
-            JOB_POSTING_EN_US.readiness_expression(), timeout=10000
+            JOB_POSTING_EN_US.readiness_expression(),
+            timeout=10000,
+            polling=WAIT_POLLING_MS,
         )
         assert events == ["wait", "scroll"]
         _, kwargs = mock_scroll.call_args

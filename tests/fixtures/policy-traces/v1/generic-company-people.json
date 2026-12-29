@@ -89,6 +89,7 @@
       "call": "extract_page",
       "kind": "wait_for_function",
       "operation": "company_people_ready",
+      "polling": 100,
       "program_digest": "6615c14bd135",
       "section": "section",
       "timeout_ms": 5000

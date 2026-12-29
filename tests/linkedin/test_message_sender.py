@@ -16,6 +16,7 @@ from patchright.async_api import TimeoutError as PlaywrightTimeoutError
 
 import pytest
 
+from linkedin_mcp_server.linkedin.waits import WAIT_POLLING_MS
 from linkedin_mcp_server.core.exceptions import InvalidReferenceError
 from linkedin_mcp_server.linkedin import contracts
 from linkedin_mcp_server.linkedin import message_sender as message_sender_module
@@ -1866,6 +1867,7 @@ class TestMessageConfirmation:
                 "owner": owner,
                 "token": "confirmation-token",
             },
+            polling=WAIT_POLLING_MS,
         )
 
     @pytest.mark.parametrize(

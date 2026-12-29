@@ -77,6 +77,7 @@
       "call": "read_job",
       "kind": "wait_for_function",
       "operation": "job_description_ready",
+      "polling": 100,
       "program_digest": "787d6bbc05c8",
       "timeout_ms": 10000
     },

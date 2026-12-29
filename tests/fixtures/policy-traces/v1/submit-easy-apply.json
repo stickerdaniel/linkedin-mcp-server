@@ -80,6 +80,7 @@
       "call": "submit_easy_apply",
       "kind": "wait_for_function",
       "operation": "job_apply_ready",
+      "polling": 100,
       "program_digest": "2cae90d1455d",
       "timeout_ms": 10000.0
     },

@@ -15,6 +15,7 @@ import anyio
 import anyio.lowlevel
 from patchright.async_api import TimeoutError as PlaywrightTimeoutError
 
+from linkedin_mcp_server.linkedin.waits import WAIT_POLLING_MS
 from linkedin_mcp_server.core.destination import (
     is_another_site,
     linkedin_element,
@@ -537,6 +538,7 @@ class SectionCapture:
                         return main.innerText.length > 200;
                     }""",
                     timeout=10000,
+                    polling=WAIT_POLLING_MS,
                 )
             except PlaywrightTimeoutError:
                 logger.debug("Activity feed content did not appear on %s", url)
@@ -550,6 +552,7 @@ class SectionCapture:
                         return main.innerText.length > 100;
                     }""",
                     timeout=10000,
+                    polling=WAIT_POLLING_MS,
                 )
             except PlaywrightTimeoutError:
                 logger.debug("Search results content did not appear on %s", url)
@@ -566,6 +569,7 @@ class SectionCapture:
                         return main.querySelectorAll('a[href*="/in/"]').length > 0;
                     }""",
                     timeout=5000,
+                    polling=WAIT_POLLING_MS,
                 )
             except PlaywrightTimeoutError:
                 logger.debug("Company people listing did not appear on %s", url)
@@ -575,6 +579,7 @@ class SectionCapture:
                 await self._session.page.wait_for_function(
                     self._detail_text.readiness_expression(),
                     timeout=10000,
+                    polling=WAIT_POLLING_MS,
                 )
             except PlaywrightTimeoutError:
                 logger.debug("Detail section content did not appear on %s", url)
@@ -642,6 +647,7 @@ class SectionCapture:
                 await self._session.page.wait_for_function(
                     self._job_posting_text.readiness_expression(),
                     timeout=10000,
+                    polling=WAIT_POLLING_MS,
                 )
             except PlaywrightTimeoutError:
                 logger.debug("Job description did not appear on %s", url)

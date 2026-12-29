@@ -85,6 +85,7 @@
       "call": "reply_to_conversation",
       "kind": "wait_for_function",
       "operation": "message_composer_ready",
+      "polling": 100,
       "program_digest": "c0ae47ce4773",
       "section": "message",
       "timeout_ms": null
@@ -198,6 +199,7 @@
       "call": "reply_to_conversation",
       "kind": "wait_for_function",
       "operation": "message_confirmation_ready",
+      "polling": 100,
       "program_digest": "ffb7035dd766",
       "section": "message",
       "timeout_ms": null

@@ -27,6 +27,7 @@ import anyio
 from patchright.async_api import Locator
 from patchright.async_api import TimeoutError as PlaywrightTimeoutError
 
+from linkedin_mcp_server.linkedin.waits import WAIT_POLLING_MS
 from linkedin_mcp_server.core.exceptions import (
     InvalidAnswerError,
     LinkedInOperationError,
@@ -1827,7 +1828,9 @@ class JobPageReader:
             )
         try:
             await page.wait_for_function(
-                EASY_APPLY_OPEN_JS, timeout=_EASY_APPLY_OPEN_TIMEOUT * 1000
+                EASY_APPLY_OPEN_JS,
+                timeout=_EASY_APPLY_OPEN_TIMEOUT * 1000,
+                polling=WAIT_POLLING_MS,
             )
         except PlaywrightTimeoutError:
             raise RuntimeError("The Easy Apply dialog did not open") from None
@@ -2147,7 +2150,9 @@ class JobPageReader:
             await page.locator(EASY_APPLY_SUBMIT_SELECTOR).first.click(timeout=timeout)
         try:
             await page.wait_for_function(
-                EASY_APPLY_CLOSED_JS, timeout=_EASY_APPLY_SUBMIT_TIMEOUT * 1000
+                EASY_APPLY_CLOSED_JS,
+                timeout=_EASY_APPLY_SUBMIT_TIMEOUT * 1000,
+                polling=WAIT_POLLING_MS,
             )
         except PlaywrightTimeoutError:
             raise RuntimeError(EASY_APPLY_SUBMIT_UNCONFIRMED) from None
@@ -2500,7 +2505,9 @@ class JobPageReader:
                     return True
                 try:
                     await page.wait_for_function(
-                        EASY_APPLY_OPEN_JS, timeout=opening_grace * 1000
+                        EASY_APPLY_OPEN_JS,
+                        timeout=opening_grace * 1000,
+                        polling=WAIT_POLLING_MS,
                     )
                 except PlaywrightTimeoutError:
                     return True
@@ -2510,7 +2517,9 @@ class JobPageReader:
                     timeout=_EASY_APPLY_DISCARD_TIMEOUT * 1000
                 )
             await page.wait_for_function(
-                EASY_APPLY_CLOSED_JS, timeout=_EASY_APPLY_DISCARD_TIMEOUT * 1000
+                EASY_APPLY_CLOSED_JS,
+                timeout=_EASY_APPLY_DISCARD_TIMEOUT * 1000,
+                polling=WAIT_POLLING_MS,
             )
             return True
         except Exception as e:
@@ -2538,7 +2547,10 @@ class JobPageReader:
         }
         try:
             await page.wait_for_function(
-                APPLY_READY_JS, arg=opts, timeout=_APPLY_READY_TIMEOUT * 1000
+                APPLY_READY_JS,
+                arg=opts,
+                timeout=_APPLY_READY_TIMEOUT * 1000,
+                polling=WAIT_POLLING_MS,
             )
         except PlaywrightTimeoutError:
             logger.debug("No apply control or posting state rendered on %s", url)
@@ -3107,7 +3119,10 @@ class JobPageReader:
         await self._open_posting(job_id)
         try:
             await self._session.page.wait_for_function(
-                SAVE_READY_JS, arg=_save_opts(text), timeout=_SAVE_READY_TIMEOUT * 1000
+                SAVE_READY_JS,
+                arg=_save_opts(text),
+                timeout=_SAVE_READY_TIMEOUT * 1000,
+                polling=WAIT_POLLING_MS,
             )
         except PlaywrightTimeoutError:
             logger.debug("No Save control or posting state rendered for %s", job_id)
