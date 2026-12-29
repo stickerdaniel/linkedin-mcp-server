@@ -3930,10 +3930,11 @@ def _failure_detail(error: Exception) -> str:
     This server's own errors are written for the user. Any other message can be
     a bare key or empty, so it gets the error's type.
     """
+    from linkedin_mcp_server.core.exceptions import LinkedInOperationError
     from linkedin_mcp_server.core.proxy_errors import redact_proxy_credentials
 
     message = redact_proxy_credentials(str(error))
-    if isinstance(error, LinkedInMCPError) and message:
+    if isinstance(error, (LinkedInMCPError, LinkedInOperationError)) and message:
         return message
     name = type(error).__name__
     return f"{name}: {message}" if message else name

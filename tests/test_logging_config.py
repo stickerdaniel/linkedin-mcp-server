@@ -153,7 +153,7 @@ def test_json_format_carries_the_exception():
     assert logged["exception"].endswith("ValueError: proxy refused")
 
 
-async def _fail_a_setup(error, monkeypatch):
+async def _fail_a_task(name, error, monkeypatch):
     from linkedin_mcp_server import bootstrap
 
     async def fail():
@@ -161,9 +161,17 @@ async def _fail_a_setup(error, monkeypatch):
 
     state = bootstrap.get_bootstrap_state()
     task = asyncio.create_task(fail())
-    monkeypatch.setattr(state, "setup_task", task)
+    monkeypatch.setattr(state, name, task)
     await asyncio.wait([task])
     await bootstrap._refresh_background_task_state()
+
+
+async def _fail_a_setup(error, monkeypatch):
+    await _fail_a_task("setup_task", error, monkeypatch)
+
+
+async def _fail_a_login(error, monkeypatch):
+    await _fail_a_task("login_task", error, monkeypatch)
 
 
 async def _fail_a_page_read(error, monkeypatch):
@@ -172,7 +180,7 @@ async def _fail_a_page_read(error, monkeypatch):
     build_issue_diagnostics(error, context="extract_page")
 
 
-@pytest.mark.parametrize("fail", [_fail_a_setup, _fail_a_page_read])
+@pytest.mark.parametrize("fail", [_fail_a_setup, _fail_a_login, _fail_a_page_read])
 @pytest.mark.parametrize("json_format", [False, True])
 async def test_a_logged_failure_masks_the_proxy_credentials(
     fail, json_format, monkeypatch, isolate_profile_dir, capsys

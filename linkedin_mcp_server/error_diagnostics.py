@@ -18,8 +18,10 @@ from linkedin_mcp_server.common_utils import (
     slugify_fragment,
     utcnow_iso,
 )
+from linkedin_mcp_server.core.exceptions import LinkedInOperationError
 from linkedin_mcp_server.core.proxy_errors import redact_proxy_credentials
 from linkedin_mcp_server.debug_trace import get_trace_dir, mark_trace_for_retention
+from linkedin_mcp_server.exceptions import LinkedInMCPError
 from linkedin_mcp_server.session_state import (
     auth_root_dir,
     get_runtime_id,
@@ -55,8 +57,15 @@ def build_issue_diagnostics(
     target_url: str | None = None,
     section_name: str | None = None,
 ) -> dict[str, Any]:
-    """Log the traceback, write local notes and return MCP-safe locations."""
-    logger.warning("Failure details for %s", context, exc_info=exception)
+    """Log the traceback, write local notes and return MCP-safe locations.
+
+    An error this server raised itself, without a cause, names a condition the
+    caller has already logged. Its traceback would add only noise.
+    """
+    if exception.__cause__ is not None or not isinstance(
+        exception, (LinkedInMCPError, LinkedInOperationError)
+    ):
+        logger.warning("Failure details for %s", context, exc_info=exception)
     timestamp = utcnow_iso()
     source_profile_dir = _safe_source_profile_dir()
     current_runtime_id = get_runtime_id()

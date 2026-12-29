@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 
+from linkedin_mcp_server.core.exceptions import PageReadError
 from linkedin_mcp_server.error_diagnostics import (
     ISSUE_URL,
     PACKET_GUIDANCE,
@@ -66,6 +67,23 @@ def test_build_issue_diagnostics_logs_where_the_failure_happened(
 
     assert "in read_an_entity" in caplog.text
     assert "KeyError: 'entityUrn'" in caplog.text
+
+
+@pytest.mark.parametrize("cause", [None, KeyError("entityUrn")])
+def test_build_issue_diagnostics_logs_an_own_error_only_with_its_cause(
+    monkeypatch, tmp_path, caplog, cause
+):
+    monkeypatch.setenv("USER_DATA_DIR", str(tmp_path / "profile"))
+    monkeypatch.setattr(
+        "linkedin_mcp_server.error_diagnostics._find_existing_issues", lambda _: []
+    )
+    error = PageReadError("Could not find a conversation")
+    error.__cause__ = cause
+
+    build_issue_diagnostics(error, context="get_conversation")
+
+    assert ("KeyError: 'entityUrn'" in caplog.text) is (cause is not None)
+    assert ("Could not find a conversation" in caplog.text) is (cause is not None)
 
 
 def test_format_tool_error_with_diagnostics_prefers_existing_issue_comment_flow():
