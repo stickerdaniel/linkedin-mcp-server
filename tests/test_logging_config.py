@@ -1,7 +1,17 @@
+import json
 import logging
+import sys
 
+import pytest
+
+from linkedin_mcp_server.config.schema import BrowserConfig
 from linkedin_mcp_server.debug_trace import get_trace_dir, reset_trace_state_for_testing
-from linkedin_mcp_server.logging_config import configure_logging, teardown_trace_logging
+from linkedin_mcp_server.logging_config import (
+    CompactFormatter,
+    MCPJSONFormatter,
+    configure_logging,
+    teardown_trace_logging,
+)
 
 
 def setup_function():
@@ -60,3 +70,83 @@ def test_registered_trace_cleanup_removes_ephemeral_trace_dir(monkeypatch, tmp_p
         for handler in logging.getLogger().handlers
         if isinstance(handler, logging.FileHandler)
     )
+
+
+def _record(*, exc_info=None, stack_info=None):
+    return logging.LogRecord(
+        name="linkedin_mcp_server.cli_main",
+        level=logging.ERROR,
+        pathname=__file__,
+        lineno=1,
+        msg="Unexpected %s",
+        args=("error",),
+        exc_info=exc_info,
+        sinfo=stack_info,
+    )
+
+
+def test_compact_format_prints_the_exception():
+    try:
+        raise ValueError("proxy refused")
+    except ValueError:
+        record = _record(exc_info=sys.exc_info())
+
+    first, *rest = CompactFormatter().format(record).splitlines()
+
+    assert first.endswith(" - cli_main - ERROR - Unexpected error")
+    assert rest[0] == "Traceback (most recent call last):"
+    assert rest[-1] == "ValueError: proxy refused"
+
+
+def test_compact_format_prints_the_stack():
+    record = _record(stack_info="Stack (most recent call last):\n  caller")
+
+    lines = CompactFormatter().format(record).splitlines()
+
+    assert lines[1:] == ["Stack (most recent call last):", "  caller"]
+
+
+@pytest.mark.parametrize("exc_info", [None, False])
+def test_compact_format_stays_on_one_line_without_an_exception(exc_info):
+    line = CompactFormatter().format(_record(exc_info=exc_info))
+
+    assert line.endswith(" - cli_main - ERROR - Unexpected error")
+    assert "\n" not in line
+
+
+@pytest.mark.parametrize("formatter", [CompactFormatter(), MCPJSONFormatter()])
+def test_tracebacks_mask_the_proxy_credentials(formatter, monkeypatch):
+    monkeypatch.setattr(
+        "linkedin_mcp_server.core.proxy_errors._browser_config",
+        lambda: BrowserConfig(
+            proxy_server="http://gate:7000",
+            proxy_username="zone-acct",
+            proxy_password="s3cr3t p@ss",
+        ),
+    )
+    try:
+        try:
+            raise OSError("launch http://zone-acct:s3cr3t%20p%40ss@gate:7000")
+        except OSError as error:
+            raise RuntimeError("Failed to start browser") from error
+    except RuntimeError:
+        record = _record(exc_info=sys.exc_info())
+
+    output = formatter.format(record)
+
+    assert "OSError: launch http://***:***@gate:7000" in output
+    assert "RuntimeError: Failed to start browser" in output
+    assert "zone-acct" not in output
+    assert "s3cr3t" not in output
+
+
+def test_json_format_carries_the_exception():
+    try:
+        raise ValueError("proxy refused")
+    except ValueError:
+        record = _record(exc_info=sys.exc_info())
+
+    logged = json.loads(MCPJSONFormatter().format(record))
+
+    assert logged["exception"].startswith("Traceback (most recent call last):")
+    assert logged["exception"].endswith("ValueError: proxy refused")

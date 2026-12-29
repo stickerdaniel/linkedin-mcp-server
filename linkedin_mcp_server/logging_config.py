@@ -20,7 +20,17 @@ _TRACE_FILE_HANDLER: logging.Handler | None = None
 _TRACE_CLEANUP_REGISTERED = False
 
 
-class MCPJSONFormatter(logging.Formatter):
+class _RedactingFormatter(logging.Formatter):
+    """Formatter that masks the configured proxy credentials in tracebacks."""
+
+    def formatException(self, ei: Any) -> str:
+        """Format the whole cause chain, which can quote the raw driver error."""
+        from linkedin_mcp_server.core.proxy_errors import redact_proxy_credentials
+
+        return redact_proxy_credentials(super().formatException(ei))
+
+
+class MCPJSONFormatter(_RedactingFormatter):
     """JSON formatter for MCP server logs."""
 
     def format(self, record: logging.LogRecord) -> str:
@@ -52,7 +62,7 @@ class MCPJSONFormatter(logging.Formatter):
         return json.dumps(log_data)
 
 
-class CompactFormatter(logging.Formatter):
+class CompactFormatter(_RedactingFormatter):
     """Compact formatter that shortens logger names and uses shorter timestamps."""
 
     def format(self, record: logging.LogRecord) -> str:
@@ -84,7 +94,12 @@ class CompactFormatter(logging.Formatter):
         # Format the time as HH:MM:SS only
         record_copy.asctime = self.formatTime(record_copy, datefmt="%H:%M:%S")
 
-        return f"{record_copy.asctime} - {record_copy.name} - {record.levelname} - {record.getMessage()}"
+        line = f"{record_copy.asctime} - {record_copy.name} - {record.levelname} - {record.getMessage()}"
+        if record.exc_info:
+            line += f"\n{self.formatException(record.exc_info)}"
+        if record.stack_info:
+            line += f"\n{self.formatStack(record.stack_info)}"
+        return line
 
 
 def configure_logging(log_level: str = "WARNING", json_format: bool = False) -> None:
