@@ -254,7 +254,7 @@ class LoginViewer:
         except BaseException:
             try:
                 self.stop_remote_control()
-            except Exception:
+            except Exception:  # noqa: BLE001
                 # Preserve the launch/readiness error, whose component log is the
                 # useful diagnosis. Final cleanup gets another attempt.
                 pass
@@ -267,7 +267,7 @@ class LoginViewer:
         for name in ("websockify", "x11vnc"):
             try:
                 self._stop(name)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 failure = failure or exc
         if failure is not None:
             raise failure
@@ -277,11 +277,11 @@ class LoginViewer:
         failure: Exception | None = None
         try:
             self.stop_remote_control()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             failure = exc
         try:
             self._stop("openbox")
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             failure = failure or exc
         finally:
             if self._token_file is not None:

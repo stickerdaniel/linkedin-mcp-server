@@ -669,7 +669,7 @@ def profile_info_and_exit() -> None:
         if _shared_browser_recorded(config):
             print(_STATUS_HELD_BY_SHARED_BROWSER)
         sys.exit(1)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         print(f"❌ Could not validate session: {e}")
         print("   Check logs and browser configuration.")
         sys.exit(1)
@@ -777,7 +777,7 @@ def get_version() -> str:
                 return version(package_name)
             except PackageNotFoundError:
                 continue
-    except Exception:
+    except Exception:  # noqa: BLE001
         pass
 
     try:
@@ -790,7 +790,7 @@ def get_version() -> str:
         with open(pyproject_path, "rb") as f:
             data = tomllib.load(f)
             return data["project"]["version"]
-    except Exception:
+    except Exception:  # noqa: BLE001
         return "unknown"
 
 
@@ -1034,7 +1034,7 @@ def exit_gracefully(exit_code: int = 0) -> None:
     """Exit the application gracefully with browser cleanup."""
     try:
         asyncio.run(close_browser())
-    except Exception:
+    except Exception:  # noqa: BLE001
         pass  # Best effort cleanup
     sys.exit(exit_code)
 

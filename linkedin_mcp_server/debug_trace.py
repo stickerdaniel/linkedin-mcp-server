@@ -219,7 +219,7 @@ def _slugify_step(step: str) -> str:
 def _safe_source_profile_dir() -> Path:
     try:
         return get_source_profile_dir()
-    except Exception:
+    except Exception:  # noqa: BLE001
         return Path("~/.linkedin-mcp/profile").expanduser()
 
 
@@ -239,12 +239,12 @@ async def record_page_trace(
 
     try:
         title = await page.title()
-    except Exception as exc:  # pragma: no cover - best effort diagnostics
+    except Exception as exc:  # pragma: no cover - best effort diagnostics  # noqa: BLE001
         title = f"<error: {exc}>"
 
     try:
         body_text = await page.evaluate("() => document.body?.innerText || ''")
-    except Exception as exc:  # pragma: no cover - best effort diagnostics
+    except Exception as exc:  # pragma: no cover - best effort diagnostics  # noqa: BLE001
         body_text = f"<error: {exc}>"
 
     if not isinstance(body_text, str):
@@ -252,12 +252,12 @@ async def record_page_trace(
 
     try:
         remember_me = (await page.locator("#rememberme-div").count()) > 0
-    except Exception:  # pragma: no cover - best effort diagnostics
+    except Exception:  # pragma: no cover - best effort diagnostics  # noqa: BLE001
         remember_me = False
 
     try:
         cookies = await page.context.cookies()
-    except Exception:  # pragma: no cover - best effort diagnostics
+    except Exception:  # pragma: no cover - best effort diagnostics  # noqa: BLE001
         cookies = []
 
     linkedin_cookie_names = sorted(
@@ -273,7 +273,7 @@ async def record_page_trace(
     try:
         await page.screenshot(path=str(screenshot_path), full_page=True)
         screenshot = str(screenshot_path)
-    except Exception as exc:  # pragma: no cover - best effort diagnostics
+    except Exception as exc:  # pragma: no cover - best effort diagnostics  # noqa: BLE001
         screenshot = f"<error: {exc}>"
 
     payload = {

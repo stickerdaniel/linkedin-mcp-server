@@ -13,6 +13,7 @@ from linkedin_mcp_server.logging_config import (
     configure_logging,
     teardown_trace_logging,
 )
+from linkedin_mcp_server.server import create_mcp_server
 
 
 def setup_function():
@@ -204,3 +205,29 @@ async def test_a_logged_failure_masks_the_proxy_credentials(
     assert "launch http://***:***@gate:7000" in logged
     assert "zone-acct" not in logged
     assert "s3cr3t" not in logged
+
+
+async def test_server_log_keeps_the_root_cause_of_a_failed_tool(
+    monkeypatch, tmp_path, isolate_profile_dir
+):
+    trace_dir = tmp_path / "trace"
+    monkeypatch.setenv("LINKEDIN_DEBUG_TRACE_DIR", str(trace_dir))
+
+    async def unreachable_browser(_ctx, *, tool_name):
+        try:
+            raise PermissionError("the profile is locked")
+        except PermissionError as cause:
+            raise RuntimeError("the tab did not open") from cause
+
+    monkeypatch.setattr(
+        "linkedin_mcp_server.tools.person.get_ready_extractor", unreachable_browser
+    )
+    configure_logging("WARNING", json_format=True)
+
+    await create_mcp_server().call_tool(
+        "get_person_profile", {"linkedin_username": "testuser"}
+    )
+
+    logged = (trace_dir / "server.log").read_text()
+    assert "PermissionError: the profile is locked" in logged
+    assert "in unreachable_browser" in logged

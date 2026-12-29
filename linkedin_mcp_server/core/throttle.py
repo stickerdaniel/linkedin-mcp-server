@@ -168,7 +168,7 @@ def _retry_after(response: Any) -> int | None:
     """
     try:
         raw = response.headers.get("retry-after")
-    except Exception:
+    except Exception:  # noqa: BLE001
         return None
     if not raw:
         return None

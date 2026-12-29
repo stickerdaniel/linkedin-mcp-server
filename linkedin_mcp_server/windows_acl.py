@@ -1078,7 +1078,7 @@ def _release_directory_pins(handles: Sequence[wintypes.HANDLE]) -> None:
     for handle in reversed(handles):
         try:
             close_directory_pin(handle)
-        except BaseException as exc:
+        except BaseException as exc:  # noqa: BLE001
             failure = failure if failure is not None else exc
     if failure is not None:
         raise failure

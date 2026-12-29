@@ -369,7 +369,7 @@ class ConnectionActions:
                 return False
             await locator.first.wait_for(state="visible", timeout=timeout)
             return True
-        except Exception:
+        except Exception:  # noqa: BLE001
             return False
 
     async def _click_dialog_primary_button(self, *, timeout: int = 5000) -> bool:
@@ -463,11 +463,11 @@ class ConnectionActions:
             await locator.wait_for(state="visible", timeout=timeout)
         except PlaywrightTimeoutError:
             return None
-        except Exception:
+        except Exception:  # noqa: BLE001
             try:
                 if not await locator.is_visible():
                     return None
-            except Exception:
+            except Exception:  # noqa: BLE001
                 return None
 
         try:
@@ -497,7 +497,7 @@ class ConnectionActions:
                 return link_text.strip()
         except OffLinkedInLandingError:
             raise
-        except Exception:
+        except Exception:  # noqa: BLE001
             pass
         raise_if_off_linkedin(self._session.page.url)
         return "LinkedIn Premium upsell modal detected."
@@ -701,7 +701,7 @@ class ConnectionActions:
                         ).count()
                         > 0
                     )
-                except Exception:
+                except Exception:  # noqa: BLE001
                     textarea_visible = True
                 if textarea_visible:
                     logger.info(
@@ -807,7 +807,7 @@ class ConnectionActions:
             textarea_count = await self._session.page.locator(
                 _DIALOG_TEXTAREA_SELECTOR
             ).count()
-        except Exception:
+        except Exception:  # noqa: BLE001
             textarea_count = 0
         if textarea_count > 0:
             await self._dismiss_dialog()
@@ -818,7 +818,7 @@ class ConnectionActions:
         )
         try:
             btn_count = await buttons.count()
-        except Exception:
+        except Exception:  # noqa: BLE001
             btn_count = 0
         if btn_count >= 3:
             try:

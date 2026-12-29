@@ -426,7 +426,7 @@ async def scroll_job_sidebar(
     except PlaywrightTimeoutError:
         logger.debug("No job card links found, skipping sidebar scroll")
         return False
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.warning("Job sidebar scroll failed, page may be short: %s", exc)
         return True
 
@@ -512,7 +512,7 @@ async def scroll_job_sidebar(
             took = time.monotonic() - round_started
             budget = min(settle_timeout, max(min_budget, took * 3))
             scrolls += 1
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         # Scrolling is best effort: a navigation or a destroyed context during
         # a step must not discard the page the caller is about to read.
         logger.warning("Job sidebar scroll failed, page may be short: %s", exc)
@@ -555,7 +555,7 @@ async def handle_modal_close(page: Page) -> bool:
         pass
     except OffLinkedInLandingError:
         raise
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.debug("Error closing modal: %s", e)
 
     return False

@@ -966,7 +966,7 @@ async def stop_background_browser_setup() -> None:
     except asyncio.CancelledError:
         _state.setup_state = SetupState.FAILED
         _state.last_error = "Browser setup task was cancelled during shutdown"
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         _state.setup_state = SetupState.FAILED
         _state.last_error = _failure_detail(exc)
     if caller_cancel is not None:
@@ -1566,7 +1566,7 @@ async def _stop_installer_once(proc: _InstallerProcess | Any) -> None:
                 await asyncio.wait_for(drain, _installer_stop_remaining(deadline))
             except asyncio.CancelledError:
                 raise
-            except Exception:
+            except Exception:  # noqa: BLE001
                 if not drain.done():
                     drain.cancel()
                 with contextlib.suppress(asyncio.CancelledError, Exception):
@@ -2596,7 +2596,7 @@ async def _install_under_supervision(
                 await _stop_installer(proc)
             except asyncio.CancelledError as exc:
                 cleanup_cancellation = exc
-            except BaseException as exc:
+            except BaseException as exc:  # noqa: BLE001
                 cleanup_error = exc
 
             settle_cancellation = await _settle_installer_tasks(tasks)
@@ -2716,7 +2716,7 @@ def _writes_to_the_terminal(stream: object) -> bool:
         return False
     try:
         return bool(isatty())
-    except Exception:
+    except Exception:  # noqa: BLE001
         return False
 
 
@@ -2735,7 +2735,7 @@ def _device_of(stream: object) -> tuple[int, int] | None:
         return None
     try:
         status = os.fstat(fileno())
-    except Exception:
+    except Exception:  # noqa: BLE001
         return None
     if status.st_dev == 0 and status.st_ino == 0:
         return None
@@ -4613,7 +4613,7 @@ async def _stop_login_tasks() -> None:
                     caller_cancel = exc
                 elif task.done():
                     break
-            except Exception:
+            except Exception:  # noqa: BLE001
                 # Its own failure, reported by the reconciliation below.
                 break
     await _refresh_background_task_state()

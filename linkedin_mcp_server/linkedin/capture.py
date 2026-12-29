@@ -199,7 +199,7 @@ class _HydrationTracker:
     def _on_request(self, request: Any) -> None:
         try:
             url = request.url
-        except Exception:
+        except Exception:  # noqa: BLE001
             return
         if _is_lazy_component_request(url):
             self.started += 1
@@ -252,7 +252,7 @@ class _PermalinkResponseListener:
             return
         try:
             content_type = response.headers.get("content-type", "")
-        except Exception:
+        except Exception:  # noqa: BLE001
             return
         if not is_permalink_payload_response(response.url, content_type):
             return
@@ -260,7 +260,7 @@ class _PermalinkResponseListener:
         async def _read() -> None:
             try:
                 body = await response.body()
-            except Exception:
+            except Exception:  # noqa: BLE001
                 return
             if not body:
                 return
@@ -417,7 +417,7 @@ class SectionCapture:
                         "error_message": str(e),
                     },
                 )
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001
                 # A redirect landing mid-read destroys the context under
                 # whichever read was running, and that read's error would be
                 # recorded instead of where the page went.
@@ -621,7 +621,7 @@ class SectionCapture:
                 except PlaywrightTimeoutError:
                     logger.debug("Show more click timed out after %d clicks", i)
                     break
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001
                     logger.debug("Show more click failed: %s", e)
                     break
 
@@ -709,7 +709,7 @@ class SectionCapture:
                 return None
         except OffLinkedInLandingError:
             raise
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.debug("Show more check failed: %s", e)
             if ended:
                 return None

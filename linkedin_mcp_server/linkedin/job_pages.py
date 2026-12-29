@@ -2072,7 +2072,7 @@ class JobPageReader:
                 break
             try:
                 await self._toggle_follow(box, attempt)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001
                 logger.warning("Could not set the follow checkbox (%s)", e)
             await self._session.delay(_APPLY_POLL)
             box = await page.evaluate(EASY_APPLY_FOLLOW_JS)
@@ -2156,7 +2156,7 @@ class JobPageReader:
         # sent, and a caller would be right to send it again.
         try:
             return await self._read_easy_apply_confirmation(text)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning("A sent application's confirmation was not read (%s)", e)
             return ""
 
@@ -2513,7 +2513,7 @@ class JobPageReader:
                 EASY_APPLY_CLOSED_JS, timeout=_EASY_APPLY_DISCARD_TIMEOUT * 1000
             )
             return True
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning("Could not discard the Easy Apply dialog (%s)", e)
             return False
 
@@ -2680,7 +2680,7 @@ class JobPageReader:
 
         except LinkedInOperationError:
             raise
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning("Failed to extract search page %s: %s", url, e)
             return self._captured(
                 ExtractedSection(
@@ -2886,7 +2886,7 @@ class JobPageReader:
 
             except LinkedInOperationError:
                 raise
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001
                 logger.warning("Failed to extract saved jobs page %s: %s", url, e)
                 # A navigation destroys the scroll's execution context, and
                 # what waits behind it is a checkpoint as often as a layout

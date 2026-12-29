@@ -118,5 +118,5 @@ def _page_closed(request: Any) -> bool:
     """Whether the page that made *request* has closed. A worker's request has none."""
     try:
         return request.frame.page.is_closed()
-    except Exception:
+    except Exception:  # noqa: BLE001
         return False

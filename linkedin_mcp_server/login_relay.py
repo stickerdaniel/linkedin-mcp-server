@@ -430,7 +430,7 @@ async def _answer(
             raise RelayProtocolError("No view operations are installed")
         try:
             envelope = await handler(operation, arguments)
-        except Exception:
+        except Exception:  # noqa: BLE001
             # Never the arguments: they carry the grant and what the user typed.
             logger.warning("A relayed %s failed", operation, exc_info=False)
             envelope = Envelope(True, "The sign-in view's request failed.")

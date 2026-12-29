@@ -569,7 +569,7 @@ class _ThreadFolderListener:
             try:
                 body = await response.body()
                 payload = json.loads(body)
-            except Exception:
+            except Exception:  # noqa: BLE001
                 return
             categories = thread_categories(payload, self._thread_key)
             if categories is not None:

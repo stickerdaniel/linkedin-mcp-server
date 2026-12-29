@@ -433,13 +433,13 @@ def _storage_refusal(config: AppConfig) -> str | None:
             ("profile directory", profile),
             ("directory holding the profile", auth_root_dir(profile)),
         ]
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         return f"The profile directory could not be resolved ({type(exc).__name__})"
     try:
         # Computes a path and creates nothing; ``prepare_daemon_state`` is
         # what creates it, and only an admitted process reaches that.
         roots.append(("daemon state directory", daemon_descriptor.daemon_state_root()))
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         return f"The daemon state directory could not be located ({type(exc).__name__})"
 
     for label, root in roots:

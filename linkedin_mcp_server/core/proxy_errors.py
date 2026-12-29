@@ -33,7 +33,7 @@ def _browser_config() -> BrowserConfig:
         from linkedin_mcp_server.config import get_config
 
         return get_config().browser
-    except Exception:
+    except Exception:  # noqa: BLE001
         return BrowserConfig()
 
 
@@ -129,7 +129,7 @@ def redacted_copy(error: Exception) -> Exception:
         return error
     try:
         return type(error)(redacted)
-    except Exception:
+    except Exception:  # noqa: BLE001
         return ProxyConnectionError(redacted)
 
 
