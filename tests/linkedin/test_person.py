@@ -1499,6 +1499,55 @@ class TestGetMyProfileAlias:
             == "https://www.linkedin.com/in/ada-lovelace/details/languages/"
         )
 
+    async def test_resolves_username_from_links_that_arrive_with_the_main_read(
+        self, mock_page
+    ):
+        """Links that load after the first lookup still name the detail pages."""
+        mock_page.url = "https://www.linkedin.com/in/me/"
+        reader = _reader(mock_page)
+        main_read = False
+
+        async def read_main(*args, **kwargs):
+            nonlocal main_read
+            main_read = True
+            return extracted("Main profile text")
+
+        async def resolve():
+            return "ada-lovelace" if main_read else None
+
+        with (
+            patch.object(
+                reader._profile_page, "_resolve_self_profile_username", resolve
+            ),
+            patch.object(reader._capture, "_extract_loaded_section", read_main),
+            patch.object(
+                reader._capture,
+                "capture",
+                new_callable=AsyncMock,
+                return_value=extracted("English\nCroatian"),
+            ) as mock_capture,
+            patch.object(PageNavigator, "_navigate_to_page", new_callable=AsyncMock),
+            patch.object(
+                reader._profile_page,
+                "_extract_profile_urn",
+                new_callable=AsyncMock,
+                return_value=None,
+            ),
+            patch(
+                "linkedin_mcp_server.linkedin.session.asyncio.sleep",
+                new_callable=AsyncMock,
+            ),
+        ):
+            result = await reader.get_my_profile(sections={"languages"})
+
+        assert result["url"] == "https://www.linkedin.com/in/ada-lovelace/"
+        assert result["sections"]["languages"] == "English\nCroatian"
+        assert "section_errors" not in result
+        assert (
+            mock_capture.call_args.args[0]
+            == "https://www.linkedin.com/in/ada-lovelace/details/languages/"
+        )
+
     async def test_reports_unresolved_alias_error_for_detail_sections(self, mock_page):
         """Unresolved /in/me/ keeps main_profile and errors detail sections instead of reading empty pages."""
         mock_page.url = "https://www.linkedin.com/in/me/"

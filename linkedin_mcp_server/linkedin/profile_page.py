@@ -10,6 +10,10 @@ from linkedin_mcp_server.linkedin.identifiers import normalize_person_identifier
 from linkedin_mcp_server.linkedin.session import PageSession
 
 
+# The DOM is read here because neither the address nor the page text names the
+# member: the address stays on /in/me/ when LinkedIn does not redirect, and the
+# text carries a display name, not the slug. The slug is only in the canonical
+# link and in the hrefs of the member's own edit, contact and detail links.
 _SELF_PROFILE_URLS_JS = """() => {
     const collect = (selector) => Array.from(document.querySelectorAll(selector))
         .map(el => el.getAttribute('href') || '')

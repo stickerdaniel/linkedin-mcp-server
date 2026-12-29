@@ -327,6 +327,21 @@ class PersonReader:
                         and not rate_limited
                     ):
                         profile_urn = await self._profile_page._extract_profile_urn()
+
+                    # The profile cards can arrive after the first lookup in
+                    # get_my_profile, and the read above waited for them. Ask
+                    # once more before the detail sections are given up on.
+                    if (
+                        section_name == "main_profile"
+                        and section_name in sections
+                        and username.lower() == "me"
+                    ):
+                        resolved = (
+                            await self._profile_page._resolve_self_profile_username()
+                        )
+                        if resolved:
+                            username = resolved
+                            base_url = person_profile_url(username)
                 except LinkedInOperationError:
                     raise
                 except Exception as e:  # noqa: BLE001
