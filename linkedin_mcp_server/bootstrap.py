@@ -758,7 +758,7 @@ async def _run_in_daemon_thread(
             return
         try:
             discard(value)
-        except BaseException:  # noqa: BLE001 - cleanup must not escape the thread
+        except BaseException:  # cleanup must not escape the thread
             logger.warning("Discarding late browser setup work failed", exc_info=True)
 
     def run() -> None:
@@ -2608,11 +2608,11 @@ async def _install_under_supervision(
                     )
                 raise original
             if cleanup_error is not None:
-                raise cleanup_error
+                raise cleanup_error  # noqa: B904 - keeps its own cause
             if cleanup_cancellation is not None:
-                raise cleanup_cancellation
+                raise cleanup_cancellation  # noqa: B904 - keeps its own cause
             if settle_cancellation is not None:
-                raise settle_cancellation
+                raise settle_cancellation  # noqa: B904 - keeps its own cause
             raise
         await _close_installer_lease(proc)
         # Precedence, deliberately in this order. A nonzero exit keeps its own
@@ -4270,7 +4270,7 @@ async def _announce_auto_import_once(ctx: Context | None) -> None:
     if ctx is not None:
         try:
             await ctx.info(message)
-        except Exception:  # noqa: BLE001 - a notice failure must not block import
+        except Exception:  # a notice failure must not block import
             logger.debug("ctx.info notice failed", exc_info=True)
 
 
@@ -4456,7 +4456,7 @@ async def _start_login_if_needed(
             # take that path either.
             _state.account_restricted = True
             raise
-        except Exception:  # noqa: BLE001 - any import failure -> manual login
+        except Exception:  # any import failure -> manual login
             logger.debug("Auto-import task failed", exc_info=True)
         async with _lock:
             await _refresh_background_task_state()

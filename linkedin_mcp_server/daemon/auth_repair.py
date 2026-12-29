@@ -125,7 +125,7 @@ def _browser_still_holds_the_profile() -> bool:
 
     try:
         return get_profile_lease().browser_open
-    except Exception:  # noqa: BLE001 - a marker must not fail on a probe
+    except Exception:  # a marker must not fail on a probe
         logger.debug("Could not read the profile lease state", exc_info=True)
         return True
 
@@ -283,7 +283,7 @@ async def a_repeat_could_change_something(
         return True
     try:
         tool = await fastmcp_context.fastmcp.get_tool(name)
-    except Exception:  # noqa: BLE001 - an unresolvable tool is not a safe one
+    except Exception:  # an unresolvable tool is not a safe one
         logger.debug("Could not read the annotations of %s", name, exc_info=True)
         return True
     annotations = getattr(tool, "annotations", None)

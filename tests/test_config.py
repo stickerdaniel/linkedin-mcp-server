@@ -1,6 +1,7 @@
 import ast
 import logging
 import os
+import traceback
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -2260,3 +2261,12 @@ class TestTheEnvironmentIsReadInOnePlace:
     )
     def test_a_second_raw_read_is_caught(self, added: str):
         assert _raw_reads(self._source() + "\n" + added) - self.ALLOWED
+
+
+def test_a_refused_proxy_url_keeps_its_password_out_of_the_traceback():
+    config = BrowserConfig(proxy_server="http://user:s3cr3t/x@gate:7000")
+
+    with pytest.raises(ConfigurationError, match="not a valid URL") as refused:
+        config.validate()
+
+    assert "s3cr3t" not in "".join(traceback.format_exception(refused.value))

@@ -115,7 +115,7 @@ def _fetch_latest_from_pypi() -> str | None:
         with urlopen(request, timeout=_REQUEST_TIMEOUT_SECONDS) as response:
             data = json.loads(response.read().decode("utf-8"))
         return str(data["info"]["version"])
-    except Exception:  # noqa: BLE001 - never let a version check break a tool call
+    except Exception:  # never let a version check break a tool call
         logger.debug("PyPI update check failed", exc_info=True)
         return None
 
@@ -191,7 +191,7 @@ def _runtime_kind() -> str:
 
         if get_runtime_policy() == RuntimePolicy.DOCKER:
             return "docker"
-    except Exception:  # noqa: BLE001 - fall back to env / managed detection
+    except Exception:  # fall back to env / managed detection
         logger.debug("Could not resolve runtime policy", exc_info=True)
     if os.environ.get("LINKEDIN_MCP_RUNTIME", "").strip().lower() == "mcpb":
         return "mcpb"

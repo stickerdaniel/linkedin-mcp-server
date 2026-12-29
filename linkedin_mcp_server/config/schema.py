@@ -342,7 +342,7 @@ class BrowserConfig:
             raise ConfigurationError(
                 "proxy_server is not a valid URL. "
                 "Expected scheme://host:port, for example http://proxy.example:8080."
-            )
+            ) from None
 
         if parsed.scheme not in PROXY_SCHEMES:
             raise ConfigurationError(
