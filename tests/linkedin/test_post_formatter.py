@@ -95,3 +95,13 @@ def test_bold_link_and_bold_bare_url_preserve_destination() -> None:
         format_linkedin_post(standalone_underscore, style="plain").formatted_text
         == standalone_underscore
     )
+
+    italic_url = "_https://example.com/docs_"
+    assert (
+        format_linkedin_post(italic_url, style="plain").formatted_text
+        == "https://example.com/docs"
+    )
+    assert (
+        format_linkedin_post(italic_url, style="unicode").formatted_text
+        == "https://example.com/docs"
+    )

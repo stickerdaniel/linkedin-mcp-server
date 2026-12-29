@@ -240,8 +240,7 @@ def _format_inline(text: str, *, style: PostFormatStyle) -> str:
                 is_opener = (
                     not prev_ch.isalnum()
                     and prev_ch != "_"
-                    and bool(next_ch)
-                    and not next_ch.isspace()
+                    and (not next_ch or not next_ch.isspace())
                 )
                 is_closer = (
                     not next_ch.isalnum()
