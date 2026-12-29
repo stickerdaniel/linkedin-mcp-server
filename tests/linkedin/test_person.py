@@ -1691,8 +1691,14 @@ class TestGetSidebarProfiles:
             await reader.get_sidebar_profiles("testuser")
 
     async def test_raw_exception_from_show_all_keeps_inline_profiles(
-        self, mock_page, isolate_profile_dir
+        self, mock_page, isolate_profile_dir, monkeypatch, caplog
     ):
+        def disk_full(*_args, **_kwargs):
+            raise OSError(28, "No space left on device")
+
+        monkeypatch.setattr(
+            "linkedin_mcp_server.error_diagnostics.secure_write_text", disk_full
+        )
         show_all_url = "https://www.linkedin.com/search/results/people/?keywords=test"
         sidebar_js_result = {
             "sections": {"more_profiles_for_you": ["/in/alice/"]},
@@ -1723,9 +1729,11 @@ class TestGetSidebarProfiles:
 
         assert result["sidebar_profiles"] == {"more_profiles_for_you": ["/in/alice/"]}
         error = result["section_errors"]["more_profiles_for_you"]
-        assert error["error_type"] == "RuntimeError"
-        assert error["error_message"] == "navigation failed"
-        assert error["target_url"] == show_all_url
+        assert error == {
+            "error_type": "RuntimeError",
+            "error_message": "navigation failed",
+        }
+        assert "RuntimeError: navigation failed" in caplog.text
 
     async def test_skips_show_all_when_url_contains_premium(self, mock_page):
         """Show all URL containing /premium is skipped without navigation."""

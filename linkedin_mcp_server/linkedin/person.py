@@ -12,6 +12,7 @@ from patchright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from linkedin_mcp_server.core.destination import is_linkedin_landing
 from linkedin_mcp_server.core.exceptions import LinkedInOperationError
+from linkedin_mcp_server.core.proxy_errors import redact_proxy_credentials
 from linkedin_mcp_server.error_diagnostics import build_issue_diagnostics
 from linkedin_mcp_server.linkedin.capture import (
     CaptureMode,
@@ -439,12 +440,16 @@ class PersonReader:
             except LinkedInOperationError:
                 raise
             except Exception as e:
-                section_errors[section_key] = build_issue_diagnostics(
-                    e,
-                    context="get_sidebar_profiles",
-                    target_url=show_all_url,
-                    section_name=section_key,
+                logger.warning(
+                    "Failed to navigate to Show all for section %s: %s",
+                    section_key,
+                    show_all_url,
+                    exc_info=True,
                 )
+                section_errors[section_key] = {
+                    "error_type": type(e).__name__,
+                    "error_message": redact_proxy_credentials(str(e)),
+                }
                 continue
 
             if "/premium" in self._session.page.url:
