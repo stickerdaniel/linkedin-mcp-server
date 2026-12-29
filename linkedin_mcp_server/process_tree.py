@@ -797,6 +797,10 @@ def _patchright_driver_process(playwright: Any) -> Any:
     impl = getattr(playwright, "_impl_obj", playwright)
     connection = getattr(impl, "_connection", None)
     transport = getattr(connection, "_transport", None)
+    if transport is None:
+        # Patchright 1.66.1 keeps it on the client behind ``stop`` instead.
+        manager = getattr(getattr(playwright, "stop", None), "__self__", None)
+        transport = getattr(getattr(manager, "_client", None), "_transport", None)
     process = getattr(transport, "_proc", None)
     if process is None:
         raise ProcessTreeError("Patchright exposed no driver process to contain")

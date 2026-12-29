@@ -3781,6 +3781,14 @@ class TestTheBrowserLaunchJob:
         with pytest.raises(process_tree.ProcessTreeError, match="no driver process"):
             process_tree._patchright_driver_process(SimpleNamespace())
 
+    def test_the_driver_is_found_in_the_patchright_1_66_layout(self):
+        process = object()
+        client = SimpleNamespace(_transport=SimpleNamespace(_proc=process))
+        stop = SimpleNamespace(__self__=SimpleNamespace(_client=client))
+        playwright = SimpleNamespace(stop=stop)
+
+        assert process_tree._patchright_driver_process(playwright) is process
+
     def test_a_drained_job_is_ended_and_its_handle_released(
         self, monkeypatch: pytest.MonkeyPatch
     ):
