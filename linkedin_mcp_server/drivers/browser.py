@@ -171,17 +171,17 @@ async def _log_feed_failure_context(
 
     try:
         title = await page.title()
-    except Exception:
+    except Exception:  # noqa: BLE001
         title = ""
 
     try:
         remember_me = (await page.locator("#rememberme-div").count()) > 0
-    except Exception:
+    except Exception:  # noqa: BLE001
         remember_me = False
 
     try:
         body_text = await page.evaluate("() => document.body?.innerText || ''")
-    except Exception:
+    except Exception:  # noqa: BLE001
         body_text = ""
 
     if not isinstance(body_text, str):

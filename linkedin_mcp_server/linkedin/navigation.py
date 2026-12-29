@@ -90,24 +90,24 @@ class PageNavigator:
         page = self._session.page
         try:
             title = await page.title()
-        except Exception:
+        except Exception:  # noqa: BLE001
             title = ""
 
         try:
             auth_barrier = await detect_auth_barrier(page)
-        except Exception:
+        except Exception:  # noqa: BLE001
             auth_barrier = None
 
         try:
             remember_me_visible = (await page.locator("#rememberme-div").count()) > 0
-        except Exception:
+        except Exception:  # noqa: BLE001
             remember_me_visible = False
 
         try:
             body_marker = self._normalize_body_marker(
                 await page.evaluate("() => document.body?.innerText || ''")
             )
-        except Exception:
+        except Exception:  # noqa: BLE001
             body_marker = ""
 
         logger.warning(
@@ -223,7 +223,7 @@ class PageNavigator:
                     "extractor-after-goto",
                     extra={"target_url": url, "wait_until": wait_until},
                 )
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 # Ahead of the traces below: they record the raw exception text,
                 # which for a proxy failure can quote the proxy URL and land a
                 # password in trace.jsonl. Converting here also keeps a proxy
@@ -388,7 +388,7 @@ class PageNavigator:
         """
         try:
             origin = await self._session.page.evaluate("() => performance.timeOrigin")
-        except Exception:
+        except Exception:  # noqa: BLE001
             return None
         return origin if isinstance(origin, (int, float)) else None
 

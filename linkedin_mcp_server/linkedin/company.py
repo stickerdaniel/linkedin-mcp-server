@@ -100,7 +100,7 @@ class CompanyReader:
                         section_errors[section_name] = extracted.error
                 except LinkedInOperationError:
                     raise
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001
                     logger.warning("Error reading section %s: %s", section_name, e)
                     section_errors[section_name] = build_issue_diagnostics(
                         e,

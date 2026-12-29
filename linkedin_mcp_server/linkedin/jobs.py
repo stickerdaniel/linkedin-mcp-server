@@ -207,7 +207,7 @@ class JobReader:
             read = await self._pages.read_apply_link(url, job_id, self._apply_text)
         except LinkedInOperationError:
             raise
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning("Failed to read how %s takes applications: %s", url, e)
             return {
                 "url": url,
@@ -252,7 +252,7 @@ class JobReader:
                 "url": url,
                 "section_errors": {"form": easy_apply_draft_section_error()},
             }
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning("Failed to read the Easy Apply form of %s: %s", url, e)
             return {
                 "url": url,
@@ -315,7 +315,7 @@ class JobReader:
                 "submitted": False,
                 "section_errors": {"form": easy_apply_draft_section_error()},
             }
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning("Failed to answer the Easy Apply form of %s: %s", url, e)
             return {
                 "url": url,
@@ -686,7 +686,7 @@ class JobReader:
                     total_pages_queried = True
                     try:
                         total_pages = await self._pages._get_total_search_pages()
-                    except Exception as e:
+                    except Exception as e:  # noqa: BLE001
                         logger.debug("Could not read total pages: %s", e)
                     else:
                         if total_pages is not None:
@@ -740,7 +740,7 @@ class JobReader:
                     )
                 except LinkedInOperationError:
                     raise
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001
                     logger.debug("Could not read promoted jobs: %s", e)
                     promoted_complete = False
                 else:
@@ -795,7 +795,7 @@ class JobReader:
 
             except LinkedInOperationError:
                 raise
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001
                 logger.warning("Error on search page %d: %s", page_num + 1, e)
                 section_errors["search_results"] = build_issue_diagnostics(
                     e,
@@ -863,7 +863,7 @@ class JobReader:
             outcome = await self._pages.dismiss_listed_card(job_id, deadline)
         except LinkedInOperationError:
             raise
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning("Could not dismiss job %s: %s", job_id, e)
             return "not_dismissed"
         if outcome == "absent":
@@ -894,7 +894,7 @@ class JobReader:
             )
         except LinkedInOperationError:
             raise
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.debug("Could not read results above the notice: %s", e)
             return False
         return organic == 0
@@ -1032,7 +1032,7 @@ class JobReader:
                     total_pages_queried = True
                     try:
                         total_pages = await self._pages._get_total_list_pages()
-                    except Exception as e:
+                    except Exception as e:  # noqa: BLE001
                         logger.debug("Could not read saved-jobs page count: %s", e)
                     else:
                         if total_pages is not None:
@@ -1079,7 +1079,7 @@ class JobReader:
 
             except LinkedInOperationError:
                 raise
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001
                 logger.warning("Error on saved jobs page %d: %s", page_num + 1, e)
                 section_errors["saved_jobs"] = build_issue_diagnostics(
                     e,

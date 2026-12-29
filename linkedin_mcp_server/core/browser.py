@@ -249,7 +249,7 @@ class BrowserManager:
             return None
         try:
             registry_path = playwright.chromium.executable_path
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             logger.debug("Could not resolve the browser executable: %s", exc)
             return None
         # The registry answers with `... || ""` when nothing is installed, and
@@ -473,7 +473,7 @@ class BrowserManager:
                     await asyncio.wait_for(
                         driver.stop(), timeout=_CLEANUP_TIMEOUT_SECONDS
                     )
-                except Exception as stop_exc:
+                except Exception as stop_exc:  # noqa: BLE001
                     logger.warning(
                         "The refused driver did not stop (%s); aborting the fallback.",
                         type(stop_exc).__name__,
@@ -525,7 +525,7 @@ class BrowserManager:
                         self.user_data_dir,
                         **context_options,
                     )
-                except Exception as retry_exc:
+                except Exception as retry_exc:  # noqa: BLE001
                     # Logged before it is discarded. The raise below keeps the
                     # first error because that is the one that says what went
                     # wrong, but losing the second entirely would leave whoever
@@ -735,7 +735,7 @@ class BrowserManager:
                     "Timed out closing browser context after %ss",
                     _CLEANUP_TIMEOUT_SECONDS,
                 )
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 confirmed = False
                 logger.error("Error closing browser context: %s", exc)
 
@@ -750,7 +750,7 @@ class BrowserManager:
                     "Timed out stopping playwright after %ss",
                     _CLEANUP_TIMEOUT_SECONDS,
                 )
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 confirmed = False
                 logger.error("Error stopping playwright: %s", exc)
 
@@ -871,7 +871,7 @@ class BrowserManager:
                 "The previous tab did not close within %ss; using a new one",
                 _CLEANUP_TIMEOUT_SECONDS,
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             logger.warning("Could not close the previous tab: %s", exc)
         else:
             return True

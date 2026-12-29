@@ -312,7 +312,7 @@ class PersonReader:
                         profile_urn = await self._profile_page._extract_profile_urn()
                 except LinkedInOperationError:
                     raise
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001
                     logger.warning("Error reading section %s: %s", section_name, e)
                     section_errors[section_name] = build_issue_diagnostics(
                         e,

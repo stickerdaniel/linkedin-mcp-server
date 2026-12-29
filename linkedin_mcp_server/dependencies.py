@@ -115,7 +115,7 @@ async def handle_auth_error(
     logger.warning("Stale session detected; closing browser and triggering re-login")
     try:
         await close_browser()
-    except Exception as close_exc:
+    except Exception as close_exc:  # noqa: BLE001
         logger.warning("Failed to close stale browser (ignored): %s", close_exc)
     finally:
         # In a `finally`, and that is the whole point of it. `close_browser`
@@ -186,7 +186,7 @@ async def restart_dead_docker_login(
     logger.warning("Retiring the dead Docker session for a sign-in in the chat")
     try:
         await close_browser()
-    except Exception as close_exc:
+    except Exception as close_exc:  # noqa: BLE001
         logger.warning("Failed to close stale browser (ignored): %s", close_exc)
     if get_profile_lease().browser_open:
         raise BrowserShutdownUnconfirmedError()
@@ -213,9 +213,9 @@ def tool_errors[**P, R](fn: Callable[P, Awaitable[R]]) -> Callable[P, Awaitable[
             ctx = signature.bind_partial(*args, **kwargs).arguments.get("ctx")
             try:
                 await handle_auth_error(e, ctx)
-            except Exception as relogin_exc:
+            except Exception as relogin_exc:  # noqa: BLE001
                 raise_tool_error(relogin_exc, wrapper.__name__)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             raise_tool_error(e, wrapper.__name__)
 
     return wrapper
@@ -259,7 +259,7 @@ async def _shut_down_unusable_browser(browser: BrowserManager) -> BrowserManager
     failure: Exception | None = None
     try:
         outcome = await close_unusable_browser(browser)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         # Settlement has already run unconfirmed and kept the lease.
         logger.warning("Shutting down the stopped browser failed: %s", exc)
         failure, outcome = exc, False
@@ -293,7 +293,7 @@ async def get_ready_extractor(
         # Boundary validation may run first, but no tool work has started here,
         # so the client may safely run the call again once it has signed in.
         await handle_auth_error(e, ctx, nothing_ran_yet=True)  # always raises
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         if isinstance(e, NetworkError) and _is_browser_binary_missing_error(e):
             invalidate_browser_setup()
             raise_tool_error(

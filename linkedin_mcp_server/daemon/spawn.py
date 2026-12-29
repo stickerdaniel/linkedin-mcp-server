@@ -760,7 +760,7 @@ def _settle_commit_result(
     """
     try:
         attachment = inspector.inspect_until(timeout=timeout).attachment
-    except Exception:
+    except Exception:  # noqa: BLE001
         return Started.UNCERTAIN
     if attachment is not None and attachment.descriptor.instance_id == instance_id:
         return Started.YES

@@ -126,7 +126,7 @@ def configure_logging(log_level: str = "WARNING", json_format: bool = False) -> 
         root_logger.removeHandler(handler)
         try:
             handler.close()
-        except Exception:
+        except Exception:  # noqa: BLE001
             pass
 
     global _TRACE_CLEANUP_REGISTERED, _TRACE_FILE_HANDLER

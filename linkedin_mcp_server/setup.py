@@ -405,7 +405,7 @@ async def _run_bounded_viewer_login(
                     await login_task
                 except asyncio.CancelledError:
                     pass
-                except BaseException as exc:
+                except BaseException as exc:  # noqa: BLE001
                     cleanup_error = exc
 
     if cleanup_error is not None:
@@ -446,7 +446,7 @@ def run_profile_creation(
             f"{VIEWER_WALL_SECONDS:.0f}-second limit"
         )
         return False
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         print(f"Profile creation failed: {e}")
         return False
 
@@ -463,6 +463,6 @@ def run_interactive_setup() -> bool:
 
     try:
         return asyncio.run(interactive_login())
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         print(f"Login failed: {e}")
         return False

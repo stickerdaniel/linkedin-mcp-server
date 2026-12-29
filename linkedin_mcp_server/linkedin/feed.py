@@ -160,7 +160,7 @@ class FeedReader:
             return await self._extract_feed_once(num_posts, max_scrolls)
         except LinkedInOperationError:
             raise
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning("Failed to extract feed: %s", e)
             return ExtractedSection(
                 text="",
@@ -194,7 +194,7 @@ class FeedReader:
             async def _read() -> None:
                 try:
                     body = await resp.body()
-                except Exception:
+                except Exception:  # noqa: BLE001
                     return
                 if not body:
                     return

@@ -251,7 +251,7 @@ def _public_issue_diagnostics(
 def _safe_source_profile_dir():
     try:
         return get_source_profile_dir()
-    except Exception:
+    except Exception:  # noqa: BLE001
         return (Path.home() / ".linkedin-mcp" / "profile").expanduser()
 
 
@@ -286,7 +286,7 @@ def _find_existing_issues(payload: dict[str, Any]) -> list[dict[str, Any]]:
     try:
         with urlopen(request, timeout=3) as response:
             data = json.loads(response.read().decode("utf-8"))
-    except Exception:
+    except Exception:  # noqa: BLE001
         return []
 
     issues: list[dict[str, Any]] = []

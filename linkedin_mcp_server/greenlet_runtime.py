@@ -103,7 +103,7 @@ def _installed_greenlet() -> str:
     """
     try:
         return version("greenlet") or _UNKNOWN
-    except Exception:
+    except Exception:  # noqa: BLE001
         return _UNKNOWN
 
 

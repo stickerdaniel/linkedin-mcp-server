@@ -534,7 +534,7 @@ def register_login_app(mcp: FastMCP, *, tool_timeout: float) -> None:
                 return error_result(str(exc), ErrorCode.AUTH_REQUIRED)
         try:
             shown = await _start_or_join(ctx)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             raise_tool_error(exc, "open_login")
         if isinstance(shown, str):
             return ToolResult(content=[mt.TextContent(type="text", text=shown)])

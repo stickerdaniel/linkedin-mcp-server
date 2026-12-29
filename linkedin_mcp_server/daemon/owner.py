@@ -1206,7 +1206,7 @@ def main(argv: list[str] | None = None) -> int:
         # Before anything else touches the configuration, which arrives only
         # after this process has answered HELLO with its own build.
         handover = _read_handover(channel)
-    except BaseException:
+    except BaseException:  # noqa: BLE001
         bootstrap.report(BOOTSTRAP_CONFIGURATION)
         _close_startup_channel(channel)
         return 1
@@ -1224,7 +1224,7 @@ def main(argv: list[str] | None = None) -> int:
         set_process_role(ServerRole.OWNER)
         profile = Path(config.browser.user_data_dir).expanduser().resolve()
         auth_root = auth_root_dir(profile)
-    except BaseException:
+    except BaseException:  # noqa: BLE001
         bootstrap.report(BOOTSTRAP_STATE)
         handshake.abort()
         handshake.close()
@@ -1235,7 +1235,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         try:
             lock = _take_lock(auth_root)
-        except Exception:
+        except Exception:  # noqa: BLE001
             bootstrap.report(BOOTSTRAP_LOCK)
             handshake.abort()
             return 1
@@ -1245,7 +1245,7 @@ def main(argv: list[str] | None = None) -> int:
 
         try:
             log_path = _attach_daemon_log(auth_root)
-        except BaseException:
+        except BaseException:  # noqa: BLE001
             bootstrap.report(BOOTSTRAP_LOG)
             handshake.abort()
             return 1
@@ -1253,7 +1253,7 @@ def main(argv: list[str] | None = None) -> int:
 
         try:
             configure_logging(log_level=config.server.log_level, json_format=True)
-        except BaseException:
+        except BaseException:  # noqa: BLE001
             handshake.fail()
             return 1
 

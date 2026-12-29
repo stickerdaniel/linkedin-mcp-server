@@ -816,7 +816,7 @@ class OwnerForwarder(Provider):
                 try:
                     await _pin(session, hop)
                     decided = _Decided(value=await operation(session))
-                except Exception as failed:
+                except Exception as failed:  # noqa: BLE001
                     decided = _Decided(error=failed)
         except Exception as closing:
             if decided is None:
