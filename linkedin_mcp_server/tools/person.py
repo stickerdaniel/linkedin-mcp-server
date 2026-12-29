@@ -344,6 +344,8 @@ def register_person_tools(
         Returns:
             Dict with url and sidebar_profiles mapping section key to a list of
             /in/username/ paths. Only sections present on the page are included.
+            section_errors is present when a "Show all" page failed to load; that
+            section then holds only the profiles from the sidebar.
         """
         linkedin_username = normalize_person_identifier(linkedin_username)
         extractor = await get_ready_extractor(ctx, tool_name="get_sidebar_profiles")

@@ -395,6 +395,7 @@ class PersonReader:
         Returns:
             Dict with url and sidebar_profiles mapping section key to list of
             /in/username/ paths. Sections absent from the page are omitted.
+            section_errors names each section whose "Show all" page failed.
         """
         username = normalize_person_identifier(username)
         url = person_profile_url(username, "/")
@@ -414,6 +415,7 @@ class PersonReader:
 
         sidebar_profiles: dict[str, list[str]] = dict(sidebar_data.get("sections", {}))
         show_all_urls: dict[str, str] = dict(sidebar_data.get("showAllUrls", {}))
+        section_errors: dict[str, dict[str, Any]] = {}
 
         first_show_all = True
         for section_key, show_all_url in show_all_urls.items():
@@ -436,11 +438,12 @@ class PersonReader:
                 await self._navigator._navigate_to_page(show_all_url)
             except LinkedInOperationError:
                 raise
-            except Exception:
-                logger.debug(
-                    "Failed to navigate to Show all for section %s: %s",
-                    section_key,
-                    show_all_url,
+            except Exception as e:
+                section_errors[section_key] = build_issue_diagnostics(
+                    e,
+                    context="get_sidebar_profiles",
+                    target_url=show_all_url,
+                    section_name=section_key,
                 )
                 continue
 
@@ -474,10 +477,13 @@ class PersonReader:
                     merged.append(link)
             sidebar_profiles[section_key] = merged
 
-        return {
+        result: dict[str, Any] = {
             "url": url,
             "sidebar_profiles": sidebar_profiles,
         }
+        if section_errors:
+            result["section_errors"] = section_errors
+        return result
 
     async def search_people(
         self,

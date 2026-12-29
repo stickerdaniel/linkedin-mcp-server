@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import asdict
 import json
+import logging
 import socket
 from pathlib import Path
 from typing import Any
@@ -30,6 +31,8 @@ from linkedin_mcp_server.session_state import (
     runtime_storage_state_path,
 )
 
+logger = logging.getLogger(__name__)
+
 ISSUE_URL = "https://github.com/stickerdaniel/linkedin-mcp-server/issues/new/choose"
 PACKET_SKILL_URL = (
     "https://github.com/stickerdaniel/linkedin-mcp-server/blob/main/"
@@ -52,7 +55,8 @@ def build_issue_diagnostics(
     target_url: str | None = None,
     section_name: str | None = None,
 ) -> dict[str, Any]:
-    """Write local evidence notes and return MCP-safe diagnostic locations."""
+    """Log the traceback, write local notes and return MCP-safe locations."""
+    logger.warning("Failure details for %s", context, exc_info=exception)
     timestamp = utcnow_iso()
     source_profile_dir = _safe_source_profile_dir()
     current_runtime_id = get_runtime_id()

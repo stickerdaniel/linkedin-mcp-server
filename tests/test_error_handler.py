@@ -12,6 +12,7 @@ from linkedin_mcp_server.core.exceptions import (
     RateLimitError,
     PageReadError,
 )
+from linkedin_mcp_server.config.schema import AppConfig
 from linkedin_mcp_server.error_handler import CodedToolError, raise_tool_error
 from linkedin_mcp_server.exceptions import (
     AuthenticationInProgressError,
@@ -523,3 +524,28 @@ class TestAnAlreadyShapedToolErrorPassesThrough:
 
         # That the pass-through is for ToolError only, and an unknown exception
         # still reaches the catch-all, is `test_reraises_unknown_exception` above.
+
+
+def test_an_unexpected_error_logs_its_cause_without_credentials(monkeypatch, caplog):
+    user = "acct" + "zone9"
+    secret = "s3" + "cr3t"
+    config = AppConfig()
+    config.browser.proxy_server = "http://gate.example:7000"
+    config.browser.proxy_username = user
+    config.browser.proxy_password = secret
+    monkeypatch.setattr("linkedin_mcp_server.config.get_config", lambda: config)
+
+    with pytest.raises(RuntimeError) as caught:
+        try:
+            try:
+                raise OSError(f"refused by http://{user}:{secret}@gate.example")
+            except OSError as cause:
+                raise RuntimeError("the tab did not open") from cause
+        except RuntimeError as error:
+            raise_tool_error(error, "get_person_profile")
+
+    assert "OSError: refused by http://***:***@gate.example" in caplog.text
+    assert "RuntimeError: the tab did not open" in caplog.text
+    assert user not in caplog.text
+    assert secret not in caplog.text
+    assert caught.value.__cause__ is None

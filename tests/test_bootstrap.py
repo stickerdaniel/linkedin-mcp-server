@@ -1251,6 +1251,44 @@ class TestSetupGate:
         assert retry_task is not None
         await retry_task
 
+    @pytest.mark.parametrize(
+        ("error", "detail"),
+        [
+            (KeyError("revision"), "KeyError: 'revision'"),
+            (TimeoutError(), "TimeoutError"),
+        ],
+    )
+    async def test_a_foreign_setup_failure_names_its_type_and_place(
+        self, isolate_profile_dir, monkeypatch, caplog, error, detail
+    ):
+        from linkedin_mcp_server import bootstrap
+        from linkedin_mcp_server.exceptions import BrowserSetupFailedError
+
+        fail = asyncio.Event()
+
+        async def read_the_revision(**_kwargs: object) -> None:
+            await fail.wait()
+            raise error
+
+        config = SimpleNamespace(browser=SimpleNamespace(chrome_path=None))
+        monkeypatch.setattr(bootstrap, "get_config", lambda: config)
+        monkeypatch.setattr(bootstrap, "_browser_setup_ready", lambda: False)
+        monkeypatch.setattr(bootstrap, "_run_browser_setup", read_the_revision)
+        initialize_bootstrap("managed")
+
+        with pytest.raises(BrowserSetupInProgressError):
+            await ensure_tool_ready_or_raise("get_person_profile")
+        task = get_bootstrap_state().setup_task
+        assert task is not None
+        fail.set()
+        await asyncio.wait([task])
+
+        with pytest.raises(BrowserSetupFailedError) as caught:
+            await ensure_tool_ready_or_raise("get_person_profile")
+
+        assert str(caught.value) == detail
+        assert "in read_the_revision" in caplog.text
+
     async def test_a_retry_within_the_owner_grace_gets_the_first_failure(
         self, isolate_profile_dir, monkeypatch
     ):

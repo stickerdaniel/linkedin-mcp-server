@@ -7,6 +7,7 @@ to handle.
 """
 
 import logging
+import traceback
 from enum import StrEnum
 from typing import Any, NoReturn
 
@@ -521,7 +522,13 @@ def _shape_tool_error(exception: Exception, context: str = "") -> NoReturn:
         # and calls logger.exception (server.py:1343), which writes the message
         # and the traceback again before masking the client-facing reply. So the
         # exception itself is sanitised, not just the log. `from None` because
-        # the chained original would be printed there too.
+        # the chained original would be printed there too. This log is the one
+        # that keeps the chain, as text masked before any handler sees it.
         safe = redacted_copy(exception)
-        logger.error("Unexpected error%s: %s", ctx, f"{type(safe).__name__}: {safe}")
+        logger.error(
+            "Unexpected error%s: %s\n%s",
+            ctx,
+            f"{type(safe).__name__}: {safe}",
+            redact_proxy_credentials("".join(traceback.format_exception(exception))),
+        )
         raise safe from None
