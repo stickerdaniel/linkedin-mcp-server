@@ -4484,7 +4484,7 @@ class TestPatchrightInstallStreaming:
         from linkedin_mcp_server import bootstrap
 
         custom_temp = tmp_path / "custom_temp"
-        custom_temp.mkdir()
+        custom_temp.mkdir(mode=0o700)
 
         fake_config = SimpleNamespace(
             browser=SimpleNamespace(installer_temp_dir=str(custom_temp))
@@ -4499,9 +4499,9 @@ class TestPatchrightInstallStreaming:
         from linkedin_mcp_server import bootstrap
 
         cli_temp = tmp_path / "cli_temp"
-        cli_temp.mkdir()
+        cli_temp.mkdir(mode=0o700)
         env_temp = tmp_path / "env_temp"
-        env_temp.mkdir()
+        env_temp.mkdir(mode=0o700)
 
         monkeypatch.setenv("INSTALLER_TEMP_DIR", str(env_temp))
         fake_config = SimpleNamespace(
@@ -4519,7 +4519,7 @@ class TestPatchrightInstallStreaming:
         fake_config = SimpleNamespace(browser=SimpleNamespace(installer_temp_dir=None))
         monkeypatch.setattr(bootstrap, "get_config", lambda: fake_config)
         default_temp = tmp_path / "default_temp"
-        default_temp.mkdir()
+        default_temp.mkdir(mode=0o700)
         monkeypatch.setattr(bootstrap.tempfile, "gettempdir", lambda: str(default_temp))
 
         assert bootstrap._installer_temporary_parent() == default_temp.resolve()
