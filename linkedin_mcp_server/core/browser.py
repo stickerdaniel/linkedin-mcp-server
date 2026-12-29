@@ -437,7 +437,7 @@ class BrowserManager:
                 # never returns a context. Retain its group while the Node driver's
                 # ancestry still makes it discoverable.
                 if await self._remember_detached_groups():
-                    raise asyncio.CancelledError
+                    raise asyncio.CancelledError from exc
                 # A headed launch needs somewhere to put a window, and whether
                 # this machine has one cannot be decided from the platform name
                 # alone: a Mac reached over SSH, a launchd daemon, or a CI
@@ -514,7 +514,7 @@ class BrowserManager:
                     # The drain was worth finishing; the fallback is not. Held
                     # back only until this launch was proved gone, and re-raised
                     # now rather than opening a browser nobody is waiting for.
-                    raise asyncio.CancelledError
+                    raise asyncio.CancelledError from exc
                 driver = await self._start_contained_driver()
 
                 context_options["headless"] = True

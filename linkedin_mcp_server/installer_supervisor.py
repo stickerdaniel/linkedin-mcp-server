@@ -22,13 +22,13 @@ if not __package__:
     if _PACKAGE_ROOT not in sys.path:
         sys.path.append(_PACKAGE_ROOT)
 
-from linkedin_mcp_server.process_protocol import (  # noqa: E402
+from linkedin_mcp_server.process_protocol import (
     NONCE_LENGTH,
     new_nonce,
     read_authenticated_status,
     valid_nonce,
 )
-from linkedin_mcp_server.process_tree import (  # noqa: E402
+from linkedin_mcp_server.process_tree import (
     child_exited_without_reaping,
     terminate_process_group,
 )

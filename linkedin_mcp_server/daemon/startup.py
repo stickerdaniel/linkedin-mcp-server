@@ -326,7 +326,9 @@ class _Writer:
             # The write may still complete. Nothing after it may be queued,
             # because the caller can no longer tell which result is whose.
             self._broken = True
-            raise TimeoutError("The daemon did not read its startup input in time")
+            raise TimeoutError(
+                "The daemon did not read its startup input in time"
+            ) from None
         if failure is not None:
             self._broken = True
             raise failure

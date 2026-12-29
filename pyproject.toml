@@ -92,10 +92,10 @@ linkedin_mcp_server = [
 
 [tool.ruff.lint]
 # Preserve Ruff's pre-0.16 default rule set instead of adopting new rules implicitly.
-select = ["E4", "E7", "E9", "F", "BLE001"]
+select = ["E4", "E7", "E9", "F", "BLE001", "B904", "RUF100"]
 
 [tool.ruff.lint.per-file-ignores]
-"!linkedin_mcp_server/**/*.py" = ["BLE001"]
+"!linkedin_mcp_server/**/*.py" = ["BLE001", "B904", "RUF100"]
 
 [tool.ruff.format]
 # Ruff 0.16 added Markdown formatting; keep the formatter's previous file scope.

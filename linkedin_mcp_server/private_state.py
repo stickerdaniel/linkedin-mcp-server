@@ -196,7 +196,7 @@ def harden_directory_entry(path: Path) -> None:
                     raise PrivateStateError(
                         "Private directory creation on Windows requires Python "
                         "3.12.4 or newer"
-                    )
+                    ) from None
                 staged = Path(tempfile.mkdtemp(prefix=".private-", dir=path.parent))
                 try:
                     harden_created_directory(staged)

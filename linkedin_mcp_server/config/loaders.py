@@ -258,7 +258,7 @@ class Choice[T]:
         try:
             return self.spellings[_normalize_env(raw)]
         except KeyError:
-            raise SettingError(self.refusal)
+            raise SettingError(self.refusal) from None
 
     @property
     def values(self) -> tuple[T, ...]:
@@ -303,7 +303,7 @@ def _integer(raw: str) -> int:
     try:
         return int(raw)
     except ValueError:
-        raise SettingError("Must be an integer.")
+        raise SettingError("Must be an integer.") from None
 
 
 def _finite(*, positive: bool, note: str = "") -> Callable[[str], float]:
@@ -317,7 +317,7 @@ def _finite(*, positive: bool, note: str = "") -> Callable[[str], float]:
         try:
             value = float(raw)
         except ValueError:
-            raise SettingError("Must be a number.")
+            raise SettingError("Must be a number.") from None
         if not (math.isfinite(value) and (value > 0 if positive else value >= 0)):
             raise SettingError(f"Must be a {bound} finite number{note}.")
         return value
@@ -330,7 +330,7 @@ def _viewport(raw: str) -> tuple[int, int]:
         width, height = raw.lower().split("x")
         return int(width), int(height)
     except ValueError:
-        raise SettingError("Must be in format WxH (e.g., 1280x720).")
+        raise SettingError("Must be in format WxH (e.g., 1280x720).") from None
 
 
 def _browser_to_import(raw: str) -> str:
@@ -375,7 +375,7 @@ def _http_token_file(raw: str) -> str:
     # Every step, not only the open: Option.given() turns a SettingError into
     # a refusal that names the option, and anything else into a traceback.
     except OSError as error:
-        raise SettingError(f"It cannot be read: {error.strerror or error}.")
+        raise SettingError(f"It cannot be read: {error.strerror or error}.") from error
     finally:
         if descriptor != -1:
             # A failed close must not replace the refusal already on its way.
@@ -478,7 +478,9 @@ class Option[T]:
         try:
             return self.parse(raw)
         except SettingError as error:
-            raise argparse.ArgumentTypeError(f"invalid choice: {raw!r}. {error}")
+            raise argparse.ArgumentTypeError(
+                f"invalid choice: {raw!r}. {error}"
+            ) from error
 
     def given(self, args: argparse.Namespace) -> T | None:
         raw = getattr(args, _dest(self.flag))
@@ -492,7 +494,7 @@ class Option[T]:
         try:
             return self.parse(raw)
         except SettingError as error:
-            raise ConfigurationError(error.describe(self.flag, raw))
+            raise ConfigurationError(error.describe(self.flag, raw)) from error
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -1050,7 +1052,7 @@ def load_from_env(config: AppConfig) -> AppConfig:
         try:
             value = setting.env.parse(raw)
         except SettingError as error:
-            raise ConfigurationError(error.describe(setting.env.key, raw))
+            raise ConfigurationError(error.describe(setting.env.key, raw)) from error
         setting.apply(config, value)
     return config
 

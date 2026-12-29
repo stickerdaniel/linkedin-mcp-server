@@ -1226,7 +1226,7 @@ class WindowsJob:
                     handle, self._win32job.JobObjectBasicAccountingInformation
                 )
                 active = int(accounting["ActiveProcesses"])
-            except BaseException as exc:  # noqa: BLE001 - never treated as empty
+            except BaseException as exc:  # never treated as empty
                 consecutive_failures += 1
                 if consecutive_failures >= _JOB_API_FAILURE_LIMIT:
                     self._retain()
