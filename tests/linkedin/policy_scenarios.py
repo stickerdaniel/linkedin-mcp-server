@@ -1602,7 +1602,7 @@ async def _create_post_scenario() -> dict[str, Any]:
     page.script("evaluate:post_start_button_click", {"status": "clicked"})
     page.script("evaluate:post_dialog_state", {"open": True, "alert": None})
     page.script(
-        "evaluate:message_composer_write",
+        "evaluate:post_editor_write",
         {"status": "written", "matched": True, "observedLength": 15},
     )
     extractor = _extractor(page)

@@ -51,3 +51,12 @@ def test_bold_link_and_bold_bare_url_preserve_destination() -> None:
         bold_url_unicode.formatted_text
         == f"{to_unicode_bold('See')} https://example.com"
     )
+
+    trailing_underscores = "https://example.com/alpha_ and https://example.com/beta_"
+    assert format_linkedin_post(trailing_underscores, style="plain").formatted_text == (
+        trailing_underscores
+    )
+    assert (
+        format_linkedin_post(trailing_underscores, style="unicode").formatted_text
+        == trailing_underscores
+    )

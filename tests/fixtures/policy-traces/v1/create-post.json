@@ -86,7 +86,7 @@
       },
       "call": "create_post",
       "kind": "evaluate",
-      "operation": "message_composer_write",
+      "operation": "post_editor_write",
       "program_digest": "28b676d90694"
     },
     {

@@ -189,7 +189,29 @@ def _format_inline(text: str, *, style: PostFormatStyle) -> str:
 
     def _stash_bare_url(match: re.Match[str]) -> str:
         raw = match.group(0)
-        stripped = raw.rstrip("*_~")
+        before = match.string[: match.start()]
+        stripped = raw
+        while stripped:
+            if stripped.endswith("**") and before.count("**") % 2 == 1:
+                stripped = stripped[:-2]
+            elif stripped.endswith("__") and before.count("__") % 2 == 1:
+                stripped = stripped[:-2]
+            elif stripped.endswith("~~") and before.count("~~") % 2 == 1:
+                stripped = stripped[:-2]
+            elif (
+                stripped.endswith("*")
+                and not stripped.endswith("**")
+                and before.replace("**", "").count("*") % 2 == 1
+            ):
+                stripped = stripped[:-1]
+            elif (
+                stripped.endswith("_")
+                and not stripped.endswith("__")
+                and len(re.findall(r"(?<!\w)_(?!_)", before)) % 2 == 1
+            ):
+                stripped = stripped[:-1]
+            else:
+                break
         trailing = raw[len(stripped) :]
         return _stash(stripped) + trailing
 
