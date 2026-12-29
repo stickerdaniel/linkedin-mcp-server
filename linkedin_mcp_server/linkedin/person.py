@@ -12,6 +12,7 @@ from patchright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from linkedin_mcp_server.core.destination import is_linkedin_landing
 from linkedin_mcp_server.core.exceptions import LinkedInOperationError
+from linkedin_mcp_server.core.proxy_errors import redact_proxy_credentials
 from linkedin_mcp_server.error_diagnostics import build_issue_diagnostics
 from linkedin_mcp_server.linkedin.capture import (
     CaptureMode,
@@ -395,6 +396,7 @@ class PersonReader:
         Returns:
             Dict with url and sidebar_profiles mapping section key to list of
             /in/username/ paths. Sections absent from the page are omitted.
+            section_errors names each section whose "Show all" page failed.
         """
         username = normalize_person_identifier(username)
         url = person_profile_url(username, "/")
@@ -414,6 +416,7 @@ class PersonReader:
 
         sidebar_profiles: dict[str, list[str]] = dict(sidebar_data.get("sections", {}))
         show_all_urls: dict[str, str] = dict(sidebar_data.get("showAllUrls", {}))
+        section_errors: dict[str, dict[str, Any]] = {}
 
         first_show_all = True
         for section_key, show_all_url in show_all_urls.items():
@@ -436,12 +439,17 @@ class PersonReader:
                 await self._navigator._navigate_to_page(show_all_url)
             except LinkedInOperationError:
                 raise
-            except Exception:
-                logger.debug(
+            except Exception as e:
+                logger.warning(
                     "Failed to navigate to Show all for section %s: %s",
                     section_key,
                     show_all_url,
+                    exc_info=True,
                 )
+                section_errors[section_key] = {
+                    "error_type": type(e).__name__,
+                    "error_message": redact_proxy_credentials(str(e)),
+                }
                 continue
 
             if "/premium" in self._session.page.url:
@@ -474,10 +482,13 @@ class PersonReader:
                     merged.append(link)
             sidebar_profiles[section_key] = merged
 
-        return {
+        result: dict[str, Any] = {
             "url": url,
             "sidebar_profiles": sidebar_profiles,
         }
+        if section_errors:
+            result["section_errors"] = section_errors
+        return result
 
     async def search_people(
         self,

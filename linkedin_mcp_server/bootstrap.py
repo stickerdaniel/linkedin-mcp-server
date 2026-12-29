@@ -968,7 +968,7 @@ async def stop_background_browser_setup() -> None:
         _state.last_error = "Browser setup task was cancelled during shutdown"
     except Exception as exc:
         _state.setup_state = SetupState.FAILED
-        _state.last_error = str(exc)
+        _state.last_error = _failure_detail(exc)
     if caller_cancel is not None:
         raise caller_cancel
 
@@ -3924,6 +3924,22 @@ def ensure_browser_installed() -> None:
     _print_whatever_the_stream_takes("   Browser installed.")
 
 
+def _failure_detail(error: Exception) -> str:
+    """What to tell the user about *error*.
+
+    This server's own errors are written for the user. Any other message can be
+    a bare key or empty, so it gets the error's type.
+    """
+    from linkedin_mcp_server.core.exceptions import LinkedInOperationError
+    from linkedin_mcp_server.core.proxy_errors import redact_proxy_credentials
+
+    message = redact_proxy_credentials(str(error))
+    if isinstance(error, (LinkedInMCPError, LinkedInOperationError)) and message:
+        return message
+    name = type(error).__name__
+    return f"{name}: {message}" if message else name
+
+
 def _safe_task_done(task: asyncio.Task[None] | None) -> bool:
     return task is not None and task.done()
 
@@ -3942,8 +3958,12 @@ async def _refresh_background_task_state() -> None:
             logger.warning("Patchright Chromium browser setup task cancelled")
         except Exception as exc:
             _state.setup_state = SetupState.FAILED
-            _state.last_error = str(exc)
-            logger.warning("Patchright Chromium browser setup failed: %s", exc)
+            _state.last_error = _failure_detail(exc)
+            logger.warning(
+                "Patchright Chromium browser setup failed: %s",
+                _state.last_error,
+                exc_info=exc,
+            )
         else:
             _state.setup_state = SetupState.READY
             _state.setup_completed_at = utcnow_iso()
@@ -3962,9 +3982,13 @@ async def _refresh_background_task_state() -> None:
             from linkedin_mcp_server.core.exceptions import AccountRestrictedError
 
             _state.auth_state = AuthState.FAILED
-            _state.last_error = str(exc)
+            _state.last_error = _failure_detail(exc)
             _state.account_restricted = isinstance(exc, AccountRestrictedError)
-            logger.warning("LinkedIn login bootstrap failed: %s", exc)
+            logger.warning(
+                "LinkedIn login bootstrap failed: %s",
+                _state.last_error,
+                exc_info=exc,
+            )
         else:
             # Success is the session on disk now. A login that stood down for a
             # peer reports success too, and a logout since can have removed
