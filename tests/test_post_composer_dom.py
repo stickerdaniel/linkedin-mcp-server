@@ -77,7 +77,7 @@ async def test_post_composer_js_runs_end_to_end_in_chromium(tmp_path) -> None:
 
     try:
         try:
-            browser = await pw.chromium.launch(headless=True)
+            browser = await pw.chromium.launch(channel="chromium", headless=True)
         except Exception as exc:
             pytest.skip(f"chromium unavailable: {exc}")
 

@@ -187,39 +187,108 @@ def _format_inline(text: str, *, style: PostFormatStyle) -> str:
             return stashed_url
         return f"{label} ({stashed_url})"
 
+    def _open_delimiters(before: str) -> set[str]:
+        opened: set[str] = set()
+        i = 0
+        n = len(before)
+        while i < n:
+            if before.startswith("***", i):
+                if "***" in opened:
+                    opened.remove("***")
+                elif "*" in opened and "**" in opened:
+                    opened.remove("*")
+                    opened.remove("**")
+                else:
+                    opened.add("***")
+                i += 3
+            elif before.startswith("___", i):
+                if "___" in opened:
+                    opened.remove("___")
+                elif "_" in opened and "__" in opened:
+                    opened.remove("_")
+                    opened.remove("__")
+                else:
+                    opened.add("___")
+                i += 3
+            elif before.startswith("**", i):
+                if "**" in opened:
+                    opened.remove("**")
+                else:
+                    opened.add("**")
+                i += 2
+            elif before.startswith("__", i):
+                if "__" in opened:
+                    opened.remove("__")
+                else:
+                    opened.add("__")
+                i += 2
+            elif before.startswith("~~", i):
+                if "~~" in opened:
+                    opened.remove("~~")
+                else:
+                    opened.add("~~")
+                i += 2
+            elif before[i] == "*":
+                if "*" in opened:
+                    opened.remove("*")
+                else:
+                    opened.add("*")
+                i += 1
+            elif before[i] == "_":
+                prev_ch = before[i - 1] if i > 0 else ""
+                next_ch = before[i + 1] if i + 1 < n else ""
+                is_opener = not prev_ch.isalnum() and prev_ch != "_"
+                is_closer = not next_ch.isalnum() and next_ch != "_"
+                if "_" in opened and is_closer:
+                    opened.remove("_")
+                elif "_" not in opened and is_opener:
+                    opened.add("_")
+                i += 1
+            else:
+                i += 1
+        return opened
+
     def _strip_closing_delimiters(raw: str, before: str) -> str:
+        opened = _open_delimiters(before)
         stripped = raw
         while stripped:
-            if stripped.endswith("***") and before.count("***") % 2 == 1:
-                stripped = stripped[:-3]
-            elif stripped.endswith("___") and before.count("___") % 2 == 1:
-                stripped = stripped[:-3]
-            elif (
-                stripped.endswith("**")
-                and before.replace("***", "").count("**") % 2 == 1
+            if stripped.endswith("***") and (
+                "***" in opened or ("*" in opened and "**" in opened)
             ):
-                stripped = stripped[:-2]
-            elif (
-                stripped.endswith("__")
-                and before.replace("___", "").count("__") % 2 == 1
-            ):
-                stripped = stripped[:-2]
-            elif stripped.endswith("~~") and before.count("~~") % 2 == 1:
-                stripped = stripped[:-2]
-            elif (
-                stripped.endswith("*")
-                and not stripped.endswith("**")
-                and before.replace("***", "").replace("**", "").count("*") % 2 == 1
-            ):
-                stripped = stripped[:-1]
-            elif stripped.endswith("_") and not stripped.endswith("__"):
-                cleaned = before.replace("___", "").replace("__", "")
-                openers = len(re.findall(r"(?<!\w)_(?!_)", cleaned))
-                closers = len(re.findall(r"(?<!_)_(?!\w)", cleaned))
-                if openers > closers:
-                    stripped = stripped[:-1]
+                if "***" in opened:
+                    opened.remove("***")
                 else:
-                    break
+                    opened.discard("*")
+                    opened.discard("**")
+                stripped = stripped[:-3]
+            elif stripped.endswith("___") and (
+                "___" in opened or ("_" in opened and "__" in opened)
+            ):
+                if "___" in opened:
+                    opened.remove("___")
+                else:
+                    opened.discard("_")
+                    opened.discard("__")
+                stripped = stripped[:-3]
+            elif stripped.endswith("**") and "**" in opened:
+                opened.remove("**")
+                stripped = stripped[:-2]
+            elif stripped.endswith("__") and "__" in opened:
+                opened.remove("__")
+                stripped = stripped[:-2]
+            elif stripped.endswith("~~") and "~~" in opened:
+                opened.remove("~~")
+                stripped = stripped[:-2]
+            elif (
+                stripped.endswith("*") and not stripped.endswith("**") and "*" in opened
+            ):
+                opened.remove("*")
+                stripped = stripped[:-1]
+            elif (
+                stripped.endswith("_") and not stripped.endswith("__") and "_" in opened
+            ):
+                opened.remove("_")
+                stripped = stripped[:-1]
             else:
                 break
         return stripped

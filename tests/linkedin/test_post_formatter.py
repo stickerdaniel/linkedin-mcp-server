@@ -79,3 +79,13 @@ def test_bold_link_and_bold_bare_url_preserve_destination() -> None:
     assert format_linkedin_post(earlier_italics, style="unicode").formatted_text == (
         f"{to_unicode_italic('Heads up')} and {to_unicode_italic('read')} https://example.com/x"
     )
+
+    nested_stars = "**Bold *italic*** and **read https://example.com/docs**"
+    assert format_linkedin_post(nested_stars, style="plain").formatted_text == (
+        "Bold italic and read https://example.com/docs"
+    )
+
+    stray_underscore = "Use foo_ then _see https://example.com/docs_"
+    assert format_linkedin_post(stray_underscore, style="plain").formatted_text == (
+        "Use foo_ then see https://example.com/docs"
+    )
