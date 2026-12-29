@@ -53,7 +53,9 @@ def test_harden_linkedin_tree_does_not_harden_unrelated_parent(tmp_path):
 def test_harden_linkedin_tree_noop_outside_linkedin(tmp_path):
     """Dirs that are not inside .linkedin-mcp are left untouched."""
     unrelated = tmp_path / "other" / "data"
-    unrelated.mkdir(parents=True, mode=0o755)
+    unrelated.mkdir(parents=True)
+    unrelated.parent.chmod(0o755)
+    unrelated.chmod(0o755)
 
     harden_linkedin_tree(unrelated)
 
