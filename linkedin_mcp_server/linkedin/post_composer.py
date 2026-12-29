@@ -220,6 +220,8 @@ _FIND_MATCHING_FILE_INPUT_JS = r"""(kind) => {
     return {found: false};
 }"""
 
+# Toolbar buttons inside [role="dialog"] have no URLs or locale-stable text,
+# so counting enabled non-popup buttons requires inspecting the dialog DOM.
 _TOOLBAR_BUTTON_COUNT_JS = r"""() => {
     const visible = el => {
         if (!el) return false;
@@ -279,6 +281,8 @@ _CLICK_TOOLBAR_BUTTON_JS = r"""(index) => {
     return true;
 }"""
 
+# Media upload progressbar, error alerts, attachment previews, and sub-step
+# Next/Done buttons live only in [role="dialog"] without URL or text stability.
 _SETTLE_MEDIA_SUBSTEP_JS = r"""(docTitle) => {
     const visible = el => {
         if (!el) return false;

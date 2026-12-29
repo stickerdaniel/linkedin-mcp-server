@@ -187,36 +187,59 @@ def _format_inline(text: str, *, style: PostFormatStyle) -> str:
             return stashed_url
         return f"{label} ({stashed_url})"
 
-    def _stash_bare_url(match: re.Match[str]) -> str:
-        raw = match.group(0)
-        before = match.string[: match.start()]
+    def _strip_closing_delimiters(raw: str, before: str) -> str:
         stripped = raw
         while stripped:
-            if stripped.endswith("**") and before.count("**") % 2 == 1:
+            if stripped.endswith("***") and before.count("***") % 2 == 1:
+                stripped = stripped[:-3]
+            elif stripped.endswith("___") and before.count("___") % 2 == 1:
+                stripped = stripped[:-3]
+            elif (
+                stripped.endswith("**")
+                and before.replace("***", "").count("**") % 2 == 1
+            ):
                 stripped = stripped[:-2]
-            elif stripped.endswith("__") and before.count("__") % 2 == 1:
+            elif (
+                stripped.endswith("__")
+                and before.replace("___", "").count("__") % 2 == 1
+            ):
                 stripped = stripped[:-2]
             elif stripped.endswith("~~") and before.count("~~") % 2 == 1:
                 stripped = stripped[:-2]
             elif (
                 stripped.endswith("*")
                 and not stripped.endswith("**")
-                and before.replace("**", "").count("*") % 2 == 1
+                and before.replace("***", "").replace("**", "").count("*") % 2 == 1
             ):
                 stripped = stripped[:-1]
-            elif (
-                stripped.endswith("_")
-                and not stripped.endswith("__")
-                and len(re.findall(r"(?<!\w)_(?!_)", before)) % 2 == 1
-            ):
-                stripped = stripped[:-1]
+            elif stripped.endswith("_") and not stripped.endswith("__"):
+                cleaned = before.replace("___", "").replace("__", "")
+                openers = len(re.findall(r"(?<!\w)_(?!_)", cleaned))
+                closers = len(re.findall(r"(?<!_)_(?!\w)", cleaned))
+                if openers > closers:
+                    stripped = stripped[:-1]
+                else:
+                    break
             else:
                 break
-        trailing = raw[len(stripped) :]
-        return _stash(stripped) + trailing
+        return stripped
 
     text = _LINK_RE.sub(_replace_link, text)
-    text = re.sub(r"https?://\S+", _stash_bare_url, text)
+
+    # Scan bare URLs left-to-right so already-stashed URLs cannot affect
+    # delimiter counts for later URLs on the same line.
+    out_parts: list[str] = []
+    last_pos = 0
+    for url_match in re.finditer(r"https?://\S+", text):
+        out_parts.append(text[last_pos : url_match.start()])
+        before = "".join(out_parts)
+        raw_url = url_match.group(0)
+        clean_url = _strip_closing_delimiters(raw_url, before)
+        trailing = raw_url[len(clean_url) :]
+        out_parts.append(_stash(clean_url) + trailing)
+        last_pos = url_match.end()
+    out_parts.append(text[last_pos:])
+    text = "".join(out_parts)
 
     if style == "unicode":
         text = _BOLD_ITALIC_RE.sub(

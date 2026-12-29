@@ -7,6 +7,7 @@ from linkedin_mcp_server.linkedin.post_formatter import (
     build_raw_post,
     format_linkedin_post,
     to_unicode_bold,
+    to_unicode_italic,
 )
 
 
@@ -59,4 +60,22 @@ def test_bold_link_and_bold_bare_url_preserve_destination() -> None:
     assert (
         format_linkedin_post(trailing_underscores, style="unicode").formatted_text
         == trailing_underscores
+    )
+
+    earlier_url = "https://example.com/a__b and __See https://example.com/docs__"
+    assert format_linkedin_post(earlier_url, style="plain").formatted_text == (
+        "https://example.com/a__b and See https://example.com/docs"
+    )
+
+    triple_underscore = "___See https://example.com/docs___"
+    assert format_linkedin_post(triple_underscore, style="plain").formatted_text == (
+        "See https://example.com/docs"
+    )
+
+    earlier_italics = "_Heads up_ and _read https://example.com/x_"
+    assert format_linkedin_post(earlier_italics, style="plain").formatted_text == (
+        "Heads up and read https://example.com/x"
+    )
+    assert format_linkedin_post(earlier_italics, style="unicode").formatted_text == (
+        f"{to_unicode_italic('Heads up')} and {to_unicode_italic('read')} https://example.com/x"
     )
