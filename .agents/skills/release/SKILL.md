@@ -9,13 +9,13 @@ description: Cut a new linkedin-mcp-server release.
 
 1. Optional highlights: merge a pull request that adds `.github/release-highlights.md` to `main`, a list of up to three `- **Lead-in.** sentence ([#N](link))` bullets of at most 90 characters without the link. The release pull request moves it under `### Highlights` and deletes the file.
 2. The version follows the fragments: `breaking` is a major, `feat` a minor and `fix` a patch release. Set another one with `gh workflow run release-pr.yml -f version=X.Y.Z`.
-3. Wait until no `Release PR` run is active on `main`, then close and reopen the release pull request with your own login. GitHub starts no checks for an update by `github-actions[bot]`, and `PR Title` is required. An edit on its branch lasts until the next update, so each change goes to `main`.
+3. Wait until the last `Release PR` run on `main` succeeded, then close and reopen the release pull request with your own login. GitHub starts no checks for an update by `github-actions[bot]`, and `PR Title` is required. An edit on its branch lasts until the next update, so each change goes to `main`.
 4. After the maintainer approves that version and the checks pass, merge it with `gh pr merge <N> --squash --match-head-commit <sha>`.
 5. Approve the release run's pending `pypi` and `docker` deployments with `gh api -X POST repos/stickerdaniel/linkedin-mcp-server/actions/runs/<run>/pending_deployments -F 'environment_ids[]=19544545047' -F 'environment_ids[]=26928712832' -f state=approved -f comment=Release`, then confirm the tag, PyPI, Docker Hub and the GitHub Release.
 
 The job `thanks` then comments once on each merged pull request that the version credits, except those by the owner or a bot. "Re-run failed jobs" posts only missing comments, up to 7 days after the release.
 
-A fragment that reaches `main` after the last update stops the release run at `Compose release notes`, before anything is published. Revert the release pull request then: its fragments come back, the run of the revert stops at the same step, and the next release pull request has every entry.
+A fragment or a highlights file that reaches `main` after the last update stops the release run before anything is published. Revert the release pull request then, with the title `chore(release): Revert vX.Y.Z`. Its fragments come back, the run of the revert stops too, and the next release pull request has every entry. Ignore the advice in the error to move the entry by hand: a commit that leaves `pyproject.toml` alone starts no release.
 
 `scripts/prepare_release.py` writes the version from `pyproject.toml` into `manifest.json`, `docker-compose.yml`, `.github/mcp/server.json` and the Codex, Claude Code, and Cursor plugin manifests under `plugins/linkedin-mcp-server/`. `release-files` in `release-pr.yml` lists those files. The release publishes and tags the merged commit without committing anything. `prepare_release.py --check` runs in `lint-and-check` and again in the release workflow before anything is published, and fails on any of those files or `uv.lock` that disagrees with `pyproject.toml`.
 

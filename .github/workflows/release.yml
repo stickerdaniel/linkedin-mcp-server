@@ -64,6 +64,24 @@ jobs:
         if: steps.check.outputs.should-release == 'true'
         run: python3 scripts/prepare_release.py --check
 
+      # The previous version has no tag when its own run stopped before
+      # publishing. Its entries, and highlights that missed the release pull
+      # request, would then be in no GitHub release or in the wrong one.
+      - name: Check nothing is left behind
+        if: steps.check.outputs.should-release == 'true'
+        run: |
+          set -euo pipefail
+          PREVIOUS=$(git show HEAD~1:pyproject.toml | python3 -c \
+            'import sys, tomllib; print(tomllib.load(sys.stdin.buffer)["project"]["version"])')
+          if ! git ls-remote --exit-code --tags origin "refs/tags/v$PREVIOUS"; then
+            echo "::error::Found no tag v$PREVIOUS. Revert every release pull request since the last published version."
+            exit 1
+          fi
+          if [ -e .github/release-highlights.md ]; then
+            echo "::error::.github/release-highlights.md is not in this release. Revert the release pull request."
+            exit 1
+          fi
+
       # Composed here, before build and publish-pypi, so a changelog without
       # exactly one section for this version, or a fragment that is not folded
       # into it, stops the release while nothing exists yet that would have to

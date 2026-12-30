@@ -93,6 +93,22 @@ def test_contributors_are_thanked_only_after_the_github_release() -> None:
     }
 
 
+def _git_env(home: Path) -> dict[str, str]:
+    return {
+        "PATH": os.environ["PATH"],
+        "HOME": str(home),
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "core.hooksPath",
+        "GIT_CONFIG_VALUE_0": os.devnull,
+        "GIT_AUTHOR_NAME": "Release Test",
+        "GIT_AUTHOR_EMAIL": "release-test@example.test",
+        "GIT_COMMITTER_NAME": "Release Test",
+        "GIT_COMMITTER_EMAIL": "release-test@example.test",
+    }
+
+
 def _git(cwd: Path, *args: str, env: dict[str, str]) -> None:
     subprocess.run(
         ["git", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", *args],
@@ -111,6 +127,58 @@ def _rev_parse(repo: Path, ref: str) -> str:
         text=True,
         check=True,
     ).stdout.strip()
+
+
+@pytest.mark.parametrize(
+    ("tagged", "highlights", "message"),
+    [
+        (True, False, None),
+        (False, False, "::error::Found no tag v4.25.0."),
+        (True, True, "::error::.github/release-highlights.md is not in this release."),
+    ],
+    ids=["complete", "previous-version-unpublished", "late-highlights"],
+)
+def test_release_stops_when_entries_would_be_lost(
+    tmp_path: Path, tagged: bool, highlights: bool, message: str | None
+) -> None:
+    """Run the workflow's own step on a commit that bumps 4.25.0 to 4.26.0."""
+    check = _workflow()["jobs"]["check-version-bump"]
+    step = _step(check, "Check nothing is left behind")
+    assert step["if"] == _SHOULD_RELEASE
+    names = [step.get("name") for step in check["steps"]]
+    assert names.index(step["name"]) < names.index("Compose release notes")
+
+    env = _git_env(tmp_path)
+    origin = tmp_path / "origin.git"
+    _git(tmp_path, "init", "--bare", "--quiet", str(origin), env=env)
+    repo = tmp_path / "repo"
+    (repo / ".github").mkdir(parents=True)
+    _git(repo, "init", "--quiet", "--initial-branch=main", env=env)
+    _git(repo, "remote", "add", "origin", str(origin), env=env)
+    for version in ("4.25.0", "4.26.0"):
+        (repo / "pyproject.toml").write_text(
+            f'[project]\nname = "demo"\nversion = "{version}"\n', encoding="utf-8"
+        )
+        _git(repo, "add", ".", env=env)
+        _git(repo, "commit", "--quiet", "-m", version, env=env)
+    if tagged:
+        _git(repo, "push", "--quiet", "origin", "HEAD~1:refs/tags/v4.25.0", env=env)
+    if highlights:
+        (repo / ".github/release-highlights.md").write_text("- Late.\n", "utf-8")
+
+    result = subprocess.run(
+        ["bash", "-e"],
+        input=step["run"],
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+
+    assert result.returncode == (0 if message is None else 1), result.stderr
+    assert (message or "refs/tags/v4.25.0") in result.stdout
 
 
 @pytest.mark.parametrize(
@@ -141,19 +209,7 @@ def test_tag_step_tags_only_the_released_commit(
         "${{ needs.check-version-bump.outputs.new-version }}"
     )
     step = _step(job, "Create release tag")
-    env = {
-        "PATH": os.environ["PATH"],
-        "HOME": str(tmp_path),
-        "GIT_CONFIG_GLOBAL": os.devnull,
-        "GIT_CONFIG_NOSYSTEM": "1",
-        "GIT_CONFIG_COUNT": "1",
-        "GIT_CONFIG_KEY_0": "core.hooksPath",
-        "GIT_CONFIG_VALUE_0": os.devnull,
-        "GIT_AUTHOR_NAME": "Release Test",
-        "GIT_AUTHOR_EMAIL": "release-test@example.test",
-        "GIT_COMMITTER_NAME": "Release Test",
-        "GIT_COMMITTER_EMAIL": "release-test@example.test",
-    }
+    env = _git_env(tmp_path)
     origin = tmp_path / "origin.git"
     _git(tmp_path, "init", "--bare", "--quiet", str(origin), env=env)
     repo = tmp_path / "repo"
