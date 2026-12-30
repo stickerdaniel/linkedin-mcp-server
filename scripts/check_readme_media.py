@@ -8,23 +8,30 @@ checked out or executed.
 from __future__ import annotations
 
 import argparse
+import json
 import re
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
-from check_changelog_fragment import (
-    INVALID_FILES_DATA,
-    INVALID_PR_DATA,
-    _InputError,
-    _inventory_error,
-    _is_int,
-    _load_files,
-    _read_json,
-    _shown,
+INVALID_PR_DATA = "Unable to read current pull request data."
+INVALID_FILES_DATA = "Unable to read the pull request's changed files."
+INVALID_BODY_HTML = "Unable to read the rendered pull request description."
+
+# The files API lists at most this many files, however many pages are read.
+MAX_FILES = 3000
+TOO_MANY_FILES = (
+    f"This pull request changes more than {MAX_FILES} files, which the files "
+    "API cannot list in full. Split it into smaller pull requests."
+)
+INCOMPLETE_FILES = (
+    "The changed files returned for this pull request do not match its "
+    "changed_files count. Rerun the check."
 )
 
-INVALID_BODY_HTML = "Unable to read the rendered pull request description."
+# Echo a path only when it cannot carry a newline, a workflow command or a
+# bidirectional control character; the name comes from the pull request.
+_SHOWABLE = re.compile(r"[A-Za-z0-9._/+-]{1,200}")
 
 # A maintainer applies this label when a change to a README leaves the
 # rendered page as it was, such as an edit inside an HTML comment.
@@ -71,6 +78,58 @@ class _Rendered(HTMLParser):
 
     def handle_data(self, data: str) -> None:
         self.text.append(data)
+
+
+class _InputError(Exception):
+    pass
+
+
+def _read_json(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        raise _InputError from None
+
+
+def _is_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _load_files(path: Path) -> list[dict[str, Any]]:
+    """Flatten ``gh api --paginate --slurp`` output: a list of pages."""
+    data = _read_json(path)
+    if not isinstance(data, list) or any(not isinstance(page, list) for page in data):
+        raise _InputError
+    files = [entry for page in data for entry in page]
+    for entry in files:
+        if not isinstance(entry, dict):
+            raise _InputError
+        if not isinstance(entry.get("filename"), str):
+            raise _InputError
+        if not isinstance(entry.get("status"), str):
+            raise _InputError
+        patch = entry.get("patch")
+        if patch is not None and not isinstance(patch, str):
+            raise _InputError
+    return files
+
+
+def _inventory_error(changed_files: int, files: list[dict[str, Any]]) -> str | None:
+    """Refuse a file list that cannot be the whole pull request.
+
+    Pagination does not lift the API's ceiling, and a lost or repeated page
+    still parses, so an exempt title would otherwise pass unseen files.
+    """
+    if changed_files > MAX_FILES:
+        return TOO_MANY_FILES
+    names = [entry["filename"] for entry in files]
+    if len(set(names)) != len(names) or len(names) != changed_files:
+        return INCOMPLETE_FILES
+    return None
+
+
+def _shown(path: str) -> str:
+    return path if _SHOWABLE.fullmatch(path) else "a file with an unsafe name"
 
 
 def _load_pr(path: Path) -> tuple[int, bool]:

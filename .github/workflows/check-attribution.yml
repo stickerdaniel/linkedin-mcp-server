@@ -20,6 +20,7 @@ jobs:
         uses: stickerdaniel/post-no-bills@d6c310f1b2c1f30a7f790b82f4a6d670461e17d9 # v4.1.3
         with:
           model-attribution: host
+          additional-attribution-exemptions: github-actions[bot]
         # Bind live evidence to this run, not a later branch-tip lookup.
         env:
           GUARDRAILS_WORKFLOW_REF: ${{ github.workflow_ref }}

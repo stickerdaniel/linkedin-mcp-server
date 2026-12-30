@@ -1,0 +1,49 @@
+# .github/workflows/release-pr.yml
+name: Release PR
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - changelog.d/**
+      - docs/CHANGELOG.md
+      - .github/release-highlights.md
+      - .github/workflows/release-pr.yml
+      - scripts/prepare_release.py
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Replaces the computed version, such as 5.0.0
+      dry-run:
+        type: boolean
+  pull_request:
+    paths:
+      - .github/workflows/release-pr.yml
+      - scripts/prepare_release.py
+
+permissions:
+  contents: read
+
+jobs:
+  release-pr:
+    permissions:
+      contents: write
+      pull-requests: write
+    uses: stickerdaniel/release-captain/.github/workflows/release-pr.yml@d4332e6d5fb7ca3fa7e703ac4e4f4ad5a33d007d # v1.1.0
+    with:
+      version: ${{ inputs.version }}
+      dry-run: ${{ github.event_name == 'pull_request' || inputs.dry-run == true }}
+      changelog: docs/CHANGELOG.md
+      highlights: .github/release-highlights.md
+      prepare: |
+        pipx run uv version "$VERSION" --no-sync
+        python3 scripts/prepare_release.py
+      release-files: |
+        pyproject.toml
+        uv.lock
+        manifest.json
+        docker-compose.yml
+        .github/mcp/server.json
+        plugins/linkedin-mcp-server/.codex-plugin/plugin.json
+        plugins/linkedin-mcp-server/.claude-plugin/plugin.json
+        plugins/linkedin-mcp-server/.cursor-plugin/plugin.json

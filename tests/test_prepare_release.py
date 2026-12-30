@@ -10,6 +10,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+import yaml
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _DERIVED = (
@@ -178,3 +179,13 @@ def test_unknown_registry_type_fails_and_writes_nothing(
     assert result.returncode == 1
     assert ".github/mcp/server.json: unhandled registryType 'npm'" in result.stderr
     assert {path: (tree / path).read_bytes() for path in _DERIVED} == before
+
+
+def test_release_pull_request_may_change_every_versioned_file() -> None:
+    """release-captain refuses a change to a file that `release-files` lacks."""
+    workflow = yaml.safe_load(
+        (_REPO_ROOT / ".github/workflows/release-pr.yml").read_text(encoding="utf-8")
+    )
+    listed = workflow["jobs"]["release-pr"]["with"]["release-files"].split()
+
+    assert sorted(listed) == sorted(["pyproject.toml", "uv.lock", *_DERIVED])

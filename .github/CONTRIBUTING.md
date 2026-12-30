@@ -170,7 +170,9 @@ uv run pre-commit run --all-files   # ruff, ty and both generated-file checks
 A PR of type `feat` or `fix`, or one marked breaking with a `!` right before the colon (`fix(scope)!: Change the error shape`), needs a changelog fragment. The PR Title check fails until it is there.
 
 1. Add `changelog.d/<PR number>.feat.md`, `.fix.md` or `.breaking.md` to match the title. A breaking title always takes `.breaking.md`.
-2. Write one sentence of at most 90 characters that says what changes for users. Leave out the PR link, the release adds it.
+2. Write one sentence of at most 90 characters that says what changes for users. Leave out the PR link, the release pull request adds it.
 3. Push it to the same branch.
 
-If you add or remove the breaking marker later, rename the fragment. Edit an existing fragment instead of running `towncrier create` again, which writes a second, numbered file that the check rejects.
+If you add or remove the breaking marker later, rename the fragment. A PR has one fragment, so edit it instead of adding a second one.
+
+One pull request, `chore(release): Release vX.Y.Z`, is always open while fragments wait for a release. After your PR is merged, its sentence is in the changelog there. When a maintainer merges that pull request, the release goes out and you get a comment on your PR.
