@@ -3441,14 +3441,12 @@ print(os.getpid(), child.pid, file=control, flush=True)
                     )
 
     @_WINDOWS_ONLY
-    async def test_asyncio_assignment_uses_the_real_popen_handle(self, tmp_path: Path):
-        marker = tmp_path / "asyncio-members.txt"
+    async def test_asyncio_assignment_uses_the_real_popen_handle(self):
         script = r"""
 import os
 import subprocess
 import sys
 import time
-from pathlib import Path
 
 child = subprocess.Popen(
     [sys.executable, "-c", "import time; time.sleep(600)"],
@@ -3456,24 +3454,15 @@ child = subprocess.Popen(
     stdout=subprocess.DEVNULL,
     stderr=subprocess.DEVNULL,
 )
-# Through a rename, for the reason given at the detached-group fixture
-# above: existence has to imply the whole line. Measured on Windows CI,
-# where the reader saw the file between its creation and its content and
-# failed unpacking two pids out of nothing.
-marker = Path(sys.argv[1])
-partial = marker.with_name(marker.name + ".partial")
-partial.write_text(f"{os.getpid()} {child.pid}")
-partial.replace(marker)
+print(os.getpid(), child.pid, flush=True)
 time.sleep(600)
 """
         job = process_tree.WindowsJob.anonymous()
         nonce = process_tree.release_nonce()
         process = await asyncio.create_subprocess_exec(
-            *process_tree.windows_gate_command(
-                [sys.executable, "-c", script, str(marker)], nonce
-            ),
+            *process_tree.windows_gate_command([sys.executable, "-c", script], nonce),
             stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
         from linkedin_mcp_server import bootstrap
@@ -3496,23 +3485,15 @@ time.sleep(600)
             process_tree.release_windows_gate(process.stdin, nonce)
             await process.stdin.drain()
 
-            for _ in range(500):
-                if marker.exists():
-                    break
-                if process.returncode is not None:
-                    stderr = (
-                        await process.stderr.read()
-                        if process.stderr is not None
-                        else b""
-                    )
-                    pytest.fail(
-                        "the assigned target exited before creating descendants: "
-                        f"stderr={stderr!r}"
-                    )
-                await asyncio.sleep(0.01)
-            else:
-                pytest.fail("the assigned target did not create its descendants")
-            target_pid, descendant_pid = map(int, marker.read_text().split())
+            assert process.stdout is not None and process.stderr is not None
+            line = await asyncio.wait_for(process.stdout.readline(), timeout=30)
+            if not line:
+                stderr = await process.stderr.read()
+                pytest.fail(
+                    "the assigned target exited before creating descendants: "
+                    f"stderr={stderr!r}"
+                )
+            target_pid, descendant_pid = map(int, line.split())
 
             deadline = asyncio.get_running_loop().time() + 30
             await asyncio.shield(bootstrap._assigned_windows_cleanup(managed, deadline))
