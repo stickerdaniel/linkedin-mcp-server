@@ -1,9 +1,7 @@
 # Changelog
 
-Entries start with the release that adopted towncrier. Earlier releases are
-described on [GitHub Releases](https://github.com/stickerdaniel/linkedin-mcp-server/releases).
-
-<!-- towncrier release notes start -->
+Releases before 4.25.1 are on
+[GitHub Releases](https://github.com/stickerdaniel/linkedin-mcp-server/releases).
 
 ## 4.33.0 (2026-12-18)
 

@@ -192,10 +192,10 @@
     },
     {
       "type": "git",
-      "name": "towncrier",
-      "url": "https://github.com/twisted/towncrier",
-      "branch": "trunk",
-      "specialNotes": "Builds CHANGELOG.md from changelog.d fragments at release time. Configured in pyproject.toml [tool.towncrier]."
+      "name": "releaseCaptain",
+      "url": "https://github.com/stickerdaniel/release-captain",
+      "branch": "main",
+      "specialNotes": "Checks changelog.d fragments, keeps the release pull request open, composes the release notes and thanks contributors. Called from .github/workflows."
     },
     {
       "type": "git",
