@@ -637,6 +637,29 @@ class TestActionChoiceIsStructural:
         )
 
 
+class TestMoreMenu:
+    """The menu the More button opens is the one that counts."""
+
+    async def test_a_hidden_menu_earlier_in_the_page_is_not_waited_on(self, dom_page):
+        # A closed video-player menu sits in <main>, ahead of the More menu's
+        # portal outside it.
+        portal = (
+            "document.body.insertAdjacentHTML('beforeend',"
+            f"'<div role=menu><a href=/preload/custom-invite/?vanityName={USER}>"
+            "x</a></div>')"
+        )
+        card = follow_only_top_card(ENGLISH).replace(
+            "document.body.setAttribute('data-clicked','expander')", portal
+        )
+        hidden = '<ul role="menu" style="display:none"><li>Off</li></ul>'
+        await dom_page.set_content(_page_html(card, hidden))
+        actions = _actions(dom_page)
+
+        assert await actions._open_more_menu() is True
+        signals = await actions._read_action_signals(USER)
+        assert signals.has_invite_anchor is True
+
+
 PORTAL_URL = "https://portal.invalid/interstitial"
 
 

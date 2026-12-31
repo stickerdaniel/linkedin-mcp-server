@@ -527,7 +527,11 @@ class ConnectionActions:
         if not clicked:
             return False
         try:
-            await self._session.page.wait_for_selector("[role='menu']", timeout=3000)
+            # A video player's closed menus are hidden [role='menu'] elements earlier
+            # in the document, and an unfiltered wait sits on the first of those.
+            await self._session.page.wait_for_selector(
+                "[role='menu']:visible", timeout=3000
+            )
             return True
         except PlaywrightTimeoutError:
             logger.debug("More menu did not appear after click")
