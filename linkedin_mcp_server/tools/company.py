@@ -220,8 +220,7 @@ def register_company_tools(
         Operations, etc.). The demographics are unique to this tool.
 
         For filtered search by network degree (1st/2nd/3rd) or location, prefer
-        search_people with current_company set to the company URN id. That path
-        also returns more result pages than the /people/ tab.
+        search_people with current_company set to the company URN id.
 
         The optional keywords filter narrows results by name, title, or skill.
 
