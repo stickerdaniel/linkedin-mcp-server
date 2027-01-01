@@ -87,7 +87,7 @@ jobs:
                   raise SystemExit("Dependency comparison returned snapshot warnings")
           PY
 
-  # Which optional matrices a pull request needs. Full history so the merge base
+  # Which test jobs a pull request needs. Full history so the merge base
   # of a stacked pull request, including a fork, is present. A git failure writes
   # no output; `test` then fails closed.
   changes:
@@ -98,6 +98,7 @@ jobs:
       contents: read
     outputs:
       matrices: ${{ steps.detect.outputs.matrices }}
+      linux: ${{ steps.detect.outputs.linux }}
     steps:
       - name: Checkout the pull request
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -105,11 +106,12 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - name: Detect changes that need optional matrices
+      - name: Detect the test jobs the changes need
         id: detect
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: python3 scripts/ci_changes.py
 
   windows-daemon:
@@ -220,11 +222,40 @@ jobs:
 
       - run: uv cache prune --ci
 
-  # The full Linux suite, including coverage and the browser tests. It starts
-  # immediately: the optional matrices are not on its path. Native differential
-  # rows self-skip without LINKEDIN_MCP_DIFFERENTIAL_CI; that suite is manual.
+  # The tests that read `.agents/`, for a pull request that changes nothing else.
+  # Selected by the name they all have to spell, so a new one joins by itself.
+  agent-files:
+    name: Agent file tests
+    needs: changes
+    if: needs.changes.outputs.linux == 'agents'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The camelCase read shims off, for the reason given at `windows-daemon`.
+    env:
+      FASTMCP_MCP_CAMELCASE_COMPAT: "false"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+
+      - run: uv sync --group dev
+
+      - name: Run the tests that read agent files
+        run: grep -rlF .agents tests --include='test_*.py' | xargs uv run pytest
+
+      - run: uv cache prune --ci
+
+  # The full Linux suite, including coverage and the browser tests. It waits for
+  # the path decision only, and runs unless that names `agent-files` instead: a
+  # push to main has no decision, and a failed one leaves the output empty.
+  # Native differential rows self-skip without LINKEDIN_MCP_DIFFERENTIAL_CI; that
+  # suite is manual.
   linux:
     name: Linux tests
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.linux != 'agents' }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
     # The camelCase read shims off, for the reason given at `windows-daemon`.
@@ -470,11 +501,12 @@ jobs:
   # Branch protection on `main` requires `lint-and-check` and `test` by those
   # names. This job is that check and does not run the suite. `if: always()`
   # so an upstream failure still reaches the decision; a skipped required check
-  # would be a green one. Linux must succeed. A pull request also needs
-  # dependency review and a successful path decision. Optional matrices must
-  # succeed when required and be skipped when not. Any other result fails.
+  # would be a green one. Linux must succeed, or `agent-files` in its place when
+  # the path decision says so. A pull request also needs dependency review and a
+  # successful path decision. Optional matrices must succeed when required and be
+  # skipped when not. Any other result fails.
   test:
-    needs: [linux, dependency-review, changes, windows-daemon, platform-behaviour]
+    needs: [linux, agent-files, dependency-review, changes, windows-daemon, platform-behaviour]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -498,6 +530,8 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           LINUX_RESULT: ${{ needs.linux.result }}
+          AGENT_FILES_RESULT: ${{ needs.agent-files.result }}
+          LINUX_SCOPE: ${{ needs.changes.outputs.linux }}
           DEPENDENCY_REVIEW_RESULT: ${{ needs.dependency-review.result }}
           DETECTION_RESULT: ${{ needs.changes.result }}
           MATRICES: ${{ needs.changes.outputs.matrices }}
