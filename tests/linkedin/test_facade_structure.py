@@ -61,6 +61,7 @@ PUBLIC_SIGNATURES = {
     "search_people": "(self, keywords: 'str', location: 'str | None' = None, network: 'list[str] | None' = None, current_company: 'str | None' = None, connection_of: 'str | None' = None) -> 'dict[str, Any]'",
     "submit_easy_apply": "(self, job_id: 'str', answers: 'Mapping[str, EasyApplyAnswer] | None' = None, follow_company: 'bool' = False, confirm_submit: 'bool' = False) -> 'dict[str, Any]'",
     "search_posts": "(self, keywords: 'str', date_posted: 'str | None' = None, max_pages: 'int' = 3, content_type: 'str | None' = None, sort_by: 'str | None' = None) -> 'dict[str, Any]'",
+    "create_post": "(self, content: 'str', *, confirm_post: 'bool' = False, format_markdown: 'bool' = True, style: 'PostFormatStyle' = 'unicode', bullet_style: 'BulletStyle' = 'bullet', media_paths: 'list[str] | None' = None, document_title: 'str | None' = None) -> 'dict[str, Any]'",
     "send_message": "(self, linkedin_username: 'str', message: 'str', *, confirm_send: 'bool', profile_urn: 'str | None' = None) -> 'dict[str, Any]'",
     "reply_to_conversation": "(self, thread_id: 'str', message: 'str', *, confirm_send: 'bool') -> 'dict[str, Any]'",
 }
@@ -68,6 +69,7 @@ PUBLIC_SIGNATURES = {
 DELEGATES = {
     "click_button_by_text": ("_content", "click_button_by_text"),
     "connect_with_person": ("_connection", "connect_with_person"),
+    "create_post": ("_post_composer", "create_post"),
     "extract_feed": ("_feed", "extract_feed"),
     "extract_page": ("_capture", "extract_page"),
     "get_company_employees": ("_company", "get_company_employees"),
@@ -100,6 +102,7 @@ DELEGATES = {
 DELEGATE_CALLS = {
     "click_button_by_text": "self._content.click_button_by_text(text, scope=scope, timeout=timeout)",
     "connect_with_person": "self._connection.connect_with_person(username, note=note)",
+    "create_post": "self._post_composer.create_post(content, confirm_post=confirm_post, format_markdown=format_markdown, style=style, bullet_style=bullet_style, media_paths=media_paths, document_title=document_title)",
     "extract_feed": "self._feed.extract_feed(num_posts, max_scrolls)",
     "extract_page": "self._capture.extract_page(url, section_name, max_scrolls)",
     "get_company_employees": "self._company.get_company_employees(company_name, keywords, max_scrolls)",
@@ -139,6 +142,7 @@ FACADE_STATE = {
     "_jobs",
     "_message_sender",
     "_person",
+    "_post_composer",
     "_posts",
 }
 

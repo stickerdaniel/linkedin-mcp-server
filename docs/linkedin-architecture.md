@@ -35,6 +35,8 @@ a page-owning collaborator.
 | `message_sender` | `MessageSender` | `page-owning` |
 | `navigation` | `PageNavigator`, `WaitUntil` | `page-owning` |
 | `person` | `PersonReader` | `page-owning` |
+| `post_composer` | `PostComposer` | `page-owning` |
+| `post_formatter` | `BulletStyle`, `DOCUMENT_EXTENSIONS`, `FormattedPost`, `IMAGE_EXTENSIONS`, `LINKEDIN_MAX_IMAGES_PER_POST`, `LINKEDIN_POST_MAX_CHARS`, `LINKEDIN_RECOMMENDED_MAX_HASHTAGS`, `LINKEDIN_SEE_MORE_CHARS`, `LINKEDIN_SEE_MORE_LINES`, `MediaKind`, `PostFormatStyle`, `VIDEO_EXTENSIONS`, `build_raw_post()`, `format_linkedin_post()`, `to_unicode_bold()`, `to_unicode_bold_italic()`, `to_unicode_italic()`, `to_unicode_monospace()`, `to_unicode_strikethrough()`, `validate_media_paths()` | `browser-free` |
 | `posts` | `PostSearch` | `page-owning` |
 | `profile_page` | `MessageTarget`, `MessageTargetResolution`, `ProfilePageReader`, `ReadMessageTarget` | `browser-free` |
 | `search_urls` | `CONTENT_DATE_POSTED_MAP`, `CONTENT_SORT_BY_MAP`, `CONTENT_TYPE_MAP`, `EXPERIENCE_LEVEL_MAP`, `JOB_DATE_POSTED_MAP`, `JOB_TYPE_MAP`, `NETWORK_TOKENS`, `SORT_BY_MAP`, `WORK_TYPE_MAP`, `build_company_search_url()`, `build_content_search_url()`, `build_job_search_url()`, `build_people_search_url()` | `browser-free` |
@@ -51,7 +53,7 @@ a page-owning collaborator.
 - `content` -> `session`, `text`
 - `contracts` -> `identifiers`, `link_metadata`
 - `conversations` -> `content`, `identifiers`, `link_metadata`, `navigation`, `profile_page`, `session`, `text`
-- `extractor` -> `capture`, `company`, `connection_actions`, `content`, `contracts`, `conversations`, `feed`, `job_pages`, `job_policy`, `jobs`, `message_sender`, `navigation`, `person`, `posts`, `profile_page`, `session`, `text`
+- `extractor` -> `capture`, `company`, `connection_actions`, `content`, `contracts`, `conversations`, `feed`, `job_pages`, `job_policy`, `jobs`, `message_sender`, `navigation`, `person`, `post_composer`, `post_formatter`, `posts`, `profile_page`, `session`, `text`
 - `feed` -> `content`, `contracts`, `feed_payload`, `navigation`, `session`, `text`
 - `feed_payload` -> `link_metadata`
 - `fields` -> `capture`
@@ -63,6 +65,8 @@ a page-owning collaborator.
 - `message_sender` -> `contracts`, `identifiers`, `navigation`, `session`
 - `navigation` -> `session`
 - `person` -> `capture`, `contracts`, `fields`, `identifiers`, `link_metadata`, `navigation`, `profile_page`, `search_urls`, `session`, `text`
+- `post_composer` -> `navigation`, `post_formatter`, `session`
+- `post_formatter` -> _(none)_
 - `posts` -> `capture`, `contracts`, `link_metadata`, `search_urls`, `session`
 - `profile_page` -> `session`
 - `search_urls` -> `contracts`
@@ -75,6 +79,7 @@ a page-owning collaborator.
 - `archive_job`
 - `click_button_by_text`
 - `connect_with_person`
+- `create_post`
 - `dismiss_job`
 - `extract_feed`
 - `extract_page`
@@ -112,6 +117,7 @@ a page-owning collaborator.
 - `_jobs`
 - `_message_sender`
 - `_person`
+- `_post_composer`
 - `_posts`
 
 ## Dependency-direction violations

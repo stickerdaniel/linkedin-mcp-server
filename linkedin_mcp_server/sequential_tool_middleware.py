@@ -35,7 +35,7 @@ logger = logging.getLogger(__name__)
 #: browser open. Only a tool whose body cannot reach Chromium belongs here:
 #: anything else would drive the profile unserialized. A tool from the remote
 #: catalog (`is_remote`) is treated the same way: its body is an HTTP request.
-_BROWSERLESS_TOOLS = frozenset({"get_session_status"})
+_BROWSERLESS_TOOLS = frozenset({"format_post", "get_session_status"})
 
 
 class SequentialToolExecutionMiddleware(Middleware):

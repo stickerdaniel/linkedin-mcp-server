@@ -1479,6 +1479,7 @@ TOOL_FACADE_METHODS = {
     "search_jobs",
     "search_people",
     "search_posts",
+    "create_post",
     "submit_easy_apply",
     "send_message",
     "reply_to_conversation",
@@ -1487,7 +1488,7 @@ COMPATIBILITY_METHODS = {"get_page_text", "click_button_by_text"}
 
 
 async def build_policy_traces() -> dict[str, dict[str, Any]]:
-    traces = {
+    return {
         "facade-contract.json": await _facade_contract_trace(),
         "generic-ordinary.json": await _generic_capture_scenario(
             "extract_page__ordinary", "https://www.linkedin.com/in/ada-lovelace/"
@@ -1585,8 +1586,34 @@ async def build_policy_traces() -> dict[str, dict[str, Any]]:
         "archive-conversation-already.json": await _archive_conversation_scenario(
             already=True
         ),
+        "create-post.json": await _create_post_scenario(),
     }
-    return traces
+
+
+async def _create_post_scenario() -> dict[str, Any]:
+    """Preview a formatted LinkedIn post in the feed composer without publishing."""
+    recorder = TraceRecorder(
+        "create_post__preview",
+        _COMMON_ALLOWED | {"keyboard.press"},
+    )
+    clock = FakeClock(recorder)
+    page = _page(recorder)
+    page.goto_landings.append("https://www.linkedin.com/feed/")
+    page.script("evaluate:post_start_button_click", {"status": "clicked"})
+    page.script("evaluate:post_dialog_state", {"open": True, "alert": None})
+    page.script(
+        "evaluate:post_editor_write",
+        {"status": "written", "matched": True, "observedLength": 15},
+    )
+    extractor = _extractor(page)
+    arguments = {"content": "**Hello** LinkedIn!", "confirm_post": False}
+    async with boundaries(recorder, clock):
+        with recorder.context("create_post"):
+            result = await extractor.create_post(
+                "**Hello** LinkedIn!", confirm_post=False
+            )
+    page.assert_clean()
+    return recorder.trace({"method": "create_post", "arguments": arguments}, result)
 
 
 def canonical_json(value: Any) -> str:

@@ -693,6 +693,7 @@ def semantic_program_id(program: str) -> str:
         ("return inspect(target).status === 'valid'", "message_composer_ready"),
         ("submitUsable", "message_composer_state"),
         ("__linkedinMcpComposer =", "message_composer_owner"),
+        ("document.execCommand('insertText', false, arg.text)", "post_editor_write"),
         ("document.execCommand('insertText'", "message_composer_write"),
         ("return pinned.button.disabled", "message_submit_ready"),
         ("inputType: 'deleteContentBackward'", "message_composer_cleanup"),
@@ -730,6 +731,11 @@ def semantic_program_id(program: str) -> str:
         ("lines.includes(heading)", "job_description_ready"),
         ("premium/", "premium_dialog_text"),
         ('main a[href*="/in/"]', "sidebar_expanded_profiles"),
+        ("btn.offsetWidth >= 150", "post_start_button_click"),
+        (
+            'const composer = dialogs.find(d => d.querySelector(\'[role="textbox"][contenteditable="true"]\'));',
+            "post_dialog_state",
+        ),
     )
     for marker, operation in checks:
         if marker in compact:

@@ -1,0 +1,115 @@
+{
+  "call": {
+    "arguments": {
+      "confirm_post": false,
+      "content": "**Hello** LinkedIn!"
+    },
+    "method": "create_post"
+  },
+  "events": [
+    {
+      "call": "create_post",
+      "callback_id": "callback-1",
+      "event": "framenavigated",
+      "kind": "listener.add"
+    },
+    {
+      "call": "create_post",
+      "extra": {
+        "target_url": "https://www.linkedin.com/feed/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-before-goto"
+    },
+    {
+      "call": "create_post",
+      "kind": "navigate",
+      "landed_url": "https://www.linkedin.com/feed/",
+      "requested_url": "https://www.linkedin.com/feed/",
+      "timeout_ms": 30000,
+      "wait_until": "domcontentloaded"
+    },
+    {
+      "call": "create_post",
+      "description": "goto https://www.linkedin.com/feed/",
+      "kind": "boundary.stabilize",
+      "result": null
+    },
+    {
+      "call": "create_post",
+      "extra": {
+        "target_url": "https://www.linkedin.com/feed/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-after-goto"
+    },
+    {
+      "call": "create_post",
+      "kind": "boundary.auth_quick",
+      "result": null
+    },
+    {
+      "call": "create_post",
+      "callback_id": "callback-1",
+      "event": "framenavigated",
+      "kind": "listener.remove"
+    },
+    {
+      "call": "create_post",
+      "kind": "boundary.rate_limit"
+    },
+    {
+      "call": "create_post",
+      "kind": "wait_for_selector",
+      "operation": "main",
+      "selector": "main",
+      "state": "visible",
+      "timeout_ms": null
+    },
+    {
+      "call": "create_post",
+      "kind": "evaluate",
+      "operation": "post_start_button_click",
+      "program_digest": "1bb77a85e85e"
+    },
+    {
+      "call": "create_post",
+      "kind": "evaluate",
+      "operation": "post_dialog_state",
+      "program_digest": "370fa993047d"
+    },
+    {
+      "arg": {
+        "text": "𝗛𝗲𝗹𝗹𝗼 LinkedIn!"
+      },
+      "call": "create_post",
+      "kind": "evaluate",
+      "operation": "post_editor_write",
+      "program_digest": "28b676d90694"
+    },
+    {
+      "call": "create_post",
+      "key": "Escape",
+      "kind": "keyboard.press"
+    }
+  ],
+  "result": {
+    "character_count": 15,
+    "editor_verified": true,
+    "formatted_text": "𝗛𝗲𝗹𝗹𝗼 LinkedIn!",
+    "hashtags": [],
+    "line_count": 1,
+    "posted": false,
+    "remaining_characters": 2985,
+    "retry_safe": true,
+    "see_more_preview": "𝗛𝗲𝗹𝗹𝗼 LinkedIn!",
+    "status": "preview",
+    "url": "https://www.linkedin.com/feed/",
+    "warnings": [],
+    "within_limit": true
+  },
+  "scenario": "create_post__preview",
+  "schema_version": 1
+}

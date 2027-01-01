@@ -157,6 +157,14 @@
       "description": "Search LinkedIn posts/content globally by keyword (the 'Posts' tab) with an optional recency filter (past-24h/past-week/past-month) and content-type filter (e.g. documents); returns unordered candidate permalinks in references"
     },
     {
+      "name": "format_post",
+      "description": "Format Markdown or rich text into LinkedIn-ready post text with Unicode styling, normalized line breaks, character count, and 'See more' fold preview without opening a browser"
+    },
+    {
+      "name": "create_post",
+      "description": "Format and preview (confirm_post=false) or publish (confirm_post=true) a LinkedIn feed post via the browser UI, with optional image, video, or PDF/document attachments"
+    },
+    {
       "name": "get_session_status",
       "description": "Diagnose saved-session files and the serving process's browser state without opening a browser or contacting LinkedIn"
     },

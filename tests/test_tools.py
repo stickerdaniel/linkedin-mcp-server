@@ -64,6 +64,7 @@ def _make_mock_extractor(result: dict) -> MagicMock:
     mock.get_my_profile = AsyncMock(return_value=result)
     mock.search_companies = AsyncMock(return_value=result)
     mock.search_posts = AsyncMock(return_value=result)
+    mock.create_post = AsyncMock(return_value=result)
     mock.get_company_employees = AsyncMock(return_value=result)
     mock.extract_page = AsyncMock(
         return_value=ExtractedSection(text="some text", references=[])
@@ -390,6 +391,7 @@ _A_VALID_CALL = [
     ),
     ("feed", "get_feed", {}),
     ("post", "search_posts", {"keywords": "python"}),
+    ("post", "create_post", {"content": "Hello LinkedIn!", "confirm_post": False}),
 ]
 
 
@@ -426,7 +428,9 @@ async def test_valid_input_reaches_the_patched_readiness_call(
     assert ready.await_args.kwargs == {"tool_name": tool_name}
 
 
-_TOOLS_WITHOUT_A_READINESS_CALL = frozenset({"close_session", "get_session_status"})
+_TOOLS_WITHOUT_A_READINESS_CALL = frozenset(
+    {"close_session", "format_post", "get_session_status"}
+)
 
 
 async def test_the_valid_calls_name_every_tool():
