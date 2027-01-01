@@ -15,7 +15,6 @@ import yaml
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _DERIVED = (
     "manifest.json",
-    "docker-compose.yml",
     ".github/mcp/server.json",
     "plugins/linkedin-mcp-server/.codex-plugin/plugin.json",
     "plugins/linkedin-mcp-server/.claude-plugin/plugin.json",
@@ -81,9 +80,6 @@ def test_sync_writes_the_version_into_every_derived_file(tree: Path) -> None:
         _NEW,
         f"docker.io/stickerdaniel/linkedin-mcp-server:{_NEW}",
     ]
-    assert f"image: stickerdaniel/linkedin-mcp-server:{_NEW}\n" in (
-        tree / "docker-compose.yml"
-    ).read_text(encoding="utf-8")
 
     check = _run(tree, "--check")
     assert check.returncode == 0, check.stderr
@@ -108,59 +104,6 @@ def test_check_names_the_one_stale_file_and_writes_nothing(
     assert named == [stale]
     assert f"{_CURRENT!r}, expected {_NEW!r}" in result.stderr
     assert {path: (tree / path).read_bytes() for path in files} == before
-
-
-@pytest.mark.parametrize(
-    ("compose", "message"),
-    [
-        (
-            "services:\n"
-            "  linkedin-mcp:\n"
-            f"    # image: stickerdaniel/linkedin-mcp-server:{_CURRENT}\n"
-            "    image: stickerdaniel/linkedin-mcp-server:1.0.0\n",
-            f"'1.0.0', expected {_CURRENT!r}",
-        ),
-        (
-            "services:\n"
-            "  linkedin-mcp:\n"
-            f"#   image: stickerdaniel/linkedin-mcp-server:{_CURRENT}\n"
-            "    image: example/other:latest\n"
-            "    command: |\n"
-            f"      image: stickerdaniel/linkedin-mcp-server:{_CURRENT}\n",
-            "no version found",
-        ),
-    ],
-    ids=["stale-live-image", "no-live-image"],
-)
-def test_check_reads_only_the_live_service_image(
-    tree: Path, compose: str, message: str
-) -> None:
-    (tree / "docker-compose.yml").write_text(compose, encoding="utf-8")
-
-    result = _run(tree, "--check")
-
-    assert result.returncode == 1
-    assert f"docker-compose.yml: {message}\n" in result.stderr
-
-
-@pytest.mark.parametrize(
-    "compose",
-    [
-        f'services:\n  linkedin-mcp:\n    image: "stickerdaniel/linkedin-mcp-server:{_CURRENT}"\n',
-        "services:\n"
-        "  linkedin-mcp:\n"
-        "    volumes:\n"
-        "      - ~/.linkedin-mcp:/home/pwuser/.linkedin-mcp\n"
-        f"    image: docker.io/stickerdaniel/linkedin-mcp-server:{_CURRENT}  # pinned\n",
-    ],
-    ids=["quoted", "registry-prefix-and-comment"],
-)
-def test_check_accepts_other_spellings_of_the_image(tree: Path, compose: str) -> None:
-    (tree / "docker-compose.yml").write_text(compose, encoding="utf-8")
-
-    result = _run(tree, "--check")
-
-    assert result.returncode == 0, result.stderr
 
 
 @pytest.mark.parametrize("mode", [(), ("--check",)], ids=["sync", "check"])

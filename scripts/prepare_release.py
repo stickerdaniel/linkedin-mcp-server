@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 import sys
 import tomllib
 from collections.abc import Callable, Iterator
@@ -21,12 +20,6 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
-_IMAGE = "stickerdaniel/linkedin-mcp-server"
-# Stop at a quote as well as a space. `[^ ]*` swallowed the closing quote of a
-# quoted image reference, which YAML then rejects. Applied once per line, as
-# sed applies `s` without `g`.
-_IMAGE_REFERENCE = re.compile(rf"{re.escape(_IMAGE)}:[^ \"'\n]*")
-_IMAGE_KEY = re.compile(r"""image:\s*(["']?)([^\s"'#]*)\1\s*(?:#.*)?""")
 # What a damaged file raises on the way in: unreadable, not JSON or TOML, a
 # missing key, or a value of the wrong shape.
 _MALFORMED = (OSError, ValueError, KeyError, TypeError)
@@ -94,49 +87,6 @@ def _write_server(text: str, version: str) -> str:
     return _dump(document)
 
 
-def _read_compose(text: str) -> list[str]:
-    """Tags of the image every live service names from this repository.
-
-    Reads the structure rather than matching the text: a commented-out image
-    reference matches any pattern over the source, and blessed a compose file
-    whose live service named something else entirely. A key is an `image:` only
-    at the indentation of the first key under its service, which also skips a
-    block scalar that happens to contain one. `docker.io/` is the same
-    repository written out, and compose accepts both spellings.
-    """
-    tags: list[str] = []
-    in_services = False
-    service_indent = key_indent = None
-    for line in text.splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        indent = len(line) - len(line.lstrip(" "))
-        if indent == 0:
-            in_services = stripped.partition("#")[0].rstrip() == "services:"
-            service_indent = key_indent = None
-        elif not in_services:
-            continue
-        elif service_indent is None or indent <= service_indent:
-            service_indent, key_indent = indent, None
-        elif key_indent is None or indent == key_indent:
-            key_indent = indent
-            image = _IMAGE_KEY.fullmatch(stripped)
-            if image is None:
-                continue
-            repository, _, tag = image[2].removeprefix("docker.io/").rpartition(":")
-            if repository == _IMAGE:
-                tags.append(tag)
-    return tags
-
-
-def _write_compose(text: str, version: str) -> str:
-    return "".join(
-        _IMAGE_REFERENCE.sub(f"{_IMAGE}:{version}", line, count=1)
-        for line in text.splitlines(keepends=True)
-    )
-
-
 @dataclass(frozen=True)
 class _Versioned:
     """A file that repeats the version, and how to read and rewrite it.
@@ -158,11 +108,10 @@ def _versioned(project_name: str) -> tuple[_Versioned, ...]:
             if package.get("name") == project_name
         ]
 
-    # Only the plugin manifests carry the release. The shared .mcp.json runs
-    # mcp-server-linkedin@latest, so it has no version to rewrite.
+    # The shared .mcp.json and docker-compose.yml run `latest`, so they have no
+    # version to rewrite and work while a merged release is not published yet.
     return (
         _Versioned("manifest.json", _read_version, _write_version),
-        _Versioned("docker-compose.yml", _read_compose, _write_compose),
         _Versioned(".github/mcp/server.json", _read_server, _write_server),
         _Versioned(
             "plugins/linkedin-mcp-server/.codex-plugin/plugin.json",

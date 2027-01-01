@@ -25,7 +25,7 @@
   },
   "packageRules": [
     {
-      "description": "Managed by scripts/prepare_release.py, not Renovate",
+      "description": "docker-compose.yml runs latest without a digest pin",
       "matchPackageNames": ["stickerdaniel/linkedin-mcp-server"],
       "matchManagers": ["docker-compose"],
       "enabled": false
