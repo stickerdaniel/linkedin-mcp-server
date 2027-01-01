@@ -17,7 +17,7 @@ The job `thanks` then comments once on each merged pull request that the version
 
 A fragment or a highlights file that reaches `main` after the last update stops the release run before anything is published. Revert the release pull request then, with the title `chore(release): Revert vX.Y.Z`. Its fragments come back, the run of the revert stops too, and the next release pull request has every entry. Ignore the advice in the error to move the entry by hand: a commit that leaves `pyproject.toml` alone starts no release.
 
-`scripts/prepare_release.py` writes the version from `pyproject.toml` into `manifest.json`, `docker-compose.yml`, `.github/mcp/server.json` and the Codex, Claude Code, and Cursor plugin manifests under `plugins/linkedin-mcp-server/`. `release-files` in `release-pr.yml` lists those files. The release publishes and tags the merged commit without committing anything. `prepare_release.py --check` runs in `lint-and-check` and again in the release workflow before anything is published, and fails on any of those files or `uv.lock` that disagrees with `pyproject.toml`.
+`scripts/prepare_release.py` writes the version from `pyproject.toml` into `manifest.json`, `.github/mcp/server.json` and the Codex, Claude Code, and Cursor plugin manifests under `plugins/linkedin-mcp-server/`. `release-files` in `release-pr.yml` lists those files. The release publishes and tags the merged commit without committing anything. `prepare_release.py --check` runs in `lint-and-check` and again in the release workflow before anything is published, and fails on any of those files or `uv.lock` that disagrees with `pyproject.toml`.
 
 After the workflow completes, file a PR against
 [`docker/mcp-registry`](https://github.com/docker/mcp-registry) updating

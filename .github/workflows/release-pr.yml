@@ -42,7 +42,6 @@ jobs:
         pyproject.toml
         uv.lock
         manifest.json
-        docker-compose.yml
         .github/mcp/server.json
         plugins/linkedin-mcp-server/.codex-plugin/plugin.json
         plugins/linkedin-mcp-server/.claude-plugin/plugin.json
