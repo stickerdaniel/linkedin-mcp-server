@@ -126,6 +126,7 @@ def test_relevant_and_unknown_paths_need_the_optional_matrices(path: str) -> Non
     [
         "docs/docker-hub.md",
         "docs/CHANGELOG.md",
+        ".agents/plugins/marketplace.json",
         "changelog.d/1058.feat.md",
         "README.md",
         "AGENTS.md",
@@ -153,6 +154,28 @@ def test_one_relevant_path_among_docs_needs_the_matrices() -> None:
 
 def test_an_empty_diff_skips_the_optional_matrices() -> None:
     assert ci_changes.needs_optional_matrices([]) is False
+
+
+@pytest.mark.parametrize(
+    ("paths", "base_ref", "scope"),
+    [
+        ([".agents/skills/release/SKILL.md"], "main", "agents"),
+        ([".agents/btca.config.jsonc", ".agents/new/tool.py"], "main", "agents"),
+        ([".agents/skills/release/SKILL.md", "README.md"], "main", "full"),
+        ([".agents/a.md", "linkedin_mcp_server/cli.py"], "main", "full"),
+        ([".agents"], "main", "full"),
+        ([".agents\\cli.py"], "main", "full"),
+        (["docs/.agents/a.md"], "main", "full"),
+        (["docs/docker-hub.md"], "main", "full"),
+        ([], "main", "full"),
+        ([".agents/a.md"], "feature/below", "full"),
+        ([".agents/a.md"], "", "full"),
+    ],
+)
+def test_only_agent_files_into_main_shorten_the_linux_tests(
+    paths: list[str], base_ref: str, scope: str
+) -> None:
+    assert ci_changes.linux_scope(paths, base_ref) == scope
 
 
 def test_a_stack_compares_against_its_own_base(tmp_path: Path) -> None:
@@ -269,15 +292,25 @@ def test_a_missing_or_malformed_revision_fails_without_a_decision(
         completed = _run_script(_CHANGES, env)
         assert completed.returncode != 0
         written = output.read_text(encoding="utf-8") if output.exists() else ""
-        assert "matrices=" not in written
+        assert written == ""
 
 
-def test_the_changes_cli_writes_the_decision(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("moved_to", "decision"),
+    [
+        ("tests/new.py", "matrices=required\nlinux=full\n"),
+        (".agents/new.md", "matrices=skip\nlinux=agents\n"),
+    ],
+)
+def test_the_changes_cli_writes_the_decision(
+    tmp_path: Path, moved_to: str, decision: str
+) -> None:
     repo = _repo(tmp_path)
-    _write(repo, "README.md")
-    base = _commit(repo, "docs")
-    _write(repo, "tests/new.py")
-    head = _commit(repo, "test")
+    _write(repo, ".agents/old.md")
+    base = _commit(repo, "base")
+    (repo / moved_to).parent.mkdir(parents=True, exist_ok=True)
+    _git(repo, "mv", ".agents/old.md", moved_to)
+    head = _commit(repo, "move")
     output = tmp_path / "output"
     env = _GIT_ENV.copy()
     env.update(
@@ -285,12 +318,23 @@ def test_the_changes_cli_writes_the_decision(tmp_path: Path) -> None:
             "CI_CHANGES_REPO": str(repo),
             "BASE_SHA": base,
             "HEAD_SHA": head,
+            "BASE_REF": "main",
             "GITHUB_OUTPUT": str(output),
         }
     )
     completed = _run_script(_CHANGES, env)
     assert completed.returncode == 0
-    assert output.read_text(encoding="utf-8") == "matrices=required\n"
+    assert output.read_text(encoding="utf-8") == decision
+
+
+_AGENTS_ONLY = {
+    "LINUX_RESULT": "skipped",
+    "AGENT_FILES_RESULT": "success",
+    "LINUX_SCOPE": "agents",
+    "MATRICES": "skip",
+    "WINDOWS_DAEMON_RESULT": "skipped",
+    "PLATFORM_BEHAVIOUR_RESULT": "skipped",
+}
 
 
 def _gate_env(**overrides: str) -> dict[str, str]:
@@ -299,6 +343,8 @@ def _gate_env(**overrides: str) -> dict[str, str]:
         {
             "EVENT_NAME": "pull_request",
             "LINUX_RESULT": "success",
+            "AGENT_FILES_RESULT": "skipped",
+            "LINUX_SCOPE": "full",
             "DEPENDENCY_REVIEW_RESULT": "success",
             "DETECTION_RESULT": "success",
             "MATRICES": "required",
@@ -355,6 +401,17 @@ def _gate_env(**overrides: str) -> dict[str, str]:
         ({"LINUX_RESULT": "skipped"}, False, "linux"),
         ({"LINUX_RESULT": "cancelled"}, False, "linux"),
         ({"LINUX_RESULT": ""}, False, "linux"),
+        (_AGENTS_ONLY, True, "ok"),
+        ({**_AGENTS_ONLY, "AGENT_FILES_RESULT": "failure"}, False, "agent-files"),
+        ({**_AGENTS_ONLY, "AGENT_FILES_RESULT": "cancelled"}, False, "agent-files"),
+        ({**_AGENTS_ONLY, "AGENT_FILES_RESULT": "skipped"}, False, "agent-files"),
+        ({**_AGENTS_ONLY, "LINUX_RESULT": "failure"}, False, "linux"),
+        ({**_AGENTS_ONLY, "LINUX_SCOPE": "full"}, False, "linux"),
+        ({**_AGENTS_ONLY, "LINUX_SCOPE": ""}, False, "linux"),
+        ({**_AGENTS_ONLY, "DETECTION_RESULT": "failure"}, False, "linux"),
+        ({**_AGENTS_ONLY, "EVENT_NAME": "push"}, False, "linux"),
+        ({"LINUX_SCOPE": ""}, False, "detection"),
+        ({"LINUX_SCOPE": "maybe"}, False, "detection"),
         ({"DEPENDENCY_REVIEW_RESULT": "skipped"}, False, "dependency-review"),
         ({"DEPENDENCY_REVIEW_RESULT": "failure"}, False, "dependency-review"),
         ({"DEPENDENCY_REVIEW_RESULT": "cancelled"}, False, "dependency-review"),
@@ -370,6 +427,8 @@ def test_pull_request_gate(
     result = ci_gate.evaluate_gate(
         event=env["EVENT_NAME"],
         linux=env["LINUX_RESULT"],
+        agent_files=env["AGENT_FILES_RESULT"],
+        linux_scope=env["LINUX_SCOPE"],
         dependency_review=env["DEPENDENCY_REVIEW_RESULT"],
         detection=env["DETECTION_RESULT"],
         matrices=env["MATRICES"],
@@ -388,6 +447,8 @@ def test_main_requires_linux_and_skipped_optional_matrices() -> None:
     result = ci_gate.evaluate_gate(
         event="push",
         linux="success",
+        agent_files="skipped",
+        linux_scope="",
         dependency_review="skipped",
         detection="skipped",
         matrices="",
@@ -399,6 +460,8 @@ def test_main_requires_linux_and_skipped_optional_matrices() -> None:
     ran_anyway = ci_gate.evaluate_gate(
         event="push",
         linux="success",
+        agent_files="skipped",
+        linux_scope="",
         dependency_review="skipped",
         detection="skipped",
         matrices="",
@@ -411,6 +474,8 @@ def test_main_requires_linux_and_skipped_optional_matrices() -> None:
     cancelled = ci_gate.evaluate_gate(
         event="push",
         linux="cancelled",
+        agent_files="skipped",
+        linux_scope="",
         dependency_review="skipped",
         detection="skipped",
         matrices="",
@@ -425,6 +490,8 @@ def test_a_failed_detector_fails_main_even_when_the_matrices_were_skipped() -> N
     result = ci_gate.evaluate_gate(
         event="push",
         linux="success",
+        agent_files="skipped",
+        linux_scope="",
         dependency_review="skipped",
         detection="failure",
         matrices="",
@@ -556,10 +623,11 @@ def _cache_keys(job: dict[str, Any]) -> list[str]:
     ]
 
 
-def test_automatic_ci_keeps_linux_independent_and_gates_the_optional_matrices() -> None:
+def test_automatic_ci_gates_linux_and_the_optional_matrices() -> None:
     workflow = _workflow(_CI)
     jobs = workflow["jobs"]
     linux = jobs["linux"]
+    agent_files = jobs["agent-files"]
     changes = jobs["changes"]
     windows = jobs["windows-daemon"]
     platform = jobs["platform-behaviour"]
@@ -569,8 +637,11 @@ def test_automatic_ci_keeps_linux_independent_and_gates_the_optional_matrices() 
     assert pull_request is None or "branches" not in pull_request
     assert "workflow_dispatch" not in workflow["on"]
     assert workflow["concurrency"]["cancel-in-progress"] is True
-    assert linux.get("needs") in (None, [])
-    assert "windows-daemon" not in (linux.get("needs") or [])
+    assert linux["needs"] == agent_files["needs"] == "changes"
+    assert linux["if"] == (
+        "${{ !cancelled() && needs.changes.outputs.linux != 'agents' }}"
+    )
+    assert agent_files["if"] == "needs.changes.outputs.linux == 'agents'"
     assert linux["env"]["FASTMCP_MCP_CAMELCASE_COMPAT"] == "false"
     linux_run = _runs(linux)
     assert "--dist loadgroup" in linux_run
@@ -589,6 +660,7 @@ def test_automatic_ci_keeps_linux_independent_and_gates_the_optional_matrices() 
     assert "${{" not in detect["run"]
     assert detect["env"]["BASE_SHA"] == "${{ github.event.pull_request.base.sha }}"
     assert detect["env"]["HEAD_SHA"] == "${{ github.event.pull_request.head.sha }}"
+    assert detect["env"]["BASE_REF"] == "${{ github.event.pull_request.base.ref }}"
 
     for job in (windows, platform):
         assert job["needs"] == "changes"
@@ -614,6 +686,7 @@ def test_automatic_ci_keeps_linux_independent_and_gates_the_optional_matrices() 
     assert aggregate["if"] == "always()"
     assert set(aggregate["needs"]) == {
         "linux",
+        "agent-files",
         "dependency-review",
         "changes",
         "windows-daemon",
@@ -624,6 +697,9 @@ def test_automatic_ci_keeps_linux_independent_and_gates_the_optional_matrices() 
     )
     assert gate["if"] == "always()"
     assert "${{" not in gate["run"]
+    assert gate["env"]["LINUX_RESULT"] == "${{ needs.linux.result }}"
+    assert gate["env"]["AGENT_FILES_RESULT"] == "${{ needs.agent-files.result }}"
+    assert gate["env"]["LINUX_SCOPE"] == "${{ needs.changes.outputs.linux }}"
     assert _cache_keys(linux) == [_BROWSER_CACHE_KEY]
     assert _cache_keys(platform) == [_BROWSER_CACHE_KEY]
     for job, artifact in (

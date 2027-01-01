@@ -1,4 +1,4 @@
-"""Decide whether a pull request diff needs the optional CI matrices.
+"""Decide which test jobs a pull request diff needs.
 
 The comparison is the merge-base diff of the event's base and head SHAs, not a
 two-dot diff against the base tip. A stacked pull request is based on the
@@ -35,16 +35,19 @@ _RELEVANT_FILES = frozenset(
         ".dockerignore",
     }
 )
-# Only a diff that stays inside documentation, changelog fragments and assets
-# skips the optional matrices. Markdown is documentation wherever it sits,
-# except inside a relevant tree, which is decided first.
-_DOC_PREFIXES = ("docs/", "changelog.d/", "assets/")
+# Only a diff that stays inside documentation, agent files, changelog fragments
+# and assets skips the optional matrices. Markdown is documentation wherever it
+# sits, except inside a relevant tree, which is decided first.
+_AGENTS_PREFIX = ".agents/"
+_DOC_PREFIXES = ("docs/", "changelog.d/", "assets/", _AGENTS_PREFIX)
 _DOC_FILES = frozenset({"LICENSE", "NOTICE"})
 _ASSET_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".ico")
 
 _SHA = re.compile(r"^[0-9a-f]{40}$")
 MATRICES_REQUIRED = "required"
 MATRICES_SKIP = "skip"
+LINUX_FULL = "full"
+LINUX_AGENTS = "agents"
 
 
 class CiChangesError(RuntimeError):
@@ -70,7 +73,7 @@ def _is_doc_changelog_or_asset(path: str) -> bool:
 
 
 def needs_optional_matrices(paths: Iterable[str]) -> bool:
-    """True unless every path is documentation, a changelog fragment, or an asset.
+    """True unless every path is documentation, an agent file, a fragment or an asset.
 
     An empty diff needs nothing. A path this module does not recognise needs the
     matrices: skipping has to be a positive classification, not a default.
@@ -82,6 +85,23 @@ def needs_optional_matrices(paths: Iterable[str]) -> bool:
         if not _is_doc_changelog_or_asset(normalized):
             return True
     return False
+
+
+def linux_scope(paths: Iterable[str], base_ref: str) -> str:
+    """The Linux tests to run: all, or only those that read `.agents/`.
+
+    Only a pull request into `main` may take the short run. A stacked one can be
+    retargeted to `main` without a new run, and its green check would then cover
+    the code of the branch below it, which this diff never showed.
+    """
+    paths = list(paths)
+    if (
+        base_ref == "main"
+        and paths
+        and all(path.startswith(_AGENTS_PREFIX) for path in paths)
+    ):
+        return LINUX_AGENTS
+    return LINUX_FULL
 
 
 def _require_sha(value: str, label: str) -> str:
@@ -159,8 +179,10 @@ def main() -> int:
     except (CiChangesError, UnicodeError):
         print("ci changes: failed", file=sys.stderr)
         return 1
-    print(f"ci changes: {decision} ({len(paths)} paths)")
+    linux = linux_scope(paths, os.environ.get("BASE_REF", ""))
+    print(f"ci changes: matrices {decision}, linux {linux} ({len(paths)} paths)")
     _write_output("matrices", decision)
+    _write_output("linux", linux)
     return 0
 
 
