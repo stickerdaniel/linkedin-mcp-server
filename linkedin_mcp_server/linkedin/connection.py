@@ -46,8 +46,9 @@ class ActionSignals:
     """
 
     has_invite_anchor: bool
-    """A target-scoped custom-invite link, or a link to the target profile
-    with a Connect component key in the action root."""
+    """A target-scoped custom-invite link, or a link in the action root with a
+    Connect component key, to the target profile or, in the top card, to the
+    site root."""
 
     has_compose_anchor_in_action_root: bool
     """``a[href*="/messaging/compose/"]`` exists *inside* the action root
