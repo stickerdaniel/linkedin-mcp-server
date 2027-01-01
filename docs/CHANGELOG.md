@@ -3,6 +3,15 @@
 Releases before 4.25.1 are on
 [GitHub Releases](https://github.com/stickerdaniel/linkedin-mcp-server/releases).
 
+## 4.33.1 (2027-01-01)
+
+### Bug Fixes
+
+- Debug logs print error tracebacks, and every traceback masks the proxy credentials. ([#1673](https://github.com/stickerdaniel/linkedin-mcp-server/pull/1673))
+- Logs keep error causes, and get_sidebar_profiles puts failed pages in section_errors. ([#1676](https://github.com/stickerdaniel/linkedin-mcp-server/pull/1676))
+- Connect under More is found on profiles whose posts contain videos. ([#1684](https://github.com/stickerdaniel/linkedin-mcp-server/pull/1684))
+
+
 ## 4.33.0 (2026-12-18)
 
 ### Highlights
