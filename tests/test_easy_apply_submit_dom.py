@@ -18,9 +18,11 @@ Skipped automatically when chromium is not installed; run locally after
 
 from __future__ import annotations
 
+from collections.abc import AsyncGenerator
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
+import asyncio
 import contextlib
 import json
 
@@ -179,8 +181,10 @@ SOLO: dict[str, Any] = {
 # The posting, its Easy Apply anchor, and a dialog that behaves like LinkedIn's:
 # opened by the anchor, rendered in a shadow root, refusing Next while a
 # required field is empty or a typeahead holds text nobody picked, growing a
-# card for an uploaded resume, and asking to save the draft on Escape. Every
-# click, keystroke and value that reaches it is logged on `window.log`.
+# card for an uploaded resume, and asking to save the draft on Escape. The step
+# Next moves to lands later, keeps that question if it is open, and does nothing
+# once the dialog is gone. Every click, keystroke and value that reaches it is
+# logged on `window.log`.
 DIALOG_SCRIPT = r"""
 const STEPS = %s;
 window.log = [];
@@ -216,7 +220,8 @@ shadow.addEventListener('change', (e) => {
 // A typeahead that behaves like LinkedIn's: it searches only on keystrokes,
 // it debounces, it names its open list through both `aria-owns` and
 // `aria-controls`, and it binds an entity only when one of its suggestions is
-// chosen. Typing again abandons whatever was bound, so a string that merely
+// chosen. Typing again closes the list and abandons whatever was bound, so an
+// open list never has a search pending behind it, and a string that merely
 // reads right is worth nothing.
 const wireTypeahead = (input) => {
     const hidden = shadow.getElementById(input.id + '-urn');
@@ -276,15 +281,19 @@ const wireTypeahead = (input) => {
         input.setAttribute('aria-controls', box.id);
         window.log.push('suggested:' + hits.length);
     };
-    input.addEventListener('keydown', () => setTimeout(() => {
-        hidden.value = '';
-        const typed = input.value;
-        clearTimeout(timer);
-        timer = setTimeout(() => open(typed), window.suggestDelay);
-    }, 0));
+    input.addEventListener('keydown', () => {
+        close();
+        setTimeout(() => {
+            hidden.value = '';
+            const typed = input.value;
+            clearTimeout(timer);
+            timer = setTimeout(() => open(typed), window.suggestDelay);
+        }, 0);
+    });
 };
 let index = 0;
 const render = () => {
+    const confirm = shadow.querySelector('[role="alertdialog"]');
     const step = STEPS[index];
     const last = index === STEPS.length - 1;
     shadow.innerHTML = '<div role="dialog" data-test-modal>'
@@ -299,6 +308,7 @@ const render = () => {
             ? '<button type="button" data-live-test-easy-apply-submit-button>Submit application</button>'
             : '<button type="button" data-easy-apply-next-button>Next</button>')
         + '</footer></form></div>';
+    if (confirm) shadow.appendChild(confirm);
     const next = shadow.querySelector('[data-easy-apply-next-button]');
     if (next) next.addEventListener('click', () => {
         window.log.push('next');
@@ -322,7 +332,11 @@ const render = () => {
             el.after(error);
             valid = false;
         }
-        if (valid) setTimeout(() => { index += 1; render(); }, 100);
+        if (valid) setTimeout(() => {
+            if (!shadow.querySelector('[role="dialog"]')) return;
+            index += 1;
+            render();
+        }, 100);
     });
     const combo = shadow.querySelector('[role="combobox"]');
     if (combo) wireTypeahead(combo);
@@ -456,11 +470,12 @@ async def answer(
     posting_delay: int = 300,
     suggest_delay: int = 200,
     pick_answer: str = "commit",
-    deadline: float | None = None,
+    expire_after: str | None = None,
 ) -> EasyApplySubmitRead:
     """Answer the synthetic posting's form the way the workflow does.
 
-    ``deadline`` bounds the walk alone, the way a tool timeout does.
+    ``expire_after`` ends the walk the way a tool timeout does, once that entry
+    reaches the dialog's log.
     """
     await page.goto(JOB_URL)
     await page.set_content(
@@ -477,20 +492,36 @@ async def answer(
     session = PageSession(page)
     reader = JobPageReader(session, PageNavigator(session), PageContentReader(session))
     bound = (
-        anyio.fail_after(deadline) if deadline is not None else contextlib.nullcontext()
+        contextlib.nullcontext()
+        if expire_after is None
+        else tool_timeout_after(page, expire_after)
     )
-    with (
-        patch.object(reader._navigator, "_navigate_to_page", new_callable=AsyncMock),
-        bound,
-    ):
-        return await reader.submit_easy_apply(
-            JOB_URL,
-            "123",
-            JOB_APPLY_EN_US,
-            answers,
-            confirm_submit=confirm_submit,
-            follow_company=follow_company,
-        )
+    with patch.object(reader._navigator, "_navigate_to_page", new_callable=AsyncMock):
+        async with bound:
+            return await reader.submit_easy_apply(
+                JOB_URL,
+                "123",
+                JOB_APPLY_EN_US,
+                answers,
+                confirm_submit=confirm_submit,
+                follow_company=follow_company,
+            )
+
+
+@contextlib.asynccontextmanager
+async def tool_timeout_after(page, entry: str) -> AsyncGenerator[None]:
+    """Expire an AnyIO deadline around the body once ``entry`` is logged."""
+
+    async def expire(scope: anyio.CancelScope) -> None:
+        while entry not in await log(page):
+            await asyncio.sleep(0.02)
+        scope.deadline = anyio.current_time()
+
+    with anyio.fail_after(None) as scope:
+        async with anyio.create_task_group() as tasks:
+            tasks.start_soon(expire, scope)
+            yield
+            tasks.cancel_scope.cancel()
 
 
 async def log(page) -> list[str]:
@@ -589,18 +620,20 @@ async def test_without_the_flag_the_form_is_filled_and_the_draft_discarded(dom_p
 
 async def test_a_walk_past_the_tool_deadline_still_discards_the_draft(dom_page):
     # A tool timeout is an AnyIO scope, which cancels the task again on every
-    # pass of the loop: an unshielded discard ends at its first await.
+    # pass of the loop: an unshielded discard ends at its first await. It
+    # expires once Next was clicked, however long the walk took to get there,
+    # so the walk is always cancelled with the dialog open.
     with pytest.raises(TimeoutError):
         await answer(
             dom_page,
             [CONTACT, QUESTIONS, RESUME],
             ALL_ANSWERS,
             confirm_submit=True,
-            deadline=0.5,
+            expire_after="next",
         )
 
     events = await log(dom_page)
-    assert "open" in events and "submit" not in events
+    assert "submit" not in events
     assert events[-2:] == ["escape", "discard"]
     assert not await dom_page.evaluate(job_pages.EASY_APPLY_OPEN_JS)
 
