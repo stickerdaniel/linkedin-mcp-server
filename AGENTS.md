@@ -204,26 +204,7 @@ A failed call is an error result whose `_meta["linkedin.dev/error"]` is `{v, cod
 
 Evaluate bug reports from the reporter's packet and the matching source. Live LinkedIn reproduction is optional. State which account variant and code version each observation covers. For a chosen local live check, use `uv run` to test the workspace or the reported launcher to test a packaged installation. Ask before login, session changes, or LinkedIn writes.
 
-```bash
-# Start server
-uv run -m linkedin_mcp_server --transport streamable-http --log-level DEBUG
-
-# Initialize MCP session (grab Mcp-Session-Id from response headers)
-curl -s -D /tmp/mcp-headers -X POST http://127.0.0.1:8000/mcp \
-  -H "Content-Type: application/json" \
-  -H "Accept: application/json, text/event-stream" \
-  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}'
-
-# Extract the session ID from saved headers
-SESSION_ID=$(grep -i 'Mcp-Session-Id' /tmp/mcp-headers | awk '{print $2}' | tr -d '\r')
-
-# Call a tool
-curl -s -X POST http://127.0.0.1:8000/mcp \
-  -H "Content-Type: application/json" \
-  -H "Accept: application/json, text/event-stream" \
-  -H "Mcp-Session-Id: $SESSION_ID" \
-  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_person_profile","arguments":{"linkedin_username":"williamhgates","sections":"posts"}}}'
-```
+For a live workspace check, use the commands in section 3 of [.agents/skills/2-repro-issue/SKILL.md](.agents/skills/2-repro-issue/SKILL.md), with `--log-level DEBUG`.
 
 ## Live Request Limits
 
@@ -252,13 +233,7 @@ section LinkedIn rate-limits, `send_message` takes three, and
 
 Always read [`CONTRIBUTING.md`](.github/CONTRIBUTING.md) before filing an issue or working on this repository.
 
-- Write a short synthetic prompt that would reproduce the PR diff if given to a fresh Claude Code session. Don't copy the user's first message — distill the conversation into a single instruction that captures the full scope of changes. This tells the maintainer what was intended, which is often more useful than reviewing the full diff. Use a Markdown blockquote under a `## Synthetic prompt` heading.
-- End PR bodies with `<Job> with <model> (<effort>) in <tool> via <host>.`
-  Repeat `<job> with <model> (<effort>)` joined by `and` for each model that did a job.
-  Example: `Implemented with Claude Opus 5.5 (xhigh) and reviewed with GPT-6 Pro (max) in Claude Code via T3 Code.`
-  Effort is the run's reasoning setting. Read it for each model where the run reports it: the host's thread settings (T3 Code: `modelSelection`), launch flags, the environment (`$CLAUDE_EFFORT`), a subagent's definition or a delegate call. Humans are `Human`. Ask for other unknown values.
-  Write names as their makers do; an operating system is not a host.
-  Keep attribution in that line: before pushing, amend agent `Co-authored-by` trailers out of your commits.
+- Before you push a PR branch, open or merge a PR, or wait for or answer a PR review, read [.agents/pull-requests.md](.agents/pull-requests.md).
 - When implementing a new feature/fix:
   1. Packet: before filing or commenting on a GitHub issue, read [.agents/skills/issue-packet/SKILL.md](.agents/skills/issue-packet/SKILL.md).
   2. Branch from `main`: `feature/issue-number-short-description`
@@ -266,61 +241,6 @@ Always read [`CONTRIBUTING.md`](.github/CONTRIBUTING.md) before filing an issue 
   4. Update README.md and docs/docker-hub.md if relevant, with Before and After shots of each changed section ([docs/pr-media.md](docs/pr-media.md))
   5. Create a draft PR; only convert to regular PR when ready to merge. A `feat`, `fix` or breaking (`type!:`) PR then adds `changelog.d/<PR>.<type>.md`; see CONTRIBUTING
   6. Review with AI agents first, then manual review. PRs are squash-merged into `main` (one commit per PR), so keep the PR title as the conventional-commit subject; commits within a PR are for review only. The squash commit title is `<PR title> (#N)`, which an API or CLI merge sets explicitly.
-
-### Submitting
-
-`gt submit` opens one PR per branch in the stack. To ship a multi-commit change
-as a single PR, keep it on one branch and use `gh pr create`.
-
-### Merging a stack
-
-Use `gt merge`, which merges every PR from `main` up to the current branch in
-one operation. Do not merge a stack one PR at a time with `gh pr merge`.
-
-The repository deletes the head branch on merge, and that races GitHub's
-retargeting of the PR above. Measured twice, both times two seconds apart:
-merging the middle PR deleted its branch, and the PR on top of it was closed
-before its base could be moved to `main`. A PR closed that way cannot be
-reopened or retargeted, so the only way back is to recreate it, which loses its
-review history.
-
-If a stacked PR does get closed this way, rebase its branch onto `main`,
-force-push with a lease, open a replacement, and leave a comment on the closed
-one pointing at it.
-
-## PR Reviews
-
-Greptile reviews no draft on its own, so converting the PR out of draft is
-what starts the first pass. A session that opens a draft and then waits for
-the bot waits forever.
-
-A later push to a non-draft PR is reviewed again, but Greptile edits its
-existing comment instead of posting a new one. A check that looks for a new
-comment therefore finds nothing and reads exactly like a pass that never
-ran. Verify that its `Last reviewed commit` SHA equals the PR's current head;
-a timestamp cannot associate an edit with a pushed revision.
-
-Greptile posts initial reviews as PR review comments, but follow-ups as **issue comments**. Always check both.
-
-```bash
-gh api repos/{owner}/{repo}/pulls/{pr}/reviews    # initial reviews
-gh api repos/{owner}/{repo}/pulls/{pr}/comments   # inline comments
-gh api repos/{owner}/{repo}/issues/{pr}/comments   # follow-up reviews
-
-# A re-review after a push edits the existing comment. Prove which head it saw.
-sha='^[0-9a-f]{40}$'
-head=$(gh pr view {pr} --json headRefOid --jq .headRefOid) &&
-reviewed=$(gh api repos/{owner}/{repo}/issues/{pr}/comments \
-  --jq '[.[]
-         | select(.user.login == "greptile-apps[bot]")
-         | select(.body | contains("Last reviewed commit:"))
-         | .body
-         | capture("Last reviewed commit:.*?/commit/(?<sha>[0-9a-f]{40})").sha]
-        | last') &&
-printf '%s\n' "$head" | grep -Eq "$sha" &&
-printf '%s\n' "$reviewed" | grep -Eq "$sha" &&
-test "$reviewed" = "$head"
-```
 
 ## btca
 
