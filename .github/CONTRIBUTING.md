@@ -159,19 +159,25 @@ uv run pre-commit run --all-files   # ruff, ty and both generated-file checks
 1. Link the issue the change belongs to, or open one as described at the top.
 2. Branch from `main` as `feature/<issue>-<short-description>` or `fix/<issue>-<short-description>`.
 3. Implement the change with tests and docs, following the checklists above.
-4. Open the PR as a draft. Title it as a [conventional commit](https://www.conventionalcommits.org/), `type(scope): Subject`, with a capitalized, imperative subject under 50 characters. PRs are squash-merged, so the title becomes the commit subject on `main` and the commits inside the PR are only for review.
-5. Finish the attribution line at the end of the PR template. CI fails until the last line is `<Job> with <model> (<effort>) in <tool> via <host>.`, for example `Implemented with Claude Opus 5.5 (xhigh) in Claude Code via T3 Code.` The job is what you did with the model, such as Implemented or Reviewed. The effort is the model's reasoning setting, such as `high`. The tool is the coding-agent runtime, such as Claude Code or Codex CLI. The host is the app that ran it, such as T3 Code. Write names as their makers do; an operating system is not a host.
-6. Add a changelog fragment if the PR needs one (see below).
+4. Add a changelog fragment if the PR needs one (see below).
+5. Open a non-draft PR: review bots skip drafts. Title it as a [conventional commit](https://www.conventionalcommits.org/), `type(scope): Subject`, with a capitalized, imperative subject under 50 characters. PRs are squash-merged, so the title becomes the commit subject on `main` and the commits inside the PR are only for review.
+6. Finish the attribution line at the end of the PR template. CI fails until the last line is `<Job> with <model> (<effort>) in <tool> via <host>.`, for example `Implemented with Claude Opus 5.5 (xhigh) in Claude Code via T3 Code.` The job is what you did with the model, such as Implemented or Reviewed. The effort is the model's reasoning setting, such as `high`. The tool is the coding-agent runtime, such as Claude Code or Codex CLI. The host is the app that ran it, such as T3 Code. Write names as their makers do; an operating system is not a host.
 7. If the PR changes a rendered page, such as a `README.md`, add a before and after screenshot of every changed section itself to the PR description. [`docs/pr-media.md`](../docs/pr-media.md) explains how to capture and upload them.
-8. Mark the PR ready for review. AI agents review it first, then a maintainer.
+8. AI agents review first, then a maintainer.
 
 ### Changelog fragments
 
 A PR of type `feat` or `fix`, or one marked breaking with a `!` right before the colon (`fix(scope)!: Change the error shape`), needs a changelog fragment. The PR Title check fails until it is there.
 
-1. Add `changelog.d/<PR number>.feat.md`, `.fix.md` or `.breaking.md` to match the title. A breaking title always takes `.breaking.md`.
-2. Write one sentence of at most 90 characters that says what changes for users. Leave out the PR link, the release pull request adds it.
-3. Push it to the same branch.
+1. Get your PR's number; issues and PRs share one sequence:
+
+   ```bash
+   gh api 'repos/stickerdaniel/linkedin-mcp-server/issues?state=all&per_page=1' --jq '.[0].number + 1'
+   ```
+
+2. Add `changelog.d/<PR number>.feat.md`, `.fix.md` or `.breaking.md` to match the title. A breaking title always takes `.breaking.md`.
+3. Write one sentence of at most 90 characters that says what changes for users. Leave out the PR link, the release pull request adds it.
+4. Push it, then open the PR right away. A wrong number fails the check; rename the fragment.
 
 If you add or remove the breaking marker later, rename the fragment. A PR has one fragment, so edit it instead of adding a second one.
 
