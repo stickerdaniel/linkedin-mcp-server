@@ -125,3 +125,5 @@ Last column: `replied + resolved`, `replied + still open` (e.g. waiting on revie
 - Never dismiss a finding without reading the actual code first
 - If unsure, err toward "Valid" — it's cheaper to fix than to miss a bug
 - For library/API questions, always use btca or web search — don't guess
+
+<!-- CI scope probe -->
