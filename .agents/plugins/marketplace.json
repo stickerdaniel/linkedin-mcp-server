@@ -1,11 +1,11 @@
 {
-  "name": "linkedin-mcp-server",
+  "name": "broken-name",
   "interface": {
     "displayName": "LinkedIn MCP Server"
   },
   "plugins": [
     {
-      "name": "linkedin-mcp-server",
+      "name": "broken-name",
       "source": {
         "source": "local",
         "path": "./plugins/linkedin-mcp-server"
