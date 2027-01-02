@@ -969,7 +969,7 @@
       "openWorldHint": true,
       "readOnlyHint": false
     },
-    "description": "Search for jobs on LinkedIn.\n\nReturns job_ids that can be passed to get_job_details for full info.\n\nLinkedIn is moving accounts to a redesigned job search, which keeps\nonly the keywords, date_posted, easy_apply and paging. It drops the\nfilters marked \"Classic search only\" and reports them in section_errors\nas filters_dropped. When it drops the location or work type, search\nagain with them in the keywords (\"remote python developer in Lyon\") and\nkeep doing so; words such as \"senior\" or \"internship\" there narrow the\nresults too. Quotes do not make a phrase exact on that search.",
+    "description": "Search for jobs on LinkedIn.\n\nReturns job_ids that can be passed to get_job_details for full info.\n\nLinkedIn is moving accounts to a redesigned job search, which keeps\nonly the keywords, a location given as a geo id, date_posted,\neasy_apply and paging. It drops the filters marked \"Classic search\nonly\" and reports them in section_errors as filters_dropped. When it\ndrops a location name or the work type, search again with them in the\nkeywords (\"remote python developer in Lyon\") and keep doing so; words\nsuch as \"senior\" or \"internship\" there narrow the results too. Quotes\ndo not make a phrase exact on that search.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -1043,7 +1043,7 @@
             }
           ],
           "default": null,
-          "description": "Optional location filter (e.g., \"San Francisco\", \"Remote\"). Classic search only."
+          "description": "Optional location filter. A place name (e.g., \"San Francisco\", \"Remote\")\nworks on the classic search only. A numeric LinkedIn geo id (e.g., \"103644278\"\nfor the United States) is sent as geoId, which both searches keep."
         },
         "max_pages": {
           "default": 3,

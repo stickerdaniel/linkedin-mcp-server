@@ -852,7 +852,7 @@
                 }
               ],
               "default": null,
-              "description": "Optional location filter (e.g., \"San Francisco\", \"Remote\"). Classic search only."
+              "description": "Optional location filter. A place name (e.g., \"San Francisco\", \"Remote\")\nworks on the classic search only. A numeric LinkedIn geo id (e.g., \"103644278\"\nfor the United States) is sent as geoId, which both searches keep."
             },
             "max_pages": {
               "default": 3,

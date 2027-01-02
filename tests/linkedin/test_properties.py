@@ -61,7 +61,7 @@ def _filter(known: dict[str, str]) -> st.SearchStrategy[tuple[str | None, str | 
 
 @given(
     keywords=printable,
-    location=optional,
+    location=optional | st.from_regex(r" ?[0-9]{1,9} ?", fullmatch=True),
     date_posted=_filter({"past_week": "r604800", " past_24_hours ": "r86400"}),
     job_type=_filter({"full_time": "F", "contract, x-new ,part_time": "C,x-new,P"}),
     experience_level=_filter({"entry": "2", "director,executive": "5,6"}),
@@ -89,9 +89,12 @@ def test_a_job_search_url_carries_each_filter_as_the_code_linkedin_reads(
         easy_apply,
         sort_by[0],
     )
+    geo_id = (location or "").strip()
+    is_geo_id = geo_id.isascii() and geo_id.isdigit()
     expected = {
         "keywords": keywords,
-        "location": location or None,
+        "location": None if is_geo_id else location or None,
+        "geoId": geo_id if is_geo_id else None,
         "f_TPR": date_posted[1],
         "f_JT": job_type[1],
         "f_E": experience_level[1],
