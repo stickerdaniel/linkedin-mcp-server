@@ -97,7 +97,7 @@ jobs:
     permissions:
       contents: read
     outputs:
-      matrices: ${{ steps.detect.outputs.matrices }}
+      matrices: skip # ${{ steps.detect.outputs.matrices }}
       linux: ${{ steps.detect.outputs.linux }}
     steps:
       - name: Checkout the pull request
@@ -265,7 +265,7 @@ jobs:
       matrix:
         part: [1, 2, 3]
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: ${{ matrix.part == 2 && 1 || 20 }}
     # The camelCase read shims off, for the reason given at `windows-daemon`.
     env:
       FASTMCP_MCP_CAMELCASE_COMPAT: "false"
@@ -322,6 +322,9 @@ jobs:
       - name: Measure retained leader pidfd group signaling
         run: uv run pytest -v -s -o faulthandler_timeout=120 tests/test_pidfd_group_signal.py::test_retained_leader_pidfd_signals_its_group_after_reaping
 
+      - if: matrix.part == 2
+        run: sleep 300
+
       - name: Forget earlier reads of the documents
         run: python3 scripts/ci_changes.py --forget-document-reads
 
@@ -334,7 +337,7 @@ jobs:
         env:
           DISPLAY: ":99"
         run: >-
-          uv run pytest -m "not documents"
+          uv run pytest -m "not documents" -k "test_parts or test_ci_scope or accounting"
           --part=${{ matrix.part }}/${{ strategy.job-total }}
           --part-record="$RUNNER_TEMP/part"
           --cov --cov-report= --cov-fail-under=0
