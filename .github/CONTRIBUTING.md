@@ -182,3 +182,5 @@ A PR of type `feat` or `fix`, or one marked breaking with a `!` right before the
 If you add or remove the breaking marker later, rename the fragment. A PR has one fragment, so edit it instead of adding a second one.
 
 One pull request, `chore(release): Release vX.Y.Z`, is always open while fragments wait for a release. After your PR is merged, its sentence is in the changelog there. When a maintainer merges that pull request, the release goes out and you get a comment on your PR.
+
+<!-- CI scope probe -->

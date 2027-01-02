@@ -122,7 +122,7 @@ Use `$env:USERPROFILE\.linkedin-mcp` when constructing the host path outside JSO
 > docker run -it --rm \
 >   -v ~/.linkedin-mcp:/home/pwuser/.linkedin-mcp \
 >   -e LINKEDIN_MCP_HTTP_TOKEN \
->   -p 127.0.0.1:8080:8080 \
+>   -p 8080:8080 \
 >   stickerdaniel/linkedin-mcp-server:latest \
 >   --transport streamable-http --host 0.0.0.0 --port 8080 --path /mcp
 > ```
