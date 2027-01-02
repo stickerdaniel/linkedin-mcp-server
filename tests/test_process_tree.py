@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import ctypes
 import importlib
 import io
 import json
@@ -17,7 +18,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from itertools import repeat
 from types import SimpleNamespace
 from typing import Any, cast
@@ -204,6 +205,23 @@ def _marked_environment(marker: str) -> dict[str, str]:
     # The crash guardian inherits its owner's environment, so a marker given
     # to the owner names the guardian too, which no argv of it does.
     return {**os.environ, process_tree._BROWSER_PROCESS_MARKER: marker}
+
+
+@contextlib.contextmanager
+def _a_marked_process(marker: str) -> Generator[int]:
+    child = subprocess.Popen(
+        [sys.executable, "-c", "print(flush=True); input()"],
+        env=_marked_environment(marker),
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+    )
+    try:
+        assert child.stdout is not None
+        child.stdout.readline()
+        yield child.pid
+    finally:
+        child.kill()
+        child.communicate()
 
 
 def _end_marked(*markers: str) -> None:
@@ -2027,6 +2045,12 @@ class TestTheMarkerScanSeparatesEmptyFromUnanswerable:
                 (False, False),
                 id="table-refused",
             ),
+            pytest.param(
+                '(deny sysctl-read (sysctl-name-prefix "kern.proc.uid"))',
+                (True, True),
+                (False, True),
+                id="table-by-user-refused",
+            ),
         ],
     )
     def test_a_sandboxed_scan_answers_only_what_it_could_read(
@@ -2063,8 +2087,9 @@ print((running, look()))
         assert result.stdout.strip() == str((running, gone)), result.stderr
 
     @_DARWIN_ONLY
+    @pytest.mark.parametrize("exiting", [False, True])
     def test_only_a_live_unreadable_process_leaves_the_scan_unanswered(
-        self, monkeypatch: pytest.MonkeyPatch
+        self, monkeypatch: pytest.MonkeyPatch, exiting: bool
     ):
         child = subprocess.Popen(["/bin/sleep", "600"])
         read = process_guardian._sysctl
@@ -2072,7 +2097,14 @@ print((running, look()))
         def refuse(*name: int) -> bytes:
             if name[-1] == child.pid:
                 raise PermissionError("refused")
-            return read(*name)
+            value = read(*name)
+            if not exiting or name[:2] != (1, 14):
+                return value
+            entry = process_guardian._KINFO_PROC
+            return b"".join(
+                entry.pack(flags | 0x2000 * (pid == child.pid), state, pid, *rest)
+                for flags, state, pid, *rest in entry.iter_unpack(value)
+            )
 
         monkeypatch.setattr(process_guardian, "_sysctl", refuse)
         try:
@@ -2084,7 +2116,38 @@ print((running, look()))
             child.kill()
             child.wait()
 
-        assert (live.conclusive, zombie.conclusive) == (False, True)
+        assert (live.conclusive, zombie.conclusive) == (exiting, True)
+
+    @_DARWIN_ONLY
+    def test_arguments_that_grew_before_the_read_leave_the_scan_unanswered(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        libc = ctypes.CDLL(None, use_errno=True)
+        with _a_marked_process("marker") as pid:
+
+            def sysctl(mib: Any, length: int, value: Any, size: Any, *rest: Any) -> int:
+                result = libc.sysctl(mib, length, value, size, *rest)
+                if value is None and mib[length - 1] == pid:
+                    size._obj.value -= 64
+                return result
+
+            monkeypatch.setattr(
+                process_guardian.ctypes,
+                "CDLL",
+                lambda *_args, **_kwargs: SimpleNamespace(sysctl=sysctl),
+            )
+            scan = process_tree._scan_marked_posix_processes("marker")
+
+        assert scan == process_tree._MarkerScan((), False)
+
+    def test_a_marker_that_only_starts_the_same_does_not_count(self):
+        with _a_marked_process("marker-of-another-launch") as pid:
+            whole = process_tree._scan_marked_posix_processes(
+                "marker-of-another-launch"
+            )
+            start = process_tree._scan_marked_posix_processes("marker")
+
+        assert (whole.processes, start.processes) == ((pid,), ())
 
     def test_a_refused_scan_is_reported_once_rather_than_once_per_poll(
         self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture

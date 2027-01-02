@@ -14,8 +14,10 @@ _BROWSER_PROCESS_MARKER = "LINKEDIN_MCP_BROWSER_PROCESS_MARKER"
 _POLL_SECONDS = 0.01
 _QUIET_SECONDS = 1.0
 #: ``struct kinfo_proc`` from ``<sys/sysctl.h>``, the same on arm64 and x86_64:
-#: ``p_stat``, ``p_pid``, ``e_ppid`` and ``e_pgid`` of its 648 bytes.
-_KINFO_PROC = struct.Struct("=36xb3xi516x2i80x")
+#: ``p_flag``, ``p_stat``, ``p_pid``, ``cr_uid``, ``e_ppid`` and ``e_pgid`` of its
+#: 648 bytes.
+_KINFO_PROC = struct.Struct("=32xIb3xi376xI136x2i80x")
+_P_WEXIT = 0x2000
 _SZOMB = 5
 
 
@@ -53,25 +55,37 @@ def _sysctl(*name: int) -> bytes:
     mib = (ctypes.c_int * len(name))(*name)
     size = ctypes.c_size_t()
     if libc.sysctl(mib, len(name), None, ctypes.byref(size), None, 0) == 0:
-        value = ctypes.create_string_buffer(size.value)
+        # The kernel cuts a value that outgrew the buffer without an error, so a
+        # buffer filled to its spare byte holds an incomplete answer.
+        value = ctypes.create_string_buffer(size.value + 1)
+        size.value = len(value)
         if libc.sysctl(mib, len(name), value, ctypes.byref(size), None, 0) == 0:
-            return value.raw[: size.value]
+            if size.value < len(value):
+                return value.raw[: size.value]
     raise OSError(ctypes.get_errno(), "sysctl failed")
 
 
 def darwin_process_rows(
     uid: int | None = None,
 ) -> dict[int, tuple[int, int, str | None, str | None]]:
-    """Read parent, group and zombie state per process, or raise ``OSError``.
+    """Read parent, group and exit state per process, or raise ``OSError``.
 
     The kernel answers directly because a sandboxed process may not run the
-    setuid ``ps``.
+    setuid ``ps``. The state is ``Z`` for a zombie and ``E`` for a process that
+    is exiting.
     """
-    # CTL_KERN, KERN_PROC, then KERN_PROC_ALL or KERN_PROC_UID.
-    table = _sysctl(1, 14, *((0, 0) if uid is None else (5, uid)))
     rows = {
-        pid: (parent, group, None, "Z" if state == _SZOMB else None)
-        for state, pid, parent, group in _KINFO_PROC.iter_unpack(table)
+        pid: (
+            parent,
+            group,
+            None,
+            "Z" if state == _SZOMB else "E" if flags & _P_WEXIT else None,
+        )
+        # CTL_KERN, KERN_PROC, KERN_PROC_ALL. Some sandboxes refuse KERN_PROC_UID.
+        for flags, state, pid, owner, parent, group in _KINFO_PROC.iter_unpack(
+            _sysctl(1, 14, 0, 0)
+        )
+        if uid is None or owner == uid
     }
     if os.getpid() not in rows or rows[os.getpid()][1] != os.getpgrp():
         raise OSError("The process table does not describe this process")
@@ -82,9 +96,10 @@ def darwin_marked_processes(markers: set[str]) -> dict[int, int] | None:
     """Map every process carrying one of *markers* to its group.
 
     None when the table or a live process of this user could not be read, since
-    that process may be the browser. The kernel names no zombie's environment,
-    and a process can exit between the table and its own read, so a failed read
-    counts only if a second table still lists the process as alive.
+    that process may be the browser. The environment of an exiting process is
+    gone before the process is, and some hang like that for hours after their
+    program stopped. So a failed read counts only if a second table still lists
+    the process and does not show it exiting.
     """
     needles = [f"\0{_BROWSER_PROCESS_MARKER}={item}\0".encode() for item in markers]
     marked: dict[int, int] = {}
@@ -104,7 +119,7 @@ def darwin_marked_processes(markers: set[str]) -> dict[int, int] | None:
                 marked[pid] = group
         if unread:
             rows = darwin_process_rows(os.geteuid())
-            if any(pid in rows and rows[pid][3] != "Z" for pid in unread):
+            if any(pid in rows and rows[pid][3] is None for pid in unread):
                 return None
     except (OSError, struct.error):
         return None
