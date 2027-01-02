@@ -24,6 +24,7 @@ from linkedin_mcp_server.linkedin.contracts import (
     SEND_INTERRUPTED_WARNING,
 )
 from linkedin_mcp_server.linkedin.contracts import ExtractedSection
+from linkedin_mcp_server.linkedin.feed import FeedSection
 from property_strategies import known_job_addresses, references
 
 
@@ -68,7 +69,7 @@ def _make_mock_extractor(result: dict) -> MagicMock:
     mock.extract_page = AsyncMock(
         return_value=ExtractedSection(text="some text", references=[])
     )
-    mock.extract_feed = AsyncMock(return_value=ExtractedSection(text="", references=[]))
+    mock.extract_feed = AsyncMock(return_value=FeedSection(text="", references=[]))
     return mock
 
 
@@ -3106,7 +3107,7 @@ class TestFeedTools:
     async def test_get_feed_success(self, mock_context, serve_extractor):
         mock_extractor = MagicMock()
         mock_extractor.extract_feed = AsyncMock(
-            return_value=ExtractedSection(text="Post 1\nPost 2", references=[])
+            return_value=FeedSection(text="Post 1\nPost 2", references=[])
         )
 
         from linkedin_mcp_server.tools.feed import register_feed_tools
@@ -3122,11 +3123,52 @@ class TestFeedTools:
         assert result["sections"]["feed"] == "Post 1\nPost 2"
         assert "posts" not in result
 
+    async def test_get_feed_reports_the_observed_sort(
+        self, mock_context, serve_extractor
+    ):
+        from linkedin_mcp_server.tools.feed import register_feed_tools
+
+        mcp = FastMCP("test")
+        register_feed_tools(mcp)
+        mock_extractor = MagicMock()
+        mock_extractor.extract_feed = AsyncMock(
+            return_value=FeedSection(
+                text="Feed text", references=[], effective_sort="top"
+            )
+        )
+        serve_extractor(mock_extractor)
+
+        tool_fn = await get_tool_fn(mcp, "get_feed")
+        result = await tool_fn(mock_context, sort_by=" recent ")
+
+        assert result["effective_sort"] == "top"
+        mock_extractor.extract_feed.assert_awaited_once_with(
+            num_posts=10, max_scrolls=None, sort_by="recent"
+        )
+
+    async def test_get_feed_rejects_invalid_sort_before_browser_acquisition(
+        self, mock_context
+    ):
+        from linkedin_mcp_server.error_handler import CodedToolError, ErrorCode
+        from linkedin_mcp_server.tools.feed import register_feed_tools
+
+        mcp = FastMCP("test")
+        register_feed_tools(mcp)
+        ready = AsyncMock(side_effect=AssertionError("Browser acquired"))
+        tool_fn = await get_tool_fn(mcp, "get_feed")
+
+        with patch("linkedin_mcp_server.tools.feed.get_ready_extractor", ready):
+            with pytest.raises(CodedToolError, match="Invalid sort_by") as error:
+                await tool_fn(mock_context, sort_by="relevance")
+
+        assert error.value.code is ErrorCode.INVALID_ARGUMENT
+        ready.assert_not_awaited()
+
     async def test_get_feed_surfaces_references(self, mock_context, serve_extractor):
         """References from the extractor flow through to the tool result."""
         mock_extractor = MagicMock()
         mock_extractor.extract_feed = AsyncMock(
-            return_value=ExtractedSection(
+            return_value=FeedSection(
                 text="Some feed text",
                 references=[
                     {
@@ -3161,7 +3203,7 @@ class TestFeedTools:
     ):
         mock_extractor = MagicMock()
         mock_extractor.extract_feed = AsyncMock(
-            return_value=ExtractedSection(
+            return_value=FeedSection(
                 text="",
                 references=[
                     {
@@ -3181,7 +3223,11 @@ class TestFeedTools:
         serve_extractor(mock_extractor)
         tool_fn = await get_tool_fn(mcp, "get_feed")
         result = await tool_fn(mock_context)
-        assert result == {"url": "https://www.linkedin.com/feed/", "sections": {}}
+        assert result == {
+            "url": "https://www.linkedin.com/feed/",
+            "sections": {},
+            "effective_sort": "unknown",
+        }
 
     async def test_get_feed_rate_limited_surfaces_section_error(
         self, mock_context, serve_extractor
@@ -3189,7 +3235,7 @@ class TestFeedTools:
         """Rate-limit sentinel becomes a typed section_errors entry."""
         mock_extractor = MagicMock()
         mock_extractor.extract_feed = AsyncMock(
-            return_value=ExtractedSection(text=RATE_LIMITED_SECTION_TEXT, references=[])
+            return_value=FeedSection(text=RATE_LIMITED_SECTION_TEXT, references=[])
         )
 
         from linkedin_mcp_server.tools.feed import register_feed_tools
@@ -3210,7 +3256,7 @@ class TestFeedTools:
     async def test_get_feed_returns_section_errors(self, mock_context, serve_extractor):
         mock_extractor = MagicMock()
         mock_extractor.extract_feed = AsyncMock(
-            return_value=ExtractedSection(
+            return_value=FeedSection(
                 text="",
                 references=[],
                 error={"issue_template_path": "/tmp/feed-issue.md"},
@@ -3259,7 +3305,7 @@ class TestFeedTools:
     async def test_get_feed_passes_max_scrolls(self, mock_context, serve_extractor):
         mock_extractor = MagicMock()
         mock_extractor.extract_feed = AsyncMock(
-            return_value=ExtractedSection(text="Post 1", references=[])
+            return_value=FeedSection(text="Post 1", references=[])
         )
 
         from linkedin_mcp_server.tools.feed import register_feed_tools
@@ -3270,14 +3316,16 @@ class TestFeedTools:
         serve_extractor(mock_extractor)
         tool_fn = await get_tool_fn(mcp, "get_feed")
         await tool_fn(mock_context, num_posts=5, max_scrolls=3)
-        mock_extractor.extract_feed.assert_awaited_once_with(num_posts=5, max_scrolls=3)
+        mock_extractor.extract_feed.assert_awaited_once_with(
+            num_posts=5, max_scrolls=3, sort_by=None
+        )
 
     async def test_get_feed_max_scrolls_defaults_to_none(
         self, mock_context, serve_extractor
     ):
         mock_extractor = MagicMock()
         mock_extractor.extract_feed = AsyncMock(
-            return_value=ExtractedSection(text="Post 1", references=[])
+            return_value=FeedSection(text="Post 1", references=[])
         )
 
         from linkedin_mcp_server.tools.feed import register_feed_tools
@@ -3289,7 +3337,7 @@ class TestFeedTools:
         tool_fn = await get_tool_fn(mcp, "get_feed")
         await tool_fn(mock_context)
         mock_extractor.extract_feed.assert_awaited_once_with(
-            num_posts=10, max_scrolls=None
+            num_posts=10, max_scrolls=None, sort_by=None
         )
 
     @pytest.mark.parametrize("max_scrolls", [0, 13])

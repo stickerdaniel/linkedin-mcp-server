@@ -676,6 +676,7 @@ def semantic_program_id(program: str) -> str:
 
     compact = " ".join(program.split())
     checks = (
+        ("const matchesChoice", "feed_sort"),
         ("performance.timeOrigin", "document_origin"),
         ("element.ownerDocument.location.href", "owner_document_address"),
         ("MAX_HEADING_CONTAINERS", "root_content"),

@@ -18,7 +18,7 @@ from linkedin_mcp_server.linkedin.contracts import (
     rate_limited_section_error as rate_limited_section_error,
 )
 from linkedin_mcp_server.linkedin.conversations import ConversationReader
-from linkedin_mcp_server.linkedin.feed import FeedReader
+from linkedin_mcp_server.linkedin.feed import FeedReader, FeedSection
 from linkedin_mcp_server.linkedin.job_pages import JobPageReader
 from linkedin_mcp_server.linkedin.job_policy import EasyApplyAnswer, JobsTrackerStage
 from linkedin_mcp_server.linkedin.jobs import JobReader
@@ -84,10 +84,14 @@ class LinkedInExtractor:
         )
 
     async def extract_feed(
-        self, num_posts: int = 10, max_scrolls: int | None = None
-    ) -> ExtractedSection:
+        self,
+        num_posts: int = 10,
+        max_scrolls: int | None = None,
+        *,
+        sort_by: str | None = None,
+    ) -> FeedSection:
         """Read the LinkedIn home feed, scrolling until enough posts load."""
-        return await self._feed.extract_feed(num_posts, max_scrolls)
+        return await self._feed.extract_feed(num_posts, max_scrolls, sort_by=sort_by)
 
     async def extract_page(
         self,

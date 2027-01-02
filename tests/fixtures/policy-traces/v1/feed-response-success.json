@@ -146,6 +146,14 @@
       "section": "feed"
     },
     {
+      "arg": "read",
+      "call": "extract_feed",
+      "kind": "evaluate",
+      "operation": "feed_sort",
+      "program_digest": "a4589a726648",
+      "section": "feed"
+    },
+    {
       "arg": {
         "selectors": [
           "main"
@@ -161,7 +169,7 @@
       "call": "extract_feed",
       "kind": "evaluate",
       "operation": "feed_post_boundaries",
-      "program_digest": "ba5215411a6a",
+      "program_digest": "451e14f1675e",
       "section": "feed"
     },
     {
@@ -179,6 +187,7 @@
     }
   ],
   "result": {
+    "effective_sort": "top",
     "references": [
       {
         "context": "feed",

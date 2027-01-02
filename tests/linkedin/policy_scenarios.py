@@ -702,6 +702,7 @@ async def _feed_stale_scenario() -> dict[str, Any]:
     recorder = TraceRecorder(name, _COMMON_ALLOWED)
     clock = FakeClock(recorder)
     page = _page(recorder).script("evaluate:root_content", _root("Feed content"))
+    page.script("evaluate:feed_sort", "top")
     page.script("evaluate:feed_post_boundaries", {"posts": []})
     extractor = _extractor(page)
     async with boundaries(recorder, clock):
@@ -710,7 +711,11 @@ async def _feed_stale_scenario() -> dict[str, Any]:
     page.assert_clean()
     return recorder.trace(
         {"method": "extract_feed", "arguments": {"num_posts": 10}},
-        {"references": result.references, "text": result.text},
+        {
+            "references": result.references,
+            "text": result.text,
+            "effective_sort": result.effective_sort,
+        },
     )
 
 
@@ -736,6 +741,7 @@ async def _feed_response_scenario(*, body_failure: bool) -> dict[str, Any]:
         body,
     )
     page.script("mouse.wheel", lambda: page.emit("response", response))
+    page.script("evaluate:feed_sort", "top")
     page.script("evaluate:feed_post_boundaries", {"posts": []})
     extractor = _extractor(page)
     async with boundaries(recorder, clock):
@@ -744,7 +750,11 @@ async def _feed_response_scenario(*, body_failure: bool) -> dict[str, Any]:
     page.assert_clean()
     return recorder.trace(
         {"method": "extract_feed", "arguments": {"num_posts": 1}},
-        {"references": result.references, "text": result.text},
+        {
+            "references": result.references,
+            "text": result.text,
+            "effective_sort": result.effective_sort,
+        },
     )
 
 

@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 from patchright.async_api import async_playwright
 
-from linkedin_mcp_server.linkedin.feed import FEED_POST_BOUNDARIES_JS
+from linkedin_mcp_server.linkedin.feed import FEED_POST_BOUNDARIES_JS, _FEED_SORT_JS
 
 #: CI uses ``--dist loadgroup``. Keep every test that launches Chromium on one
 #: worker so browser startups cannot compete with the DOM cases' wall-clock
@@ -205,3 +205,112 @@ class TestBoundaryAnchorsAgainstRealDom:
         )
 
         assert result["posts"][0]["urn"] == "urn:li:activity:111"
+
+
+@pytest.mark.parametrize("split", [False, True], ids=["single-button", "split-label"])
+async def test_feed_sort_detects_and_clicks_the_visible_control(dom_page, split):
+    prefix = "<span>Sort by:</span>" if split else ""
+    label = "Top" if split else "Sort by: Top"
+    await dom_page.set_content(f"""
+        <html lang="en-GB"><body><main>
+            <div>{prefix}<button id="sort-trigger">{label}</button>
+                <div id="sort-menu" role="menu" hidden>
+                    <button role="menuitem">Top</button>
+                    <button role="menuitem" id="recent-choice">Recent</button>
+                </div>
+            </div>
+            <button hidden>Sort by: Recent</button>
+            <button id="unrelated">Recent</button>
+        </main>
+        <script>
+            const trigger = document.getElementById('sort-trigger');
+            const menu = document.getElementById('sort-menu');
+            trigger.onclick = () => {{ setTimeout(() => {{ menu.hidden = false; }}, 50); }};
+            document.getElementById('recent-choice').onclick = () => {{
+                menu.hidden = true;
+                trigger.innerText = {('"Recent"' if split else '"Sort by: Recent"')};
+            }};
+            document.getElementById('unrelated').onclick = () => {{
+                trigger.innerText = 'Unrelated button clicked';
+            }};
+        </script></body></html>
+    """)
+
+    assert await dom_page.evaluate(_FEED_SORT_JS, "read") == "top"
+    selection = await dom_page.evaluate(_FEED_SORT_JS, "recent")
+    assert selection["clickedAt"] > 0
+    assert await dom_page.evaluate(_FEED_SORT_JS, "read") == "recent"
+
+
+async def test_feed_sort_click_timestamp_separates_browser_requests(dom_page):
+    await dom_page.route(
+        BASE_URL,
+        lambda route: route.fulfill(
+            content_type="text/html",
+            body="""<html lang="en"><body><main>
+                <button onclick="fetch('before'); setTimeout(() => menu.hidden = false, 50)">
+                    Sort by: Top
+                </button>
+                <div id="menu" role="menu" hidden>
+                    <button onclick="fetch('after')">Recent</button>
+                </div>
+            </main></body></html>""",
+        ),
+    )
+    await dom_page.route("**/feed/before", lambda route: route.fulfill(body="before"))
+    await dom_page.route("**/feed/after", lambda route: route.fulfill(body="after"))
+    await dom_page.goto(BASE_URL)
+
+    async with (
+        dom_page.expect_response("**/feed/before") as before,
+        dom_page.expect_response("**/feed/after") as after,
+    ):
+        selection = await dom_page.evaluate(_FEED_SORT_JS, "recent")
+
+    assert (
+        (await before.value).request.timing["startTime"]
+        < selection["clickedAt"]
+        < (await after.value).request.timing["startTime"]
+    )
+
+
+async def test_feed_sort_missing_choice_closes_menu_without_clicking_unrelated_recent(
+    dom_page,
+):
+    await dom_page.set_content("""
+        <html lang="en"><body><main>
+            <button id="sort-trigger" aria-controls="sort-menu">Sort by: Top</button>
+            <ul><li><button id="unrelated">Recent</button></li></ul>
+        </main>
+        <div id="sort-menu" role="menu" hidden><button role="menuitem">Top</button></div>
+        <script>
+            const trigger = document.getElementById('sort-trigger');
+            const menu = document.getElementById('sort-menu');
+            trigger.onclick = () => { menu.hidden = !menu.hidden; };
+            document.getElementById('unrelated').onclick = event => { event.target.remove(); };
+        </script></body></html>
+    """)
+
+    assert not await dom_page.evaluate(_FEED_SORT_JS, "recent")
+    assert await dom_page.locator("#sort-menu").is_hidden()
+    assert await dom_page.locator("#unrelated").is_visible()
+    assert await dom_page.evaluate(_FEED_SORT_JS, "read") == "top"
+
+
+@pytest.mark.parametrize(
+    ("lang", "markup"),
+    [
+        ("fr", "<button>Sort by: Top</button>"),
+        ("", "<button>Sort by: Top</button>"),
+        ("en", "<p>Sort by: Top</p><button>Top</button><button>Recent</button>"),
+        ("en", "<button>Sort by: Top</button><button>Sort by: Recent</button>"),
+    ],
+    ids=["non-English", "undeclared-language", "missing-control", "ambiguous-control"],
+)
+async def test_feed_sort_rejects_unidentified_controls(dom_page, lang, markup):
+    await dom_page.set_content(
+        f'<html lang="{lang}"><body><main>{markup}</main></body></html>'
+    )
+
+    assert await dom_page.evaluate(_FEED_SORT_JS, "read") == "unknown"
+    assert not await dom_page.evaluate(_FEED_SORT_JS, "recent")

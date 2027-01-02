@@ -34,7 +34,7 @@
       },
       "extract_feed": {
         "coroutine": true,
-        "signature": "(self, num_posts: 'int' = 10, max_scrolls: 'int | None' = None) -> 'ExtractedSection'"
+        "signature": "(self, num_posts: 'int' = 10, max_scrolls: 'int | None' = None, *, sort_by: 'str | None' = None) -> 'FeedSection'"
       },
       "extract_page": {
         "coroutine": true,
@@ -476,6 +476,18 @@
               "maximum": 50,
               "minimum": 1,
               "type": "integer"
+            },
+            "sort_by": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Optional \"top\" or \"recent\". Omit or leave blank to keep\nthe current feed order."
             }
           },
           "type": "object"
