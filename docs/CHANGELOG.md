@@ -3,6 +3,14 @@
 Releases before 4.25.1 are on
 [GitHub Releases](https://github.com/stickerdaniel/linkedin-mcp-server/releases).
 
+## 4.33.2 (2027-01-02)
+
+### Bug Fixes
+
+- get_company_employees no longer points to search_people for more result pages. ([#1702](https://github.com/stickerdaniel/linkedin-mcp-server/pull/1702))
+- The profile lock no longer stays held after a call in a macOS sandbox. ([#1718](https://github.com/stickerdaniel/linkedin-mcp-server/pull/1718))
+
+
 ## 4.33.1 (2027-01-01)
 
 ### Bug Fixes
