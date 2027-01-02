@@ -1686,6 +1686,112 @@ class TestPostPermalinkCapture:
         assert "/feed/update/urn:li:ugcPost:7700000000000000000/" not in urls
         assert ops.count(("navigate", None)) == 2
 
+    async def test_completed_reads_are_pruned_on_arrival_and_collect(self, mock_page):
+        listener = capture_module._PermalinkResponseListener(mock_page)
+        listener.install()
+        first = self._response(body=b'{"urn":"urn:li:ugcPost:7505583248597512192"}')
+        second = self._response(body=b'{"urn":"urn:li:ugcPost:7600000000000000000"}')
+
+        listener._handle_response(first)
+        await asyncio.sleep(0)
+        listener._handle_response(second)
+
+        assert len(listener._pending) == 1
+        assert await listener.collect() == [
+            "/feed/update/urn:li:ugcPost:7505583248597512192/",
+            "/feed/update/urn:li:ugcPost:7600000000000000000/",
+        ]
+        assert listener._pending == []
+        listener.remove()
+
+    async def test_ready_response_is_collected_even_when_sixteen_bodies_block(
+        self, mock_page, monkeypatch
+    ):
+        listener = capture_module._PermalinkResponseListener(mock_page)
+        monkeypatch.setattr(listener, "_READ_DRAIN_TIMEOUT", 0.05)
+        monkeypatch.setattr(listener, "_CANCEL_DRAIN_TIMEOUT", 0.05)
+        listener.install()
+        never_finishes = asyncio.Event()
+
+        async def blocked_body() -> bytes:
+            await never_finishes.wait()
+            return b""
+
+        for _ in range(16):
+            slow = self._response(body=b"")
+            slow.body = AsyncMock(side_effect=blocked_body)
+            listener._handle_response(slow)
+
+        ready = self._response(body=b'{"urn":"urn:li:ugcPost:7505583248597512192"}')
+        listener._handle_response(ready)
+
+        try:
+            urls = await listener.collect()
+            assert urls == ["/feed/update/urn:li:ugcPost:7505583248597512192/"]
+        finally:
+            listener.remove()
+            await listener.drain()
+        assert listener._pending == []
+
+    async def test_slow_body_remains_eligible_until_collect(
+        self, mock_page, monkeypatch
+    ):
+        listener = capture_module._PermalinkResponseListener(mock_page)
+        monkeypatch.setattr(listener, "_READ_DRAIN_TIMEOUT", 0.05)
+        listener.install()
+        finish_slow = asyncio.Event()
+
+        async def slow_body():
+            await finish_slow.wait()
+            return b'{"urn":"urn:li:ugcPost:7505583248597512192"}'
+
+        slow = self._response(body=b"")
+        slow.body = slow_body
+        listener._handle_response(slow)
+
+        try:
+            # Simulates a valid response finishing while navigation/scrolling is still active.
+            await asyncio.sleep(0.08)
+            finish_slow.set()
+            assert await listener.collect() == [
+                "/feed/update/urn:li:ugcPost:7505583248597512192/",
+            ]
+            assert listener._pending == []
+        finally:
+            listener.remove()
+            await listener.drain()
+
+    async def test_hung_body_does_not_drop_ready_links_and_cancels_on_drain(
+        self, mock_page, monkeypatch
+    ):
+        listener = capture_module._PermalinkResponseListener(mock_page)
+        monkeypatch.setattr(listener, "_READ_DRAIN_TIMEOUT", 0.05)
+        listener.install()
+        never_finishes = asyncio.Event()
+        body_stopped = asyncio.Event()
+
+        async def blocked_body():
+            try:
+                await never_finishes.wait()
+            finally:
+                body_stopped.set()
+
+        blocked = self._response(body=b"")
+        blocked.body = blocked_body
+        ready = self._response(body=b'{"urn":"urn:li:ugcPost:7505583248597512192"}')
+        listener._handle_response(blocked)
+        listener._handle_response(ready)
+
+        try:
+            assert await listener.collect() == [
+                "/feed/update/urn:li:ugcPost:7505583248597512192/",
+            ]
+        finally:
+            listener.remove()
+            await listener.drain()
+        assert body_stopped.is_set()
+        assert listener._pending == []
+
     async def test_in_flight_reads_are_done_when_capture_returns(self, mock_page):
         _ops, listeners = self._page_with_listeners(mock_page, [])
         created: list[asyncio.Task[None]] = []

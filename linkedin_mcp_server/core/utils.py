@@ -13,7 +13,7 @@ from patchright.async_api import (
 )
 
 from .auth import raise_if_auth_route
-from .destination import linkedin_element
+from .destination import linkedin_element, raise_if_off_linkedin
 from .exceptions import OffLinkedInLandingError, RateLimitError
 
 logger = logging.getLogger(__name__)
@@ -324,22 +324,197 @@ async def detect_rate_limit(page: Page) -> None:
         pass
 
 
+# Page text and URLs cannot identify which element around <main> scrolls.
+_FIND_MAIN_SCROLL_CONTAINER_JS = """
+    function clipToViewport(node) {
+        const rect = node.getBoundingClientRect();
+        return {
+            left: Math.max(rect.left, 0),
+            top: Math.max(rect.top, 0),
+            right: Math.min(rect.right, window.innerWidth),
+            bottom: Math.min(rect.bottom, window.innerHeight)
+        };
+    }
+
+    function isScrollable(node) {
+        const style = getComputedStyle(node);
+        if (style.visibility === 'hidden' || style.visibility === 'collapse') return false;
+        const overflow = style.overflowY;
+        return (overflow === 'auto' || overflow === 'scroll' || overflow === 'overlay') &&
+            node.scrollHeight > node.clientHeight + 1;
+    }
+
+    function findMainScrollContainer() {
+        const main = document.querySelector('main');
+        const {body, documentElement: root} = document;
+        for (let node = main; node && node !== body && node !== root;
+             node = node.parentElement) {
+            if (isScrollable(node)) return node;
+        }
+
+        const rootDoesNotScroll = root.scrollHeight <= window.innerHeight + 1 ||
+            getComputedStyle(root).overflowY === 'hidden';
+        if (rootDoesNotScroll && isScrollable(body) &&
+            body.clientHeight <= window.innerHeight + 1) return body;
+        if (!main || (!rootDoesNotScroll && getComputedStyle(body).overflowY !== 'hidden')) {
+            return null;
+        }
+
+        const minHeight = Math.min(200, window.innerHeight * 0.35);
+        const minWidth = Math.min(240, window.innerWidth * 0.35);
+        let best = null;
+        let bestArea = 0;
+        for (const node of main.querySelectorAll('*')) {
+            if (!isScrollable(node)) continue;
+            const {left, top, right, bottom} = clipToViewport(node);
+            const width = right - left;
+            const height = bottom - top;
+            if (width < minWidth || height < minHeight) continue;
+            const area = width * height;
+            if (!best || area > bestArea ||
+                (area === bestArea && node.scrollHeight > best.scrollHeight)) {
+                best = node;
+                bestArea = area;
+            }
+        }
+        return best;
+    }
+"""
+
+MAIN_SCROLL_TARGET_JS = (
+    "() => {"
+    + _FIND_MAIN_SCROLL_CONTAINER_JS
+    + """
+    const node = findMainScrollContainer();
+    if (!node) return null;
+    const {left, top, right, bottom} = clipToViewport(node);
+    if (right <= left || bottom <= top) return null;
+    return {x: (left + right) / 2, y: (top + bottom) / 2,
+            height: node.scrollHeight, scrollTop: node.scrollTop, clientHeight: node.clientHeight};
+}"""
+)
+_MAIN_SCROLL_TARGET = MAIN_SCROLL_TARGET_JS
+
+ADVANCE_MAIN_SCROLL_JS = (
+    "(function advanceMainScroll() {"
+    + _FIND_MAIN_SCROLL_CONTAINER_JS
+    + """
+    const node = findMainScrollContainer();
+    if (!node) return null;
+    const {left, top, right, bottom} = clipToViewport(node);
+    if (right <= left || bottom <= top) return null;
+    node.scrollTop = node.scrollHeight;
+    return {scrollTop: node.scrollTop, height: node.scrollHeight, clientHeight: node.clientHeight};
+})"""
+)
+
+
+_INF = float("inf")
+
+
+def _finite_number(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if abs(number) < _INF else None
+
+
+def _main_scroll_target(
+    payload: object,
+) -> tuple[float, float, float, float, float] | None:
+    if not isinstance(payload, dict):
+        return None
+    x = _finite_number(payload.get("x"))
+    y = _finite_number(payload.get("y"))
+    height = _finite_number(payload.get("height"))
+    top = _finite_number(payload.get("scrollTop", 0.0))
+    client_height = _finite_number(payload.get("clientHeight", 0.0))
+    if x is None or y is None or height is None or top is None or client_height is None:
+        return None
+    return x, y, height, top, client_height
+
+
+def _scroll_metrics(payload: object) -> tuple[float, float, float] | None:
+    if not isinstance(payload, dict):
+        return None
+    top = _finite_number(payload.get("scrollTop"))
+    height = _finite_number(payload.get("height"))
+    client_height = _finite_number(payload.get("clientHeight"))
+    if top is None or height is None or client_height is None:
+        return None
+    return top, height, client_height
+
+
 async def scroll_to_bottom(
     page: Page, pause_time: float = 1.0, max_scrolls: int = 10
 ) -> None:
-    """Scroll to the bottom of the page to trigger lazy loading.
+    """Scroll the document or its main content container to load more content.
 
     Args:
         page: Patchright page object
         pause_time: Time to pause between scrolls (seconds)
         max_scrolls: Maximum number of scroll attempts
     """
+    viewport = page.viewport_size
     for i in range(max_scrolls):
-        previous_height = await page.evaluate("document.body.scrollHeight")
-        await page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
-        await asyncio.sleep(pause_time)
-
-        new_height = await page.evaluate("document.body.scrollHeight")
+        raise_if_off_linkedin(page.url)
+        target = _main_scroll_target(await page.evaluate(MAIN_SCROLL_TARGET_JS))
+        if target is not None:
+            x, y, previous_height, before_top, client_height = target
+            delta_y = int(previous_height)
+            if client_height > 0:
+                remaining = max(0.0, previous_height - (before_top + client_height))
+                distance = remaining + client_height
+                if abs(distance) < _INF:
+                    delta_y = max(delta_y, int(distance))
+            raise_if_off_linkedin(page.url)
+            await page.mouse.move(x, y)
+            raise_if_off_linkedin(page.url)
+            await page.mouse.wheel(0, delta_y)
+            if client_height > 0 and before_top + client_height < previous_height - 20:
+                raise_if_off_linkedin(page.url)
+                after_wheel = _scroll_metrics(
+                    await page.evaluate(MAIN_SCROLL_TARGET_JS)
+                )
+                if after_wheel is not None:
+                    top, height, after_client_height = after_wheel
+                    if (
+                        top <= before_top + 1
+                        and height <= previous_height
+                        and top + after_client_height < height - 20
+                    ):
+                        raise_if_off_linkedin(page.url)
+                        await page.evaluate(ADVANCE_MAIN_SCROLL_JS)
+            await asyncio.sleep(pause_time)
+            raise_if_off_linkedin(page.url)
+            current = await page.evaluate(MAIN_SCROLL_TARGET_JS)
+            new_height = (
+                _finite_number(current.get("height"))
+                if isinstance(current, dict)
+                else None
+            )
+            if new_height is None:
+                raise_if_off_linkedin(page.url)
+                body_height = await page.evaluate("document.body.scrollHeight")
+                if (
+                    isinstance(body_height, int)
+                    and not isinstance(body_height, bool)
+                    and (viewport is None or body_height > viewport["height"])
+                ):
+                    # Container handed scrolling back to the document body; continue.
+                    continue
+                new_height = previous_height
+        else:
+            raise_if_off_linkedin(page.url)
+            previous_height = await page.evaluate("document.body.scrollHeight")
+            raise_if_off_linkedin(page.url)
+            await page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+            await asyncio.sleep(pause_time)
+            raise_if_off_linkedin(page.url)
+            new_height = await page.evaluate("document.body.scrollHeight")
         if new_height == previous_height:
             logger.debug("Reached bottom after %d scrolls", i + 1)
             break

@@ -101,7 +101,7 @@ class PageSession:
         return await handle_modal_close(self.page)
 
     async def scroll_body(self, pause_time: float = 1.0, max_scrolls: int = 10) -> None:
-        """Scroll the page body through the shared utility boundary."""
+        """Scroll the document or the container that holds its main content."""
         await scroll_to_bottom(
             self.page,
             pause_time=pause_time,

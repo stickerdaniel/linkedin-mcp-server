@@ -1,4 +1,4 @@
-"""Browser-DOM tests for the wheel load that reads the skills list (#590).
+"""Browser-DOM tests for wheel loading and scroll container selection.
 
 The unit suite (``TestWheelLoad`` in ``tests/linkedin/test_capture.py``) fakes
 every page read, so it never runs the ``<main>`` length script and never sends
@@ -19,6 +19,7 @@ import pytest
 from patchright.async_api import async_playwright
 
 from linkedin_mcp_server.core.exceptions import OffLinkedInLandingError
+from linkedin_mcp_server.core.utils import scroll_to_bottom
 from linkedin_mcp_server.linkedin import capture as capture_module
 from linkedin_mcp_server.linkedin.capture import SectionCapture
 from linkedin_mcp_server.linkedin.content import PageContentReader
@@ -48,7 +49,7 @@ async def dom_page(monkeypatch):
             browser = await playwright.chromium.launch(
                 channel="chromium", headless=True
             )
-            page = await browser.new_page()
+            page = await browser.new_page(viewport={"width": 1280, "height": 720})
         except Exception as exc:  # pragma: no cover - environment dependent
             pytest.skip(f"chromium unavailable: {exc}")
         try:
@@ -87,6 +88,68 @@ def wheel_loaded_list(batches: int | None) -> str:
 """
 
 
+def scrollable_results(
+    *,
+    ancestor: bool = False,
+    batches: int = 6,
+    container_height: int = 400,
+    batch_height: int = 500,
+    header: bool = False,
+    intercept_wheel: bool = False,
+) -> str:
+    style = (
+        f'style="overflow-y: auto; height: {container_height}px; '
+        'width: 440px; margin-left: 40px"'
+    )
+    opening = f"<section {style}><main>" if ancestor else f"<main {style}>"
+    closing = "</main></section>" if ancestor else "</main>"
+    scroller = "main.parentElement" if ancestor else "main"
+    heading = '<header style="height: 60px">Results</header>' if header else ""
+    wheel_trap = (
+        '<div id="wheel-trap" style="position: fixed; left: 260px; '
+        f"top: {container_height / 2}px; transform: translate(-50%, -50%); "
+        'width: 100px; height: 100px; overflow-y: auto">'
+        '<div style="height: 300px">Nested panel</div></div>'
+        if intercept_wheel
+        else ""
+    )
+    return f"""<!DOCTYPE html>
+<html lang="en">
+  <body style="overflow: hidden; height: 720px; margin: 0">
+    {heading}{opening}{wheel_trap}{closing}
+    <script>
+      const main = document.querySelector('main');
+      const scroller = {scroller};
+      const wheelTrap = document.getElementById('wheel-trap');
+      let loaded = 0;
+      let pending = false;
+      const addBatch = () => {{
+        pending = false;
+        const item = document.createElement('article');
+        item.style.height = '{batch_height}px';
+        item.textContent = 'Result batch ' + ++loaded;
+        main.append(item);
+      }};
+      wheelTrap?.addEventListener('wheel', (event) => {{
+        event.preventDefault();
+        event.stopPropagation();
+        wheelTrap.dataset.intercepted = 'true';
+      }}, {{ passive: false }});
+      addBatch();
+      scroller.addEventListener('scroll', () => {{
+        const atBottom =
+          scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 20;
+        if (atBottom && loaded < {batches} && !pending) {{
+          pending = true;
+          setTimeout(addBatch, 50);
+        }}
+      }});
+    </script>
+  </body>
+</html>
+"""
+
+
 async def serve(page, linkedin_html: str) -> None:
     async def handle(route) -> None:
         url = route.request.url
@@ -110,6 +173,31 @@ def capture(page) -> SectionCapture:
 
 async def main_text(page) -> str:
     return await page.evaluate("() => document.querySelector('main').innerText")
+
+
+def batches_on_scroll(scroller_selector: str, label: str) -> str:
+    return f"""<script>
+      const scroller = document.querySelector('{scroller_selector}');
+      const feed = document.getElementById('feed');
+      let loaded = 0;
+      let pending = false;
+      const addBatch = () => {{
+        const item = document.createElement('article');
+        item.style.height = '7000px';
+        item.textContent = '{label} batch ' + ++loaded;
+        feed.append(item);
+        pending = false;
+      }};
+      addBatch();
+      scroller.addEventListener('scroll', () => {{
+        const atBottom =
+          scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 40;
+        if (atBottom && loaded < 4 && !pending) {{
+          pending = true;
+          setTimeout(addBatch, 50);
+        }}
+      }});
+    </script>"""
 
 
 class TestWheelLoadInABrowser:
@@ -140,3 +228,113 @@ class TestWheelLoadInABrowser:
 
         with pytest.raises(OffLinkedInLandingError, match="https://portal.invalid"):
             await capture(dom_page)._wheel_load(None)
+
+
+@pytest.mark.parametrize("ancestor", [False, True])
+async def test_scroll_to_bottom_loads_batches_in_the_scroll_container(
+    dom_page, ancestor
+):
+    await serve(dom_page, scrollable_results(ancestor=ancestor))
+    await dom_page.goto(SKILLS_URL)
+
+    await scroll_to_bottom(dom_page, pause_time=0.3)
+
+    assert await dom_page.evaluate("document.body.scrollHeight") == 720
+    assert (await main_text(dom_page)).count("Result batch") == 6
+
+
+async def test_scroll_to_bottom_reaches_main_when_body_exceeds_viewport(dom_page):
+    await serve(
+        dom_page,
+        scrollable_results(header=True, container_height=720, batch_height=900),
+    )
+    await dom_page.goto(SKILLS_URL)
+
+    assert await dom_page.evaluate("document.body.scrollHeight > window.innerHeight")
+    await scroll_to_bottom(dom_page, pause_time=0.3)
+
+    assert (await main_text(dom_page)).count("Result batch") == 6
+
+
+async def test_scroll_to_bottom_loads_batches_when_a_nested_panel_intercepts_wheel(
+    dom_page,
+):
+    await serve(dom_page, scrollable_results(batches=4, intercept_wheel=True))
+    await dom_page.goto(SKILLS_URL)
+
+    await scroll_to_bottom(dom_page, pause_time=0.3)
+
+    intercepted = await dom_page.locator("#wheel-trap").get_attribute(
+        "data-intercepted"
+    )
+    assert intercepted == "true"
+    assert (await main_text(dom_page)).count("Result batch") == 4
+
+
+@pytest.mark.parametrize("visibility", ["hidden", "collapse"])
+async def test_scroll_to_bottom_ignores_larger_invisible_descendant(
+    dom_page, visibility
+):
+    html = f"""<!DOCTYPE html>
+<style>
+  html, body {{ height: 100vh; margin: 0; overflow: hidden; }}
+  main {{ height: 100vh; overflow: hidden; }}
+  #decoy {{
+    position: absolute;
+    top: 0;
+    left: 350px;
+    width: 900px;
+    height: 600px;
+    overflow-y: auto;
+    visibility: {visibility};
+  }}
+  #feed {{ width: 500px; height: 400px; overflow-y: auto; visibility: visible; }}
+</style>
+<main>
+  <section id="decoy"><div style="height: 8000px">Dummy content</div></section>
+  <section id="feed"></section>
+</main>
+{batches_on_scroll("#feed", "Visible")}
+"""
+    await serve(dom_page, html)
+    await dom_page.goto(SKILLS_URL)
+
+    decoy_area, decoy_height, feed_area, feed_height = await dom_page.evaluate(
+        """() => ['decoy', 'feed'].flatMap(id => {
+            const element = document.getElementById(id);
+            const {width, height} = element.getBoundingClientRect();
+            return [width * height, element.scrollHeight];
+        })"""
+    )
+    assert decoy_area > feed_area
+    assert decoy_height > feed_height
+
+    await scroll_to_bottom(dom_page, pause_time=0.3)
+
+    assert (await main_text(dom_page)).count("Visible batch") == 4
+    assert (
+        await dom_page.locator("#decoy").evaluate("(element) => element.scrollTop") == 0
+    )
+
+
+async def test_scroll_to_bottom_loads_batches_in_constrained_body(dom_page):
+    html = f"""<!DOCTYPE html>
+<style>
+  html {{ height: 100%; overflow-y: hidden; }}
+  body {{ margin: 0; height: 100vh; overflow-y: auto; }}
+</style>
+<main id="feed"></main>
+{batches_on_scroll("body", "Body")}
+"""
+    await serve(dom_page, html)
+    await dom_page.goto(SKILLS_URL)
+
+    assert await dom_page.evaluate(
+        "document.body.scrollHeight > document.body.clientHeight"
+    )
+
+    await scroll_to_bottom(dom_page, pause_time=0.3)
+
+    assert (await main_text(dom_page)).count("Body batch") == 4
+    assert await dom_page.evaluate("document.documentElement.scrollTop") == 0
+    assert await dom_page.evaluate("document.body.scrollTop") > 0

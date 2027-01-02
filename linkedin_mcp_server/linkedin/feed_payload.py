@@ -37,13 +37,16 @@ _POST_ENTITY_URN_RE = re.compile(
 _PERMALINK_LINKEDIN_HOSTS = {"www.linkedin.com", "linkedin.com"}
 # Same json family PR #894 measured on posts-listing pages, plus the document
 # response (the initial HTML embeds the first results batch escaped with
-# \u002f, which POST_SLUG_URL_RE already reads). Binary media never carries
-# permalinks, so it is skipped by not being listed here.
+# \u002f, which POST_SLUG_URL_RE already reads) and React Server Component
+# responses. Binary media never carries permalinks, so it is skipped by not
+# being listed here.
 _PERMALINK_MEDIA_TYPES = {
     "text/html",
+    "text/x-component",
     "application/json",
     "application/vnd.linkedin.normalized+json",
 }
+_RSC_ACTION_STREAM_PATH = "/flagship-web/rsc-action/actions/server-stream-request"
 # Mirrors the 50-entry ceiling of build_feed_references: the number of post
 # permalinks a caller can be asked for in one listing capture.
 _PERMALINK_APPEND_CAP = 50
@@ -54,9 +57,13 @@ def is_permalink_payload_response(url: str, content_type: str) -> bool:
     parsed = urlparse(url)
     if parsed.netloc.lower() not in _PERMALINK_LINKEDIN_HOSTS:
         return False
+    if parsed.path.rstrip("/") == _RSC_ACTION_STREAM_PATH:
+        return False
     media = content_type.split(";", 1)[0].strip().lower()
     if media in _PERMALINK_MEDIA_TYPES:
         return True
+    if media == "application/octet-stream":
+        return parsed.path.startswith("/flagship-web/rsc-action/")
     # Structured-suffix spellings of the normalized family, e.g. the
     # ``...+json+2.1`` measured on the voyager responses (PR #894).
     return media.startswith("application/vnd.linkedin.normalized+json")
