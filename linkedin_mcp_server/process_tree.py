@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from linkedin_mcp_server import darwin_processes
 from linkedin_mcp_server.server_role import ServerRole, process_role
 
 logger = logging.getLogger(__name__)
@@ -313,11 +314,15 @@ def _ps_process_rows(deadline: float | None = None) -> dict[int, _ProcessRow]:
 
 
 def _posix_process_rows(deadline: float | None = None) -> dict[int, _ProcessRow]:
-    return (
-        _linux_process_rows()
-        if sys.platform.startswith("linux")
-        else _ps_process_rows(deadline)
-    )
+    if sys.platform.startswith("linux"):
+        return _linux_process_rows()
+    # macOS answers from the kernel: a sandbox cannot run the setuid ``ps``.
+    if darwin_processes.available():
+        rows = darwin_processes.process_rows(deadline)
+        if rows is not None:
+            return rows
+        # Unanswered: ``ps`` may still answer where it can run.
+    return _ps_process_rows(deadline)
 
 
 def _has_exited_unreaped(pid: int, state: str | None) -> bool:
@@ -383,6 +388,13 @@ def _scan_marked_posix_processes(
             if expected in environment:
                 found.append(int(entry.name))
         return _MarkerScan(tuple(found), True)
+
+    if darwin_processes.available():
+        # A sandbox cannot run the setuid ``ps``; the kernel needs no privilege.
+        marked = darwin_processes.marked((expected,), deadline)
+        if marked is not None:
+            return _MarkerScan(tuple(process.pid for process in marked), True)
+        # Unknown to the kernel: ``ps`` may still answer where it can run.
 
     ps = next(
         (

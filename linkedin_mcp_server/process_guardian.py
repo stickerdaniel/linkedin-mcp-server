@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import functools
+import importlib.util
 import os
 from pathlib import Path
 import signal
 import subprocess
 import sys
 import time
+from types import ModuleType
 
 _BROWSER_PROCESS_MARKER = "LINKEDIN_MCP_BROWSER_PROCESS_MARKER"
 _POLL_SECONDS = 0.01
@@ -88,11 +91,43 @@ def _ps_groups(markers: set[str]) -> set[int] | None:
     return groups
 
 
+@functools.cache
+def _darwin_processes() -> ModuleType | None:
+    """The kernel snapshot module, loaded by path once: ``-I -S`` has no package.
+
+    ``main`` loads it at start, while the file is surely there: after the
+    owner's crash its installation may be cleaned or replaced.
+    """
+    path = Path(__file__).with_name("darwin_processes.py")
+    try:
+        spec = importlib.util.spec_from_file_location("darwin_processes", path)
+        if spec is None or spec.loader is None:
+            return None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module if module.available() else None
+    except Exception:  # noqa: BLE001 - a guardian must not die loading an optional path
+        # Any failure only costs the kernel path; ``ps`` is still tried.
+        return None
+
+
+def _darwin_groups(kernel: ModuleType, markers: set[str]) -> set[int] | None:
+    entries = {f"{_BROWSER_PROCESS_MARKER}={marker}".encode() for marker in markers}
+    found = kernel.marked(entries)
+    return None if found is None else {process.group for process in found}
+
+
 def _marked_groups(markers: set[str]) -> set[int] | None:
     if not markers:
         return set()
     if sys.platform.startswith("linux"):
         return _linux_groups(markers)
+    # A sandbox cannot run the setuid ``ps``; the kernel needs no privilege.
+    if sys.platform == "darwin" and (kernel := _darwin_processes()) is not None:
+        groups = _darwin_groups(kernel, markers)
+        if groups is not None:
+            return groups
+        # Unknown to the kernel: ``ps`` may still answer where it can run.
     return _ps_groups(markers)
 
 
@@ -127,6 +162,8 @@ def main() -> int:
     ready_fd = int(sys.argv[2])
     owner_group = int(sys.argv[3])
     markers: set[str] = set()
+    if sys.platform == "darwin":
+        _darwin_processes()
     with os.fdopen(control_fd, "rb", closefd=True) as control:
         os.write(ready_fd, b"ready\n")
         os.close(ready_fd)
