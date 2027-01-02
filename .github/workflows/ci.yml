@@ -253,12 +253,19 @@ jobs:
   # output empty.
   # Native differential rows self-skip without LINKEDIN_MCP_DIFFERENTIAL_CI; that
   # suite is manual.
+  # The browser tests need one worker for 15 to 19 minutes, so more workers on
+  # one runner save nothing. Each part is a runner with its share of them and of
+  # the other tests (`tests/parts.py`). Another number in `part` adds a runner.
   linux:
     name: Linux tests
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.linux != 'documents' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 20
     # The camelCase read shims off, for the reason given at `windows-daemon`.
     env:
       FASTMCP_MCP_CAMELCASE_COMPAT: "false"
@@ -326,7 +333,24 @@ jobs:
       - name: Run tests
         env:
           DISPLAY: ":99"
-        run: uv run pytest -m "not documents" --cov --cov-report=term-missing -n auto --dist loadgroup -v -s
+        run: >-
+          uv run pytest -m "not documents"
+          --part=${{ matrix.part }}/${{ strategy.job-total }}
+          --part-record="$RUNNER_TEMP/part"
+          --cov --cov-report= --cov-fail-under=0
+          -n auto --dist loadgroup -v -s
+
+      # `test` combines the coverage and compares the test lists of all parts.
+      - name: Add the coverage data to the record
+        run: mv .coverage "$RUNNER_TEMP/part/coverage"
+
+      - name: Keep the record of this part
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-part-${{ matrix.part }}
+          path: ${{ runner.temp }}/part
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Require the documents mark on every test that reads one
         run: python3 scripts/ci_changes.py --check-document-reads
@@ -337,7 +361,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: differential-evidence-ubuntu-latest
+          name: differential-evidence-ubuntu-latest-${{ matrix.part }}
           path: ${{ runner.temp }}/differential-evidence
           if-no-files-found: warn
           retention-days: 14
@@ -545,3 +569,27 @@ jobs:
           WINDOWS_DAEMON_RESULT: ${{ needs.windows-daemon.result }}
           PLATFORM_BEHAVIOUR_RESULT: ${{ needs.platform-behaviour.result }}
         run: python3 scripts/ci_gate.py
+
+      # Skipped only where the gate above accepted that no Linux test ran.
+      - name: Fetch what the parts ran
+        if: needs.linux.result != 'skipped'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: linux-part-*
+          path: parts
+
+      - name: Require every test in exactly one part
+        if: needs.linux.result != 'skipped'
+        run: python3 scripts/ci_parts.py parts
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        if: needs.linux.result != 'skipped'
+        with:
+          enable-cache: true
+
+      - name: Report the coverage of all parts
+        if: needs.linux.result != 'skipped'
+        run: |
+          uv sync --group dev
+          uv run coverage combine parts/*/coverage
+          uv run coverage report
