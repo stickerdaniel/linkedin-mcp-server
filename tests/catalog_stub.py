@@ -111,8 +111,6 @@ class CatalogStub:
         self.call_answer: Answer | None = None
         #: When a dripping answer found the client gone, by `time.monotonic()`.
         self.disconnected_at: float | None = None
-        #: Set once a slow answer has sent its last byte.
-        self.finished = threading.Event()
         self._stop = threading.Event()
         stub = self
 
@@ -190,6 +188,25 @@ class CatalogStub:
     def redirect(cls, location: str) -> Answer:
         return cls.raw(302, b"", [("Location", location)])
 
+    def held(self, document: object, release: threading.Event) -> Answer:
+        """A complete, signed answer whose last byte waits for *release*."""
+        body = json.dumps(document).encode()
+
+        def answer(handler: BaseHTTPRequestHandler) -> None:
+            handler.send_response(200)
+            handler.send_header(SIGNATURE_HEADER, signature(body))
+            handler.send_header("Content-Type", "application/json")
+            handler.send_header("Content-Length", str(len(body)))
+            handler.end_headers()
+            handler.wfile.write(body[:-1])
+            handler.wfile.flush()
+            while not release.wait(0.02):
+                if self._stop.is_set():
+                    return
+            handler.wfile.write(body[-1:])
+
+        return answer
+
     def drip(
         self,
         document: object | None = None,
@@ -197,15 +214,12 @@ class CatalogStub:
         every: float,
         status: int = 200,
         headers_first: bool = True,
-        size: int = 1,
     ) -> Answer:
-        """Send *size* bytes per *every* seconds, waiting before each write.
+        """Send one byte per *every* seconds, waiting before each write.
 
-        With *document*, a complete answer whose body arrives in
-        ``ceil(len(body) / size)`` writes, and :attr:`finished` is set after
-        its last one. Without, an answer that never ends: the headers come
-        first unless *headers_first* is false, in which case even the status
-        line drips.
+        With *document*, a complete answer. Without, an answer that never
+        ends: the headers come first unless *headers_first* is false, in
+        which case even the status line drips.
         """
 
         def answer(handler: BaseHTTPRequestHandler) -> None:
@@ -226,12 +240,11 @@ class CatalogStub:
                 handler.send_header("Content-Length", str(len(stream)))
                 handler.end_headers()
                 handler.wfile.flush()
-            for start in range(0, len(stream), size):
+            for start in range(len(stream)):
                 if self._stop.wait(every):
                     return
-                handler.wfile.write(stream[start : start + size])
+                handler.wfile.write(stream[start : start + 1])
                 handler.wfile.flush()
-            self.finished.set()
 
         return answer
 
