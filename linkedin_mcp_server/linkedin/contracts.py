@@ -104,6 +104,24 @@ def list_incomplete_section_error(reason: str) -> dict[str, str]:
     }
 
 
+def unresolved_self_alias_section_error(section_name: str) -> dict[str, str]:
+    """The ``section_errors`` entry when ``/in/me/`` stayed unresolved for a detail section.
+
+    LinkedIn serves an empty state on ``/in/me/details/...`` when the ``/in/me/``
+    alias does not resolve to the signed-in member's canonical ``/in/<username>/``
+    slug. Reporting an explicit error prevents that empty shell from being returned
+    as a valid section read.
+    """
+    return {
+        "error_type": "unresolved_self_alias",
+        "error_message": (
+            f"Could not resolve '/in/me/' to a canonical profile username, so "
+            f"the '{section_name}' section cannot be read reliably. Pass your "
+            "public /in/<username>/ identifier to get_person_profile instead."
+        ),
+    }
+
+
 def unsettled_page_section_error(seconds: float) -> dict[str, str]:
     """The ``section_errors`` entry for a page still loading when the read stopped.
 

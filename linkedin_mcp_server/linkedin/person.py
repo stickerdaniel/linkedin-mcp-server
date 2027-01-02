@@ -22,6 +22,7 @@ from linkedin_mcp_server.linkedin.capture import (
 from linkedin_mcp_server.linkedin.contracts import (
     RATE_LIMITED_SECTION_TEXT,
     rate_limited_section_error,
+    unresolved_self_alias_section_error,
 )
 from linkedin_mcp_server.linkedin.fields import PERSON_SECTIONS, _person_section_specs
 from linkedin_mcp_server.linkedin.identifiers import (
@@ -240,17 +241,33 @@ class PersonReader:
 
         try:
             for i, spec in enumerate(requested_ordered):
+                section_name = spec.name
+                url = base_url + spec.suffix
+
+                if username.lower() == "me" and section_name != "main_profile":
+                    section_errors[section_name] = unresolved_self_alias_section_error(
+                        section_name
+                    )
+                    if callbacks:
+                        percent = round((i + 1) / total * 95)
+                        await callbacks.on_progress(
+                            f"Read {section_name} ({i + 1}/{total})", percent
+                        )
+                    continue
+
                 if i > 0:
                     await self._session.delay(NAV_DELAY)
 
-                section_name = spec.name
-                url = base_url + spec.suffix
                 try:
+                    current_path = urlparse(self._session.page.url).path.rstrip("/")
+                    target_path = urlparse(base_url).path.rstrip("/")
                     can_reuse_main = (
                         section_name == "main_profile"
                         and main_profile_already_loaded
-                        and urlparse(self._session.page.url).path.rstrip("/")
-                        == urlparse(base_url).path.rstrip("/")
+                        and (
+                            current_path == target_path
+                            or (allow_self_alias and current_path.lower() == "/in/me")
+                        )
                     )
                     if can_reuse_main:
                         extracted = await self._capture._extract_loaded_section(
@@ -310,6 +327,21 @@ class PersonReader:
                         and not rate_limited
                     ):
                         profile_urn = await self._profile_page._extract_profile_urn()
+
+                    # The profile cards can arrive after the first lookup in
+                    # get_my_profile, and the read above waited for them. Ask
+                    # once more before the detail sections are given up on.
+                    if (
+                        section_name == "main_profile"
+                        and section_name in sections
+                        and username.lower() == "me"
+                    ):
+                        resolved = (
+                            await self._profile_page._resolve_self_profile_username()
+                        )
+                        if resolved:
+                            username = resolved
+                            base_url = person_profile_url(username)
                 except LinkedInOperationError:
                     raise
                 except Exception as e:  # noqa: BLE001
@@ -371,6 +403,10 @@ class PersonReader:
         real_url = self._session.page.url  # post-redirect, e.g. /in/johndoe/
         match = re.search(r"/in/([^/?#]+)", real_url)
         username = match.group(1) if match else "me"
+        if username.lower() == "me":
+            resolved = await self._profile_page._resolve_self_profile_username()
+            if resolved:
+                username = resolved
         logger.debug("get_my_profile resolved username=%r from %s", username, real_url)
 
         return await self.read_person(
