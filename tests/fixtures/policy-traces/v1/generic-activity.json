@@ -96,6 +96,7 @@
       "call": "extract_page",
       "kind": "wait_for_function",
       "operation": "main_text_200",
+      "polling": 100,
       "program_digest": "24943facf9de",
       "section": "section",
       "timeout_ms": 10000

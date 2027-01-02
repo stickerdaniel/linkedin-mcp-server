@@ -11,6 +11,7 @@ import anyio
 import anyio.lowlevel
 from patchright.async_api import TimeoutError as PlaywrightTimeoutError
 
+from linkedin_mcp_server.linkedin.waits import WAIT_POLLING_MS
 from linkedin_mcp_server.core.exceptions import LinkedInOperationError
 from linkedin_mcp_server.error_diagnostics import build_issue_diagnostics
 from linkedin_mcp_server.linkedin.content import PageContentReader
@@ -255,6 +256,7 @@ class FeedReader:
                     return main.innerText.length > 200;
                 }""",
                 timeout=10000,
+                polling=WAIT_POLLING_MS,
             )
         except PlaywrightTimeoutError:
             logger.debug("Feed content did not appear on %s", url)

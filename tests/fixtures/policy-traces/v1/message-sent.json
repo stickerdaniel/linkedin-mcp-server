@@ -82,6 +82,7 @@
       "call": "send_message",
       "kind": "wait_for_function",
       "operation": "profile_message_target_ready",
+      "polling": 100,
       "program_digest": "3019786723e3",
       "section": "message",
       "timeout_ms": 10000
@@ -171,6 +172,7 @@
       "call": "send_message",
       "kind": "wait_for_function",
       "operation": "message_composer_ready",
+      "polling": 100,
       "program_digest": "c0ae47ce4773",
       "section": "message",
       "timeout_ms": null
@@ -305,6 +307,7 @@
       "call": "send_message",
       "kind": "wait_for_function",
       "operation": "message_confirmation_ready",
+      "polling": 100,
       "program_digest": "ffb7035dd766",
       "section": "message",
       "timeout_ms": null

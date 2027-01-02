@@ -17,6 +17,7 @@ import anyio
 import anyio.lowlevel
 from patchright.async_api import TimeoutError as PlaywrightTimeoutError
 
+from linkedin_mcp_server.linkedin.waits import WAIT_POLLING_MS
 from linkedin_mcp_server.core.destination import raise_if_off_linkedin
 from linkedin_mcp_server.core.exceptions import (
     LinkedInOperationError,
@@ -1621,6 +1622,7 @@ class MessageSender:
             await self._page.wait_for_function(
                 _PROFILE_MESSAGE_TARGET_READY_JS,
                 timeout=timeout_ms,
+                polling=WAIT_POLLING_MS,
             )
         except PlaywrightTimeoutError:
             pass
@@ -1705,6 +1707,7 @@ class MessageSender:
             await self._page.wait_for_function(
                 _MESSAGE_COMPOSER_READY_JS,
                 arg=self._message_target_argument(target),
+                polling=WAIT_POLLING_MS,
             )
         except PlaywrightTimeoutError:
             return False
@@ -1933,6 +1936,7 @@ class MessageSender:
                     "owner": owner,
                     "token": confirmation,
                 },
+                polling=WAIT_POLLING_MS,
             )
         except Exception:
             logger.debug("Message send could not be confirmed", exc_info=True)

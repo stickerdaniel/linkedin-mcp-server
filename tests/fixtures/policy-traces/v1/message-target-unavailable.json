@@ -82,6 +82,7 @@
       "call": "send_message",
       "kind": "wait_for_function",
       "operation": "profile_message_target_ready",
+      "polling": 100,
       "program_digest": "3019786723e3",
       "section": "message",
       "timeout_ms": 10000

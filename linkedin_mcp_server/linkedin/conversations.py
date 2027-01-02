@@ -18,6 +18,7 @@ from patchright.async_api import (
     TimeoutError as PlaywrightTimeoutError,
 )
 
+from linkedin_mcp_server.linkedin.waits import WAIT_POLLING_MS
 from linkedin_mcp_server.core.exceptions import (
     InvalidReferenceError,
     LinkedInOperationError,
@@ -738,6 +739,7 @@ class ConversationReader:
                 }""",
                 arg={"minimumLength": minimum_length},
                 timeout=timeout,
+                polling=WAIT_POLLING_MS,
             )
         except PlaywrightTimeoutError:
             logger.debug("%s content did not appear", log_context)

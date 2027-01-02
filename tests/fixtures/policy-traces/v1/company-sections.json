@@ -190,6 +190,7 @@
       "call": "read_company",
       "kind": "wait_for_function",
       "operation": "main_text_200",
+      "polling": 100,
       "program_digest": "24943facf9de",
       "timeout_ms": 10000
     },

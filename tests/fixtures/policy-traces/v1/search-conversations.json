@@ -81,6 +81,7 @@
       "call": "search_conversations",
       "kind": "wait_for_function",
       "operation": "main_text_minimum",
+      "polling": 100,
       "program_digest": "9ab4343bf5cb",
       "section": "conversation",
       "timeout_ms": 10000
