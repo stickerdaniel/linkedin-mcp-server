@@ -3228,6 +3228,29 @@ class TestFeedTools:
         assert result["sections"] == {}
         assert "feed" in result["section_errors"]
 
+    async def test_get_feed_preserves_section_errors_with_posts(
+        self, mock_context, serve_extractor
+    ):
+        mock_extractor = MagicMock()
+        mock_extractor.extract_feed = AsyncMock(
+            return_value=ExtractedSection(
+                text="sample content for testing",
+                references=[],
+                error={"issue_template_path": "/tmp/feed-issue.md"},
+            )
+        )
+
+        from linkedin_mcp_server.tools.feed import register_feed_tools
+
+        mcp = FastMCP("test")
+        register_feed_tools(mcp)
+
+        serve_extractor(mock_extractor)
+        tool_fn = await get_tool_fn(mcp, "get_feed")
+        result = await tool_fn(mock_context)
+        assert result["sections"]["feed"] == "sample content for testing"
+        assert "feed" in result["section_errors"]
+
     async def test_get_feed_rejects_zero_num_posts(self, mock_context):
         """Verify num_posts=0 is rejected by Field(ge=1) validation."""
         # FastMCP wraps the pydantic error raised by Field() constraints in
