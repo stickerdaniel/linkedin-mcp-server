@@ -155,7 +155,7 @@ class PageNavigator:
         wait_until: WaitUntil = "domcontentloaded",
         allow_remember_me: bool = True,
         deadline: float | None = None,
-    ) -> None:
+    ) -> Any:
         """Navigate to a LinkedIn page and fail fast on auth barriers.
 
         ``deadline`` is an absolute reading of the session clock. The timeout
@@ -204,7 +204,7 @@ class PageNavigator:
                 # deadline bounds the wait for the request as well, which
                 # the wrapper otherwise runs ahead of the timeout.
                 if type(page).__module__.startswith("patchright."):
-                    await goto_reporting_proxy_errors(
+                    response = await goto_reporting_proxy_errors(
                         page,
                         url,
                         wait_until=wait_until,
@@ -212,7 +212,7 @@ class PageNavigator:
                         overall_timeout=overall_ms,
                     )
                 else:
-                    await page.goto(
+                    response = await page.goto(
                         url,
                         wait_until=wait_until,
                         timeout=timeout_ms,
@@ -256,13 +256,12 @@ class PageNavigator:
                         },
                     )
                     unregister_navigation_listener()
-                    await self._goto_with_auth_checks(
+                    return await self._goto_with_auth_checks(
                         url,
                         wait_until=wait_until,
                         allow_remember_me=False,
                         deadline=deadline,
                     )
-                    return
                 await record_page_trace(
                     page,
                     "extractor-navigation-error",
@@ -299,7 +298,7 @@ class PageNavigator:
 
             barrier = await detect_auth_barrier_quick(page)
             if not barrier:
-                return
+                return response
 
             if allow_remember_me and await resolve_remember_me_prompt(page):
                 await stabilize_navigation(f"remember-me retry for {url}", logger)
@@ -309,13 +308,12 @@ class PageNavigator:
                     extra={"target_url": url, "barrier": barrier},
                 )
                 unregister_navigation_listener()
-                await self._goto_with_auth_checks(
+                return await self._goto_with_auth_checks(
                     url,
                     wait_until=wait_until,
                     allow_remember_me=False,
                     deadline=deadline,
                 )
-                return
 
             # The chooser wait gives a redirect time to land, and a chooser it
             # found on another site was refused rather than clicked. Neither
@@ -337,10 +335,10 @@ class PageNavigator:
 
     async def _navigate_to_page(
         self, url: str, *, deadline: float | None = None
-    ) -> None:
+    ) -> Any:
         """Navigate to a LinkedIn page and fail fast on auth barriers."""
         logger.debug("_navigate_to_page: target=%s", url)
-        await self._goto_with_auth_checks(url, deadline=deadline)
+        return await self._goto_with_auth_checks(url, deadline=deadline)
 
     @contextmanager
     def _watching_navigations(self) -> Generator[list[str]]:

@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import importlib.util
 
+import anyio
 import pytest
 
 from linkedin_mcp_server.callbacks import ProgressCallback
@@ -1361,7 +1362,124 @@ class TestMainProfileAlreadyLoaded:
 
         loaded.assert_awaited_once()
         extract_page.assert_awaited_once()
+        assert extract_page.await_args is not None
+        assert extract_page.await_args.kwargs["retry_on_rate_limit"] is False
         assert result["sections"]["main_profile"] == "retry succeeded"
+
+    @pytest.mark.parametrize(
+        ("status", "retry_after", "expected_gotos", "expected_wait"),
+        [
+            (429, 60, 1, None),
+            (429, 12, 2, 12.0),
+            (200, None, 2, 5.0),
+        ],
+    )
+    async def test_get_my_profile_reuse_honors_document_retry_after_and_single_retry(
+        self, mock_page, status, retry_after, expected_gotos, expected_wait
+    ):
+        resolved_url = "https://www.linkedin.com/in/foo/"
+        headers = {} if retry_after is None else {"retry-after": str(retry_after)}
+        doc = SimpleNamespace(status=status, url=resolved_url, headers=headers)
+        events: list[tuple[str, Any]] = []
+
+        async def _goto(url, *args, **kwargs):
+            events.append(("goto", url))
+            mock_page.url = resolved_url
+            return doc
+
+        async def _delay(self, seconds: float) -> None:
+            events.append(("delay", seconds))
+
+        mock_page.goto = AsyncMock(side_effect=_goto)
+        limited = extracted(RATE_LIMITED_SECTION_TEXT)
+        reader = _reader(mock_page)
+
+        with (
+            patch.object(
+                reader._capture,
+                "_extract_loaded_section",
+                AsyncMock(return_value=limited),
+            ),
+            patch.object(PageSession, "delay", new=_delay),
+        ):
+            result = await reader.get_my_profile()
+
+        assert mock_page.goto.await_count == expected_gotos
+        assert result["section_errors"]["main_profile"]["error_type"] == "rate_limit"
+        if expected_wait is None:
+            assert events == [("goto", "https://www.linkedin.com/in/me/")]
+        else:
+            assert events == [
+                ("goto", "https://www.linkedin.com/in/me/"),
+                ("delay", expected_wait),
+                ("goto", resolved_url),
+            ]
+
+    async def test_get_my_profile_reuse_skips_retry_when_call_deadline_is_tight(
+        self, mock_page
+    ):
+        resolved_url = "https://www.linkedin.com/in/foo/"
+        doc = SimpleNamespace(status=429, url=resolved_url, headers={})
+
+        async def _goto(url, *args, **kwargs):
+            mock_page.url = resolved_url
+            return doc
+
+        mock_page.goto = AsyncMock(side_effect=_goto)
+        limited = extracted(RATE_LIMITED_SECTION_TEXT)
+        reader = _reader(mock_page)
+
+        with (
+            anyio.fail_after(10.0),
+            patch.object(
+                reader._capture,
+                "_extract_loaded_section",
+                AsyncMock(return_value=limited),
+            ),
+            patch.object(PageSession, "delay", new_callable=AsyncMock) as delay,
+        ):
+            result = await reader.get_my_profile()
+
+        assert mock_page.goto.await_count == 1
+        delay.assert_not_awaited()
+        assert result["section_errors"]["main_profile"]["error_type"] == "rate_limit"
+
+    async def test_get_my_profile_response_does_not_leak_to_following_read_person(
+        self, mock_page
+    ):
+        resolved_url = "https://www.linkedin.com/in/foo/"
+        doc = SimpleNamespace(
+            status=429, url=resolved_url, headers={"retry-after": "60"}
+        )
+
+        async def _goto(url, *args, **kwargs):
+            mock_page.url = resolved_url
+            return doc
+
+        mock_page.goto = AsyncMock(side_effect=_goto)
+        limited = extracted(RATE_LIMITED_SECTION_TEXT)
+        reader = _reader(mock_page)
+
+        with (
+            patch.object(
+                reader._capture,
+                "_extract_loaded_section",
+                AsyncMock(return_value=limited),
+            ),
+            patch.object(PageSession, "delay", new_callable=AsyncMock) as delay,
+        ):
+            await reader.get_my_profile()
+            delay.assert_not_awaited()
+
+            mock_page.goto = AsyncMock(
+                return_value=SimpleNamespace(status=200, url=resolved_url, headers={})
+            )
+            await reader.read_person(
+                "foo", {"main_profile"}, main_profile_already_loaded=True
+            )
+
+        assert mock_page.goto.await_count == 1
+        delay.assert_awaited_once_with(5.0)
 
 
 class TestReadPersonProfileUrn:

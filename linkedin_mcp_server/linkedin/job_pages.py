@@ -40,7 +40,7 @@ from linkedin_mcp_server.core.utils import (
     scroll_to_bottom,
 )
 from linkedin_mcp_server.error_diagnostics import build_issue_diagnostics
-from linkedin_mcp_server.linkedin.capture import RATE_LIMIT_RETRY_DELAY
+from linkedin_mcp_server.linkedin.capture import rate_limit_retry_delay
 from linkedin_mcp_server.linkedin.content import PageContentReader
 from linkedin_mcp_server.linkedin.contracts import (
     RATE_LIMITED_SECTION_TEXT,
@@ -87,13 +87,6 @@ from linkedin_mcp_server.linkedin.text import (
 )
 
 logger = logging.getLogger(__name__)
-
-# What the rate-limit retry has to have left after its backoff before it is
-# worth starting. The retry is a whole page again, and a search page measured
-# 6.5s on average (ten navigations of a Paris developer search, 83s). One
-# admitted with less times out in navigation, which trades the rate-limit
-# answer the first attempt already had for a timeout that explains nothing.
-_RETRY_PAGE_ALLOWANCE = 6.5
 
 
 # The id is the trailing run of digits, and LinkedIn serves the same job under
@@ -1733,6 +1726,7 @@ class JobPageReader:
         self._session = session
         self._navigator = navigator
         self._content = content
+        self._last_document_response: Any = None
 
     @property
     def current_url(self) -> str:
@@ -2641,6 +2635,7 @@ class JobPageReader:
         """
         charge = _ScrollCharge()
         try:
+            self._last_document_response = None
             result = await self._extract_search_page_once(
                 url,
                 section_name,
@@ -2648,25 +2643,28 @@ class JobPageReader:
                 charge=charge,
                 page_deadline=page_deadline,
             )
+            document_response = self._last_document_response
+            self._last_document_response = None
             if result.text != RATE_LIMITED_SECTION_TEXT:
                 return self._captured(result, charge.seconds)
 
-            if page_deadline is not None:
-                left = page_deadline - time.monotonic()
-                if left < RATE_LIMIT_RETRY_DELAY + _RETRY_PAGE_ALLOWANCE:
-                    logger.info(
-                        "Not retrying search page %s: %.1fs of the budget left",
-                        url,
-                        left,
-                    )
-                    return self._captured(result, charge.seconds)
+            budget_left = (
+                None if page_deadline is None else page_deadline - time.monotonic()
+            )
+            wait = rate_limit_retry_delay(document_response, budget_left=budget_left)
+            if wait is None:
+                logger.info(
+                    "Not retrying search page %s: Retry-After or remaining budget does not allow it",
+                    url,
+                )
+                return self._captured(result, charge.seconds)
 
             logger.info(
                 "Retrying search page %s after %.0fs backoff",
                 url,
-                RATE_LIMIT_RETRY_DELAY,
+                wait,
             )
-            await asyncio.sleep(RATE_LIMIT_RETRY_DELAY)
+            await asyncio.sleep(wait)
             result = await self._extract_search_page_once(
                 url,
                 section_name,
@@ -2695,6 +2693,8 @@ class JobPageReader:
                 ),
                 charge.seconds,
             )
+        finally:
+            self._last_document_response = None
 
     async def _extract_search_page_once(
         self,
@@ -2706,7 +2706,9 @@ class JobPageReader:
         page_deadline: float | None = None,
     ) -> ExtractedSection:
         """Single attempt to navigate, scroll sidebar, and extract innerText."""
-        await self._navigator._navigate_to_page(url, deadline=page_deadline)
+        self._last_document_response = await self._navigator._navigate_to_page(
+            url, deadline=page_deadline
+        )
         await detect_rate_limit(self._session.page)
         # Above the selector wait and the modal close, so the window this
         # opens covers everything read from here on. Taken between them, a
@@ -2867,16 +2869,27 @@ class JobPageReader:
         """Extract innerText from a saved-jobs page with soft rate-limit retry."""
         with self._navigator._watching_navigations() as hops:
             try:
+                self._last_document_response = None
                 result = await self._extract_saved_jobs_page_once(url, section_name)
+                document_response = self._last_document_response
+                self._last_document_response = None
                 if result.text != RATE_LIMITED_SECTION_TEXT:
+                    return self._captured(result)
+
+                wait = rate_limit_retry_delay(document_response)
+                if wait is None:
+                    logger.info(
+                        "Not retrying saved jobs page %s: Retry-After or remaining budget does not allow it",
+                        url,
+                    )
                     return self._captured(result)
 
                 logger.info(
                     "Retrying saved jobs page %s after %.0fs backoff",
                     url,
-                    RATE_LIMIT_RETRY_DELAY,
+                    wait,
                 )
-                await asyncio.sleep(RATE_LIMIT_RETRY_DELAY)
+                await asyncio.sleep(wait)
                 result = await self._extract_saved_jobs_page_once(url, section_name)
                 if result.text == RATE_LIMITED_SECTION_TEXT:
                     logger.warning(
@@ -2930,6 +2943,8 @@ class JobPageReader:
                         ),
                     )
                 )
+            finally:
+                self._last_document_response = None
 
     async def _extract_saved_jobs_page_once(
         self,
@@ -2937,7 +2952,7 @@ class JobPageReader:
         section_name: str,
     ) -> ExtractedSection:
         """Single attempt: navigate, scroll list, and extract innerText."""
-        await self._navigator._navigate_to_page(url)
+        self._last_document_response = await self._navigator._navigate_to_page(url)
         return await self._read_tracker_document(url, section_name)
 
     async def read_shown_tracker_page(self, section_name: str) -> JobPageCapture:
