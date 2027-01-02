@@ -186,8 +186,22 @@ def ignore_the_developers_environment(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def browser_downloads_refused(monkeypatch):
-    """Make a test that reaches the browser installer fail instead of download."""
-    monkeypatch.setenv("PLAYWRIGHT_DOWNLOAD_HOST", "http://127.0.0.1:1")
+    """Make a test that reaches the browser installer fail instead of download.
+
+    Only the installer's own environment carries the address: in this process
+    the output redaction would read it as a configured mirror.
+    """
+    from linkedin_mcp_server import bootstrap
+
+    installer_environment = bootstrap._installer_environment
+
+    def without_downloads(temporary_root: Path) -> dict[str, str]:
+        return {
+            **installer_environment(temporary_root),
+            "PLAYWRIGHT_CHROMIUM_DOWNLOAD_HOST": "http://127.0.0.1:1",
+        }
+
+    monkeypatch.setattr(bootstrap, "_installer_environment", without_downloads)
 
 
 @pytest.fixture(autouse=True)
