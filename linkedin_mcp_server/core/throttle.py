@@ -125,6 +125,28 @@ def throttled_count() -> int:
     return _count
 
 
+def response_retry_after(response: Any) -> int | None:
+    """Return numeric ``Retry-After`` seconds from one throttled LinkedIn response.
+
+    Inspects only the given response (for example, a navigation's own document
+    response) without reading or mutating the call-wide throttle record.
+    """
+    if response is None:
+        return None
+    try:
+        status = response.status
+        if isinstance(status, bool) or not isinstance(status, int):
+            return None
+        if status not in THROTTLED_STATUSES:
+            return None
+        url = response.url
+        if not isinstance(url, str) or not is_linkedin_landing(url):
+            return None
+    except Exception:
+        return None
+    return _retry_after(response)
+
+
 def throttle_evidence() -> str | None:
     """One sentence naming this call's throttling, or None when there was none.
 
