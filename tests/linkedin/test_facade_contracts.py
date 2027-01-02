@@ -70,6 +70,7 @@ TOOL_DELEGATES = {
     "search_jobs": "search_jobs",
     "search_people": "search_people",
     "search_posts": "search_posts",
+    "create_post": "create_post",
     "submit_easy_apply": "submit_easy_apply",
     "send_message": "send_message",
     "reply_to_conversation": "reply_to_conversation",
@@ -110,6 +111,7 @@ async def test_constructor_export_and_dependency_use_the_same_facade(monkeypatch
         "_jobs",
         "_message_sender",
         "_person",
+        "_post_composer",
         "_posts",
     }
     assert set(vars(extractor)) == expected_state

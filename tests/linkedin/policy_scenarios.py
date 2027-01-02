@@ -1479,6 +1479,7 @@ TOOL_FACADE_METHODS = {
     "search_jobs",
     "search_people",
     "search_posts",
+    "create_post",
     "submit_easy_apply",
     "send_message",
     "reply_to_conversation",
