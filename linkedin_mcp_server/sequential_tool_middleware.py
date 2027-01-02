@@ -8,11 +8,14 @@ import time
 from typing import TYPE_CHECKING
 
 import mcp.types as mt
-
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.tools import ToolResult
 
 from linkedin_mcp_server.config import get_config
+from linkedin_mcp_server.core.tab_retention import (
+    tool_tab_is_retained,
+    track_tab_retention,
+)
 from linkedin_mcp_server.daemon.liveness import (
     abandoned_before_browser_work,
     abandoned_call_error,
@@ -112,7 +115,8 @@ class SequentialToolExecutionMiddleware(Middleware):
                 context,
                 message="Browser lock acquired, starting tool",
             )
-            return await self._run_owning_the_profile(context, call_next, tool_name)
+            with track_tab_retention():
+                return await self._run_owning_the_profile(context, call_next, tool_name)
 
     def _busy_because(self) -> str | None:
         """The busy text for a silent owner, or ``None`` for the default.
@@ -200,7 +204,7 @@ class SequentialToolExecutionMiddleware(Middleware):
             # close or other call can reach the browser while the tab is
             # swapped. A call that timed out needs this most, since its tab
             # may be the one stuck.
-            cancel = await renew_tab_after_call()
+            cancel = None if tool_tab_is_retained() else await renew_tab_after_call()
             hold_seconds = time.perf_counter() - hold_started
             logger.debug(
                 "Released browser lock for tool '%s' after %.3fs",

@@ -52,6 +52,18 @@ class PageSession:
         """Pause through the session delay boundary."""
         await asyncio.sleep(seconds)
 
+    async def is_empty_blank_page(self) -> bool:
+        """Verify a renewed tab before navigating away from it."""
+        if self.page.url != "about:blank":
+            return False
+        return (
+            await self.page.evaluate(
+                "() => location.href === 'about:blank' && !!document.body"
+                " && !document.body.children.length && !document.body.textContent.trim()"
+            )
+            is True
+        )
+
     async def run_on_linkedin(self, script: str, arg: Any = _NO_ARGUMENT) -> Any:
         """Run a page *script* only in a LinkedIn document, and answer its result.
 
