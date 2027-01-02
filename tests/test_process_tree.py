@@ -2023,8 +2023,13 @@ class TestTheMarkerScanSeparatesEmptyFromUnanswerable:
 
     @staticmethod
     def _bsd(monkeypatch: pytest.MonkeyPatch) -> None:
-        """Take the ``ps`` branch, which is the only one that can fail to answer."""
+        """Take the ``ps`` branch, which is the only one that can fail to answer.
+
+        A host whose kernel answers snapshots never reaches ``ps``, so the
+        kernel path is switched off along with the platform.
+        """
         monkeypatch.setattr(process_tree.sys, "platform", "darwin")
+        monkeypatch.setattr(process_tree.darwin_processes, "available", lambda: False)
 
     def test_a_missing_ps_answers_nothing(self, monkeypatch: pytest.MonkeyPatch):
         self._bsd(monkeypatch)
