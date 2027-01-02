@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+import pytest
+
 
 _ROOT = Path(__file__).resolve().parent.parent
 _POINTER = (
@@ -10,6 +12,7 @@ _POINTER = (
 )
 
 
+@pytest.mark.documents
 def test_root_pointer_loads_the_release_skill():
     instructions = (_ROOT / "AGENTS.md").read_text(encoding="utf-8")
 

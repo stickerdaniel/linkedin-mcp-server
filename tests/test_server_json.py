@@ -109,6 +109,7 @@ def test_description_fits_the_registry_limit(server: dict[str, Any]) -> None:
     assert len(server["description"]) <= 100
 
 
+@pytest.mark.documents
 def test_readme_carries_a_terminated_ownership_token(server: dict[str, Any]) -> None:
     """PyPI ownership is proved by a token in the README, or not at all."""
     name = server["name"]

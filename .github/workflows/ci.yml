@@ -222,12 +222,12 @@ jobs:
 
       - run: uv cache prune --ci
 
-  # The tests that read `.agents/`, for a pull request that changes nothing else.
-  # Selected by the name they all have to spell, so a new one joins by itself.
-  agent-files:
-    name: Agent file tests
-    needs: changes
-    if: needs.changes.outputs.linux == 'agents'
+  # The tests marked `documents`, the only ones that may read documentation or
+  # `.agents/`. They always run, and are all a pull request needs that changes
+  # nothing else. `linux` runs every other test and fails if one of them, or a
+  # process it started, read such a file.
+  documents:
+    name: Document tests
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # The camelCase read shims off, for the reason given at `windows-daemon`.
@@ -242,20 +242,21 @@ jobs:
 
       - run: uv sync --group dev
 
-      - name: Run the tests that read agent files
-        run: grep -rlF .agents tests --include='test_*.py' | xargs uv run pytest
+      - name: Run the tests that read documents
+        run: uv run pytest -m documents
 
       - run: uv cache prune --ci
 
-  # The full Linux suite, including coverage and the browser tests. It waits for
-  # the path decision only, and runs unless that names `agent-files` instead: a
-  # push to main has no decision, and a failed one leaves the output empty.
+  # Every Linux test that `documents` leaves, including coverage and the browser
+  # tests. It waits for the path decision only, and runs unless that names
+  # `documents`: a push to main has no decision, and a failed one leaves the
+  # output empty.
   # Native differential rows self-skip without LINKEDIN_MCP_DIFFERENTIAL_CI; that
   # suite is manual.
   linux:
     name: Linux tests
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.linux != 'agents' }}
+    if: ${{ !cancelled() && needs.changes.outputs.linux != 'documents' }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
     # The camelCase read shims off, for the reason given at `windows-daemon`.
@@ -314,6 +315,9 @@ jobs:
       - name: Measure retained leader pidfd group signaling
         run: uv run pytest -v -s -o faulthandler_timeout=120 tests/test_pidfd_group_signal.py::test_retained_leader_pidfd_signals_its_group_after_reaping
 
+      - name: Forget earlier reads of the documents
+        run: python3 scripts/ci_changes.py --forget-document-reads
+
       # `--dist loadgroup` keeps every test that launches Chromium on one
       # worker. The identity cases share two cached launches; the DOM and auth
       # contracts launch per case, and the DOM timers use wall-clock deadlines
@@ -322,7 +326,10 @@ jobs:
       - name: Run tests
         env:
           DISPLAY: ":99"
-        run: uv run pytest --cov --cov-report=term-missing -n auto --dist loadgroup -v -s
+        run: uv run pytest -m "not documents" --cov --cov-report=term-missing -n auto --dist loadgroup -v -s
+
+      - name: Require the documents mark on every test that reads one
+        run: python3 scripts/ci_changes.py --check-document-reads
 
       # Identity tests write first-navigation diagnostics here on GitHub
       # Actions. Always, so a red run keeps them.
@@ -501,12 +508,12 @@ jobs:
   # Branch protection on `main` requires `lint-and-check` and `test` by those
   # names. This job is that check and does not run the suite. `if: always()`
   # so an upstream failure still reaches the decision; a skipped required check
-  # would be a green one. Linux must succeed, or `agent-files` in its place when
-  # the path decision says so. A pull request also needs dependency review and a
+  # would be a green one. `documents` must succeed, and so must Linux unless the
+  # path decision says otherwise. A pull request also needs dependency review and a
   # successful path decision. Optional matrices must succeed when required and be
   # skipped when not. Any other result fails.
   test:
-    needs: [linux, agent-files, dependency-review, changes, windows-daemon, platform-behaviour]
+    needs: [linux, documents, dependency-review, changes, windows-daemon, platform-behaviour]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -530,7 +537,7 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           LINUX_RESULT: ${{ needs.linux.result }}
-          AGENT_FILES_RESULT: ${{ needs.agent-files.result }}
+          DOCUMENTS_RESULT: ${{ needs.documents.result }}
           LINUX_SCOPE: ${{ needs.changes.outputs.linux }}
           DEPENDENCY_REVIEW_RESULT: ${{ needs.dependency-review.result }}
           DETECTION_RESULT: ${{ needs.changes.result }}

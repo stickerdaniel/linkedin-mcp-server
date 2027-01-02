@@ -336,6 +336,7 @@ def test_new_workflow_actions_are_sha_pinned() -> None:
         assert all(_ACTION_PIN.search(line) for line in uses)
 
 
+@pytest.mark.documents
 def test_dependency_review_source_is_registered() -> None:
     registry = (_REPO_ROOT / ".agents" / "btca.config.jsonc").read_text(
         encoding="utf-8"

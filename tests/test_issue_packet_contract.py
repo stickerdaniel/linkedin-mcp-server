@@ -8,6 +8,8 @@ from typing import Any
 
 import yaml
 
+import pytest
+
 ISSUE_TEMPLATE_DIR = Path(__file__).resolve().parents[1] / ".github" / "ISSUE_TEMPLATE"
 
 COMMON_REQUIRED_IDS = {
@@ -136,6 +138,7 @@ def test_issue_form_routes_preserve_existing_issue_types() -> None:
         )
 
 
+@pytest.mark.documents
 def test_agent_instructions_point_to_packet_skill() -> None:
     repo_root = Path(__file__).resolve().parents[1]
     agents_path = repo_root / "AGENTS.md"
@@ -156,6 +159,7 @@ def _packet_skill_text() -> str:
     return skill_path.read_text(encoding="utf-8")
 
 
+@pytest.mark.documents
 def test_packet_skill_frontmatter_and_trigger_branches() -> None:
     content = _packet_skill_text()
     parts = content.split("---", 2)
@@ -175,6 +179,7 @@ def test_packet_skill_frontmatter_and_trigger_branches() -> None:
         assert phrase in desc, f"Missing trigger sentence: {phrase!r}"
 
 
+@pytest.mark.documents
 def test_packet_skill_requires_search_first_and_consent() -> None:
     content = _packet_skill_text()
     required = [
@@ -189,6 +194,7 @@ def test_packet_skill_requires_search_first_and_consent() -> None:
         assert phrase in content, f"Missing workflow requirement: {phrase!r}"
 
 
+@pytest.mark.documents
 def test_packet_skill_cli_create_preserves_form_routes() -> None:
     content = _packet_skill_text()
     assert "pass the form's title prefix in `--title`" in content
@@ -214,6 +220,7 @@ def test_packet_skill_cli_create_preserves_form_routes() -> None:
         )
 
 
+@pytest.mark.documents
 def test_reporting_workflow_links_do_not_contain_stale_intake_copy() -> None:
     repo_root = Path(__file__).resolve().parents[1]
     readme_path = repo_root / "README.md"
@@ -244,6 +251,7 @@ def _maintainer_skill_text(name: str) -> str:
     )
 
 
+@pytest.mark.documents
 def test_repro_skill_does_not_trigger_on_raw_issue_url() -> None:
     content = _maintainer_skill_text("2-repro-issue")
     parts = content.split("---", 2)
@@ -254,6 +262,7 @@ def test_repro_skill_does_not_trigger_on_raw_issue_url() -> None:
     assert "authenticated LinkedIn session" not in desc
 
 
+@pytest.mark.documents
 def test_maintainer_skills_use_trigger_descriptions() -> None:
     expected = {
         "1-triage-issues": ["Triage backlog", "scan open issues"],
@@ -269,6 +278,7 @@ def test_maintainer_skills_use_trigger_descriptions() -> None:
             assert phrase in desc, f"{name} description missing {phrase!r}: {desc!r}"
 
 
+@pytest.mark.documents
 def test_maintainer_skills_evaluate_packet_before_live() -> None:
     triage = _maintainer_skill_text("1-triage-issues")
     assert "## 2. Packet admission" in triage

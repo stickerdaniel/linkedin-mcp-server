@@ -26,6 +26,7 @@ def _record(**changes):
     return record
 
 
+@pytest.mark.documents
 def test_the_record_names_this_interpreter_checkout_and_lock():
     identity = row_identity()
     assert identity["sys_executable"] == sys.executable
@@ -37,6 +38,7 @@ def test_the_record_names_this_interpreter_checkout_and_lock():
     assert evidence_refusal(identity, ci=False) is None
 
 
+@pytest.mark.documents
 def test_a_stray_distribution_earlier_on_the_path_is_not_read(tmp_path, monkeypatch):
     # What a build left in a checkout looks like to importlib: metadata for the
     # same name, found first, with no direct_url.json.

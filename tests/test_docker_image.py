@@ -154,8 +154,7 @@ _DOCKERFILE = (_REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
 _DOCKERFILE_INSTRUCTIONS = _logical_lines(_DOCKERFILE)
 _ENTRYPOINT_PATH = _REPO_ROOT / "scripts/docker-entrypoint.sh"
 _ENTRYPOINT = _ENTRYPOINT_PATH.read_text(encoding="utf-8")
-_README = (_REPO_ROOT / "README.md").read_text(encoding="utf-8")
-_DOCKER_GUIDE = (_REPO_ROOT / "docs" / "docker-hub.md").read_text(encoding="utf-8")
+_GUIDES = ("README.md", "docs/docker-hub.md")
 _BUILD_CONSTRAINTS_PATH = _REPO_ROOT / "requirements/build-constraints.txt"
 _PYPROJECT_PATH = _REPO_ROOT / "pyproject.toml"
 # Pinned: the probe runs against the developer's own machine, and `latest`
@@ -434,6 +433,7 @@ def test_the_build_context_carries_nothing_it_should_not(
 
 
 @pytest.mark.image_build
+@pytest.mark.documents
 def test_the_built_project_records_the_pinned_backend() -> None:
     """Which setuptools built the project, read off the wheel it produced.
 
@@ -566,8 +566,13 @@ def test_the_image_seeds_the_default_authentication_root_for_named_volumes() -> 
     assert creation < unprivileged_runtime
 
 
+def _guide(name: str) -> str:
+    return (_REPO_ROOT / name).read_text(encoding="utf-8")
+
+
+@pytest.mark.documents
 def test_the_documented_bind_mount_is_created_by_the_host_user() -> None:
-    for document in (_README, _DOCKER_GUIDE):
+    for document in map(_guide, _GUIDES):
         assert "mkdir -p ~/.linkedin-mcp" in document
         assert 'sudo chown -R "$(id -u):$(id -g)" ~/.linkedin-mcp' in document
 
@@ -584,6 +589,7 @@ def _documented_client_mounts(document: str) -> list[str]:
     return mounts
 
 
+@pytest.mark.documents
 def test_every_documented_mount_is_a_path_docker_accepts() -> None:
     """A client executes these arrays, so Docker reads each path verbatim.
 
@@ -597,10 +603,8 @@ def test_every_documented_mount_is_a_path_docker_accepts() -> None:
     ``$`` inside one names a directory rather than a variable, because no
     shell is involved.
     """
-    for name, document in (
-        ("README.md", _README),
-        ("docs/docker-hub.md", _DOCKER_GUIDE),
-    ):
+    for name in _GUIDES:
+        document = _guide(name)
         mounts = _documented_client_mounts(document)
         written = re.findall(r'"-v",\s*"([^"]*)"', document)
         assert mounts == written, (
@@ -620,10 +624,11 @@ def test_every_documented_mount_is_a_path_docker_accepts() -> None:
             )
 
 
+@pytest.mark.documents
 def test_no_documented_argument_starts_with_a_tilde() -> None:
     """No client expands one, and every ``args`` array is executed directly."""
     checked = 0
-    for document in (_README, _DOCKER_GUIDE):
+    for document in map(_guide, _GUIDES):
         for block in re.findall(r"```json\n(.*?)```", document, re.DOTALL):
             for server in json.loads(block).get("mcpServers", {}).values():
                 for argument in server.get("args", []):

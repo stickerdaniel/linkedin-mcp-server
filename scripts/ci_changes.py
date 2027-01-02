@@ -47,7 +47,7 @@ _SHA = re.compile(r"^[0-9a-f]{40}$")
 MATRICES_REQUIRED = "required"
 MATRICES_SKIP = "skip"
 LINUX_FULL = "full"
-LINUX_AGENTS = "agents"
+LINUX_DOCUMENTS = "documents"
 
 
 class CiChangesError(RuntimeError):
@@ -87,20 +87,27 @@ def needs_optional_matrices(paths: Iterable[str]) -> bool:
     return False
 
 
+def is_document(path: str) -> bool:
+    """Whether only tests marked `documents` may depend on this file.
+
+    `read_documents` holds every other test to that in the full run, so widening
+    this needs no list of tests: a reader without the mark fails that run.
+    """
+    return path.startswith(_AGENTS_PREFIX) or (
+        path.endswith(".md") and not _is_relevant(path)
+    )
+
+
 def linux_scope(paths: Iterable[str], base_ref: str) -> str:
-    """The Linux tests to run: all, or only those that read `.agents/`.
+    """The Linux tests to run: all, or only those marked `documents`.
 
     Only a pull request into `main` may take the short run. A stacked one can be
     retargeted to `main` without a new run, and its green check would then cover
     the code of the branch below it, which this diff never showed.
     """
     paths = list(paths)
-    if (
-        base_ref == "main"
-        and paths
-        and all(path.startswith(_AGENTS_PREFIX) for path in paths)
-    ):
-        return LINUX_AGENTS
+    if base_ref == "main" and paths and all(map(is_document, paths)):
+        return LINUX_DOCUMENTS
     return LINUX_FULL
 
 
@@ -157,6 +164,42 @@ def matrices_decision(repo: Path, base: str, head: str) -> str:
     return MATRICES_SKIP
 
 
+def _documents(repo: Path) -> list[Path]:
+    """Every tracked document, and every folder that holds nothing else."""
+    listed = _git(repo, ["ls-files", "-z"]).split(b"\0")
+    names = [os.fsdecode(name) for name in listed if name]
+    documents = [Path(name) for name in names if is_document(name)]
+    if not documents:
+        raise CiChangesError("no documents")
+    folders = {folder for path in documents for folder in path.parents}
+    for name in names:
+        if not is_document(name):
+            folders.difference_update(Path(name).parents)
+    return sorted({*documents, *folders})
+
+
+def forget_document_reads(repo: Path) -> None:
+    """Zero the access time of every document, which the next read then moves.
+
+    The kernel keeps that time for any process, so it also covers a child that
+    hides a failed read, as `docker build` does.
+    """
+    paths = _documents(repo)
+    probe = next(repo / path for path in paths if (repo / path).is_file())
+    for check in (True, False):
+        for path in paths:
+            os.utime(repo / path, ns=(0, (repo / path).stat().st_mtime_ns))
+        if check:
+            probe.read_bytes()
+            if not probe.stat().st_atime_ns:
+                raise CiChangesError("this file system does not record reads")
+
+
+def read_documents(repo: Path) -> list[Path]:
+    """The documents read, and their folders listed, since the last reset."""
+    return [path for path in _documents(repo) if (repo / path).stat().st_atime_ns]
+
+
 def _write_output(name: str, value: str) -> None:
     line = f"{name}={value}\n"
     destination = os.environ.get("GITHUB_OUTPUT")
@@ -167,10 +210,31 @@ def _write_output(name: str, value: str) -> None:
         handle.write(line)
 
 
+def _document_reads(repo: Path, arguments: list[str]) -> int:
+    try:
+        if arguments == ["--forget-document-reads"]:
+            forget_document_reads(repo)
+            return 0
+        if arguments != ["--check-document-reads"]:
+            raise CiChangesError("unknown arguments")
+        read = read_documents(repo)
+    except (CiChangesError, OSError) as exc:
+        print(f"ci changes: {exc}", file=sys.stderr)
+        return 1
+    for path in read:
+        print(
+            f"ci changes: a test without the `documents` mark read {path}",
+            file=sys.stderr,
+        )
+    return 1 if read else 0
+
+
 def main() -> int:
     base = os.environ.get("BASE_SHA", "")
     head = os.environ.get("HEAD_SHA", "")
     repo = Path(os.environ.get("CI_CHANGES_REPO", "."))
+    if sys.argv[1:]:
+        return _document_reads(repo, sys.argv[1:])
     try:
         paths = changed_paths(repo, base, head)
         decision = (

@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 from urllib.parse import unquote
 
+import pytest
 from test_codex_plugin import _assert_mcp_contract, _load_json, _project_version
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -44,6 +45,7 @@ def test_cursor_shares_the_plugin_mcp_config() -> None:
     _assert_mcp_contract(_load_json(_PLUGIN_MCP))
 
 
+@pytest.mark.documents
 def test_readme_cursor_deeplink_matches_the_plugin_mcp_config() -> None:
     readme = _README.read_text(encoding="utf-8")
     match = re.search(

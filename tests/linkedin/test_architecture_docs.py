@@ -44,6 +44,7 @@ def _prepend(path: Path, source: str) -> None:
     path.write_text(source + path.read_text(encoding="utf-8"), encoding="utf-8")
 
 
+@pytest.mark.documents
 def test_generated_architecture_is_current_deterministic_and_checkout_neutral():
     first = render(ROOT / "linkedin_mcp_server" / "linkedin")
     second = render(ROOT / "linkedin_mcp_server" / "linkedin")

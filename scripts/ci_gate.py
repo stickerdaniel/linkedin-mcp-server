@@ -1,9 +1,9 @@
 """Decide whether the required `test` check may pass.
 
-The full Linux suite must succeed on every automatic run, except on a pull
-request whose path decision names only agent files: there the tests that read
-them must succeed and the full suite must have been skipped. A pull request
-also needs a successful dependency review and path decision. The optional
+The tests that read documents must succeed on every automatic run, and so must
+all other Linux tests, except on a pull request whose path decision names only
+documents: there the others must have been skipped. A pull request also needs a
+successful dependency review and path decision. The optional
 Windows and platform jobs are required only when that decision says so; on
 main, and on a documentation-only pull request, they are required to have been
 skipped. Any other result, including a missing or unknown decision, fails.
@@ -18,7 +18,7 @@ from dataclasses import dataclass
 _REQUIRED = "required"
 _SKIP = "skip"
 _FULL = "full"
-_AGENTS = "agents"
+_DOCUMENTS = "documents"
 _PASSING = frozenset({"success"})
 _BROKEN = frozenset({"failure", "cancelled"})
 
@@ -37,7 +37,7 @@ def evaluate_gate(
     *,
     event: str | None,
     linux: str | None,
-    agent_files: str | None,
+    documents: str | None,
     linux_scope: str | None,
     dependency_review: str | None,
     detection: str | None,
@@ -48,7 +48,7 @@ def evaluate_gate(
     """Whether this automatic run's required check passes, and why not."""
     event = _value(event)
     linux = _value(linux)
-    agent_files = _value(agent_files)
+    documents = _value(documents)
     linux_scope = _value(linux_scope)
     dependency_review = _value(dependency_review)
     detection = _value(detection)
@@ -58,13 +58,13 @@ def evaluate_gate(
 
     if event not in {"pull_request", "push"}:
         return GateResult(False, "event")
-    agents_only = (
-        event == "pull_request" and detection in _PASSING and linux_scope == _AGENTS
+    documents_only = (
+        event == "pull_request" and detection in _PASSING and linux_scope == _DOCUMENTS
     )
-    if linux != ("skipped" if agents_only else "success"):
+    if linux != ("skipped" if documents_only else "success"):
         return GateResult(False, "linux")
-    if agent_files != ("success" if agents_only else "skipped"):
-        return GateResult(False, "agent-files")
+    if documents not in _PASSING:
+        return GateResult(False, "documents")
     if dependency_review in _BROKEN or (
         event == "pull_request" and dependency_review not in _PASSING
     ):
@@ -73,7 +73,7 @@ def evaluate_gate(
         return GateResult(False, "detection")
 
     if event == "pull_request":
-        if matrices not in {_REQUIRED, _SKIP} or linux_scope not in {_FULL, _AGENTS}:
+        if matrices not in {_REQUIRED, _SKIP} or linux_scope not in {_FULL, _DOCUMENTS}:
             return GateResult(False, "detection")
         expected = "success" if matrices == _REQUIRED else "skipped"
     else:
@@ -91,7 +91,7 @@ def main() -> int:
     result = evaluate_gate(
         event=os.environ.get("EVENT_NAME"),
         linux=os.environ.get("LINUX_RESULT"),
-        agent_files=os.environ.get("AGENT_FILES_RESULT"),
+        documents=os.environ.get("DOCUMENTS_RESULT"),
         linux_scope=os.environ.get("LINUX_SCOPE"),
         dependency_review=os.environ.get("DEPENDENCY_REVIEW_RESULT"),
         detection=os.environ.get("DETECTION_RESULT"),
