@@ -192,31 +192,53 @@ def test_only_documents_into_main_shorten_the_linux_tests(
     assert ci_changes.linux_scope(paths, base_ref) == scope
 
 
-def test_sealing_leaves_no_document_readable(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("command", "reported"),
+    [
+        (["cat", "README.md"], ["README.md"]),
+        (["sh", "-c", "cat docs/*.md"], ["docs", "docs/a b.md"]),
+        (["cat", ".agents/tool.json"], [".agents/tool.json"]),
+        (["ls", "docs"], ["docs"]),
+        (["cat", "LICENSE", "tests/README.md", "src/run.py"], []),
+        (["ls", ".", "src"], []),
+    ],
+)
+def test_a_document_read_by_any_process_is_reported(
+    tmp_path: Path, command: list[str], reported: list[str]
+) -> None:
     repo = _repo(tmp_path)
-    documents = [".agents/tool.json", "README.md", "docs/a b.md"]
-    others = ["docs/tool.py", "tests/README.md", "LICENSE"]
-    for path in (*documents, *others):
+    for path in (
+        ".agents/tool.json",
+        "README.md",
+        "docs/a b.md",
+        "src/notes.md",
+        "src/run.py",
+        "tests/README.md",
+        "LICENSE",
+    ):
         _write(repo, path)
     _commit(repo, "files")
     env = {**_GIT_ENV, "CI_CHANGES_REPO": str(repo)}
 
-    assert _run_script(_CHANGES, env, "--seal-documents").returncode == 0
+    assert _run_script(_CHANGES, env, "--forget-document-reads").returncode == 0
+    assert _run_script(_CHANGES, env, "--check-document-reads").returncode == 0
+    subprocess.run(command, cwd=repo, check=True, capture_output=True)
+    checked = _run_script(_CHANGES, env, "--check-document-reads")
 
-    for path in documents:
-        with pytest.raises(PermissionError):
-            (repo / path).read_bytes()
-    for path in others:
-        assert (repo / path).read_bytes()
+    assert [
+        line.rpartition(" mark read ")[2] for line in checked.stderr.splitlines()
+    ] == reported
+    assert checked.returncode == (1 if reported else 0)
 
 
-def test_sealing_fails_where_it_has_nothing_to_seal(tmp_path: Path) -> None:
+def test_forgetting_reads_fails_without_documents(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
     _write(repo, "LICENSE")
     _commit(repo, "files")
     env = {**_GIT_ENV, "CI_CHANGES_REPO": str(repo)}
 
-    assert _run_script(_CHANGES, env, "--seal-documents").returncode != 0
+    assert _run_script(_CHANGES, env, "--forget-document-reads").returncode != 0
+    assert _run_script(_CHANGES, env, "--check-document-reads").returncode != 0
 
 
 def test_a_stack_compares_against_its_own_base(tmp_path: Path) -> None:
@@ -687,7 +709,11 @@ def test_automatic_ci_gates_linux_and_the_optional_matrices() -> None:
     assert "pytest -m documents" in _runs(documents)
     assert linux["env"]["FASTMCP_MCP_CAMELCASE_COMPAT"] == "false"
     linux_run = _runs(linux)
-    assert linux_run.index("--seal-documents") < linux_run.index('-m "not documents"')
+    assert (
+        linux_run.index("--forget-document-reads")
+        < linux_run.index('-m "not documents"')
+        < linux_run.index("--check-document-reads")
+    )
     assert "--dist loadgroup" in linux_run
     assert "test_retained_leader_pidfd_signals_its_group_after_reaping" in linux_run
     assert "--with-deps" in linux_run

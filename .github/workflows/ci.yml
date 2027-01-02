@@ -224,8 +224,8 @@ jobs:
 
   # The tests marked `documents`, the only ones that may read documentation or
   # `.agents/`. They always run, and are all a pull request needs that changes
-  # nothing else. `linux` runs every other test with those files unreadable, so
-  # a test that reads one without the mark fails there.
+  # nothing else. `linux` runs every other test and fails if one of them, or a
+  # process it started, read such a file.
   documents:
     name: Document tests
     runs-on: ubuntu-latest
@@ -315,10 +315,8 @@ jobs:
       - name: Measure retained leader pidfd group signaling
         run: uv run pytest -v -s -o faulthandler_timeout=120 tests/test_pidfd_group_signal.py::test_retained_leader_pidfd_signals_its_group_after_reaping
 
-      # A PermissionError on one of these files below means that the test needs
-      # the `documents` mark.
-      - name: Make the documents unreadable
-        run: python3 scripts/ci_changes.py --seal-documents
+      - name: Forget earlier reads of the documents
+        run: python3 scripts/ci_changes.py --forget-document-reads
 
       # `--dist loadgroup` keeps every test that launches Chromium on one
       # worker. The identity cases share two cached launches; the DOM and auth
@@ -329,6 +327,9 @@ jobs:
         env:
           DISPLAY: ":99"
         run: uv run pytest -m "not documents" --cov --cov-report=term-missing -n auto --dist loadgroup -v -s
+
+      - name: Require the documents mark on every test that reads one
+        run: python3 scripts/ci_changes.py --check-document-reads
 
       # Identity tests write first-navigation diagnostics here on GitHub
       # Actions. Always, so a red run keeps them.

@@ -90,8 +90,8 @@ def needs_optional_matrices(paths: Iterable[str]) -> bool:
 def is_document(path: str) -> bool:
     """Whether only tests marked `documents` may depend on this file.
 
-    `seal_documents` holds every other test to that in the full run, so widening
-    this needs no list of tests: a reader without the mark fails there.
+    `read_documents` holds every other test to that in the full run, so widening
+    this needs no list of tests: a reader without the mark fails that run.
     """
     return path.startswith(_AGENTS_PREFIX) or (
         path.endswith(".md") and not _is_relevant(path)
@@ -164,20 +164,40 @@ def matrices_decision(repo: Path, base: str, head: str) -> str:
     return MATRICES_SKIP
 
 
-def seal_documents(repo: Path) -> int:
-    """Make every tracked document unreadable and say how many there are.
-
-    A test that opens one then fails, whether it built the path from parts, found
-    it through a glob or had another process read it.
-    """
+def _documents(repo: Path) -> list[Path]:
+    """Every tracked document, and every folder that holds nothing else."""
     listed = _git(repo, ["ls-files", "-z"]).split(b"\0")
-    documents = [name for name in map(os.fsdecode, listed) if is_document(name)]
-    for name in documents:
-        os.chmod(repo / name, 0)
-    readable = [name for name in documents if os.access(repo / name, os.R_OK)]
-    if readable or not documents:
-        raise CiChangesError("documents are still readable")
-    return len(documents)
+    names = [os.fsdecode(name) for name in listed if name]
+    documents = [Path(name) for name in names if is_document(name)]
+    if not documents:
+        raise CiChangesError("no documents")
+    folders = {folder for path in documents for folder in path.parents}
+    for name in names:
+        if not is_document(name):
+            folders.difference_update(Path(name).parents)
+    return sorted({*documents, *folders})
+
+
+def forget_document_reads(repo: Path) -> None:
+    """Zero the access time of every document, which the next read then moves.
+
+    The kernel keeps that time for any process, so it also covers a child that
+    hides a failed read, as `docker build` does.
+    """
+    paths = _documents(repo)
+    probe = next(repo / path for path in paths if (repo / path).is_file())
+    for check in (True, False):
+        for path in paths:
+            os.utime(repo / path, ns=(0, (repo / path).stat().st_mtime_ns))
+        if check:
+            probe.read_bytes()
+            if not probe.stat().st_atime_ns:
+                raise CiChangesError("this file system does not record reads")
+
+
+def read_documents(repo: Path) -> list[Path]:
+    """The documents read, and their folders listed, since the last reset."""
+    return [path for path in _documents(repo) if (repo / path).stat().st_atime_ns]
 
 
 def _write_output(name: str, value: str) -> None:
@@ -190,17 +210,31 @@ def _write_output(name: str, value: str) -> None:
         handle.write(line)
 
 
+def _document_reads(repo: Path, arguments: list[str]) -> int:
+    try:
+        if arguments == ["--forget-document-reads"]:
+            forget_document_reads(repo)
+            return 0
+        if arguments != ["--check-document-reads"]:
+            raise CiChangesError("unknown arguments")
+        read = read_documents(repo)
+    except (CiChangesError, OSError) as exc:
+        print(f"ci changes: {exc}", file=sys.stderr)
+        return 1
+    for path in read:
+        print(
+            f"ci changes: a test without the `documents` mark read {path}",
+            file=sys.stderr,
+        )
+    return 1 if read else 0
+
+
 def main() -> int:
     base = os.environ.get("BASE_SHA", "")
     head = os.environ.get("HEAD_SHA", "")
     repo = Path(os.environ.get("CI_CHANGES_REPO", "."))
-    if sys.argv[1:] == ["--seal-documents"]:
-        try:
-            print(f"ci changes: {seal_documents(repo)} documents are unreadable now")
-        except (CiChangesError, OSError) as exc:
-            print(f"ci changes: {exc}", file=sys.stderr)
-            return 1
-        return 0
+    if sys.argv[1:]:
+        return _document_reads(repo, sys.argv[1:])
     try:
         paths = changed_paths(repo, base, head)
         decision = (

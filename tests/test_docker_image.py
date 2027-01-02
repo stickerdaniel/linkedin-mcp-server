@@ -433,6 +433,7 @@ def test_the_build_context_carries_nothing_it_should_not(
 
 
 @pytest.mark.image_build
+@pytest.mark.documents
 def test_the_built_project_records_the_pinned_backend() -> None:
     """Which setuptools built the project, read off the wheel it produced.
 
