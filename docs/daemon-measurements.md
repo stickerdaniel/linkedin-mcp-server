@@ -389,13 +389,18 @@ Symbols are named relative to `linkedin_mcp_server`. Tests are named as
 
 ## Process scans
 
-- **A full `ps eww` takes close to a second on an idle Mac.** `ps eww -A`
-  prints every process's environment. On macOS with about 900 processes it
-  took 0.1 to 0.95 s with no other load (source PR #1368, 2026-10-19) and 0.31
-  to 0.95 s at a load average of 70, so a one-second bound leaves almost no
-  margin. Justifies `process_guardian._SNAPSHOT_SECONDS`. Source PR #1370,
-  2026-10-20. Test
-  `tests/test_process_tree.py::test_crash_guardian_scan_waits_for_a_ps_slowed_by_load`.
+- **Seatbelt refuses `ps` and still answers `sysctl`.** Under
+  `sandbox-exec -p '(version 1)(allow default)'` the setuid `/bin/ps` ends with
+  `Operation not permitted`, while `KERN_PROC` and `KERN_PROCARGS2` return the
+  same values as outside. Justifies `process_guardian._sysctl`. macOS 27.3,
+  arm64, 2027-01-02. Test
+  `tests/test_process_tree.py::test_crash_guardian_holds_profile_until_detached_browser_is_gone`.
+- **A marker scan meets exiting processes all the time.** With six loops
+  spawning processes and about 1,100 processes of one user, 111 of 203 scans
+  failed to read at least one process. A second process table still listed one
+  as alive in 1 of the 203. The median scan took 28 ms. Justifies the second
+  table in `process_guardian.darwin_marked_processes`. macOS 27.3, arm64,
+  2027-01-02.
 - **Load stretches a daemon child's startup to seconds.** At a load average of
   70, a child importing `daemon.owner` took 4.25 to 11.45 s to start its
   descendant and write its marker. Justifies the 30 s deadline in

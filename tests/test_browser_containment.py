@@ -47,11 +47,9 @@ from linkedin_mcp_server.core.browser import BrowserManager
 from linkedin_mcp_server.process_tree import _MarkerScan, _scan_marked_posix_processes
 
 #: How many inconclusive marker scans one side of the gate may see before it
-#: fails. Outside Linux a scan is a ``ps`` that can time out on a loaded runner
-#: (measured in CI: an empty inconclusive scan while the browser still answered,
-#: then nine marked processes on the next one). The bound keeps a permanently
-#: unreadable process table a failure within about five ``ps`` timeouts plus
-#: the pauses, instead of a hang or a pass.
+#: fails. A macOS scan can meet a live process it cannot read yet. The bound
+#: keeps a permanently unreadable process table a failure within the pauses,
+#: instead of a hang or a pass.
 _MARKER_SCAN_ATTEMPTS = 5
 _MARKER_SCAN_PAUSE_SECONDS = 0.5
 
@@ -397,9 +395,9 @@ class TestMarkerScanVerdicts:
     async def test_an_unreadable_process_table_fails_within_a_short_budget(
         self,
     ) -> None:
-        # Literal numbers on purpose: this is the budget the gate promises (a
-        # few `ps` timeouts plus about two seconds of pauses per side), and it
-        # must not grow silently with the constants that implement it.
+        # Literal numbers on purpose: this is the budget the gate promises
+        # (about two seconds of pauses per side), and it must not grow silently
+        # with the constants that implement it.
         launch = _FakeLaunch([_RUNNING], itertools.repeat(_UNKNOWN))
         with pytest.raises(_INCONCLUSIVE):
             await launch.prove()
@@ -497,7 +495,7 @@ def _assert_nothing_of_it_runs(manager: BrowserManager) -> None:
         job = manager._containment
         assert job is not None and job.closed and job.drained
     else:
-        # One `ps` on macOS can time out and come back inconclusive. The same
+        # One scan on macOS can come back inconclusive. The same
         # bounded retry the gate uses asks again; a scan that stays unreadable
         # still fails, and a survivor still fails at once.
         processes = _conclusive_marker_scan(manager._process_marker, "after the close")

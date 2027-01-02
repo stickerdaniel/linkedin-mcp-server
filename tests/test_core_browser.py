@@ -1768,7 +1768,7 @@ class TestStartingAgainAfterAClose:
 
 
 class TestRegistrationStaysOffTheLoop:
-    """Registering a launch's groups can wait seconds on ``ps``.
+    """Registering a launch's groups scans every process.
 
     On the event loop that wait stalled every other caller of the server with
     it, including a concurrent frontend whose preflight gives up after two
