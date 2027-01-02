@@ -267,7 +267,9 @@ class TestSearchPosts:
                 result["url"],
                 section_name="search_results",
                 plan=CapturePlan(
-                    CaptureMode.SEARCH_RESULTS | CaptureMode.POST_PERMALINKS,
+                    CaptureMode.SEARCH_RESULTS
+                    | CaptureMode.POST_PERMALINKS
+                    | CaptureMode.POST_CARDS,
                     max_scrolls=15,
                 ),
             )
@@ -322,7 +324,9 @@ class TestSearchPosts:
                 ANY,
                 section_name="search_results",
                 plan=CapturePlan(
-                    CaptureMode.SEARCH_RESULTS | CaptureMode.POST_PERMALINKS,
+                    CaptureMode.SEARCH_RESULTS
+                    | CaptureMode.POST_PERMALINKS
+                    | CaptureMode.POST_CARDS,
                     max_scrolls=10,
                 ),
             )
@@ -352,7 +356,9 @@ class TestSearchPosts:
                 ANY,
                 section_name="search_results",
                 plan=CapturePlan(
-                    CaptureMode.SEARCH_RESULTS | CaptureMode.POST_PERMALINKS,
+                    CaptureMode.SEARCH_RESULTS
+                    | CaptureMode.POST_PERMALINKS
+                    | CaptureMode.POST_CARDS,
                     max_scrolls=posts_module._CONTENT_SCROLLS_PER_REQUESTED_PAGE,
                 ),
             )
@@ -391,6 +397,7 @@ class TestSearchPosts:
         assert result == {
             "url": mock_extract.call_args.args[0],
             "sections": {},
+            "posts": [],
         }
 
     async def test_references_are_reported_under_the_section_name(self, mock_page):
@@ -485,3 +492,41 @@ def test_one_requested_page_is_five_scrolls():
     changed scroll budget belongs in a diff that says so.
     """
     assert posts_module._CONTENT_SCROLLS_PER_REQUESTED_PAGE == 5
+
+
+async def test_search_posts_joins_exact_payload_key_and_keeps_legacy_output():
+    from .policy_scenarios import _COMMON_ALLOWED, _page, _root, boundaries
+    from .support.policy_trace import FakeClock, ScriptedResponse, TraceRecorder
+
+    recorder = TraceRecorder(
+        "search-cards",
+        _COMMON_ALLOWED | {"response.body.start", "response.body.finish"},
+    )
+    key = "7Tt7_KXF9-05j2P_CAbFJ9CI2qxl0cRQka"
+    urn = "urn:li:activity:7214916299838103554"
+    path = f"/feed/update/{urn}/"
+    page = _page(recorder).script("evaluate:root_content", _root("Legacy results text"))
+    page.script("evaluate:post_cards", [{"text": "Ada on engines", "card_keys": [key]}])
+    response = ScriptedResponse(
+        recorder,
+        "https://www.linkedin.com/search/results/content/",
+        f'[{{"id":"TranslationState-null{key}"}},{{"id":"reactionState-{urn}"}}]'.encode(),
+        content_type="text/html",
+    )
+    page.script("goto", lambda: page.emit("response", response))
+
+    async with boundaries(recorder, FakeClock(recorder)):
+        with recorder.context("search_posts"):
+            result = await _search(page).search_posts("engines", max_pages=1)
+
+    assert result["sections"] == {"search_results": "Legacy results text"}
+    assert result["references"] == {
+        "search_results": [
+            {"kind": "feed_post", "url": path, "context": "search_results"}
+        ]
+    }
+    (post,) = result["posts"]
+    assert post["text"] == "Ada on engines"
+    assert post["permalink"] == path
+    assert post["identity_status"] == "verified"
+    page.assert_clean()

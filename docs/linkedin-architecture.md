@@ -25,7 +25,7 @@ a page-owning collaborator.
 | `conversations` | `ConversationReader`, `THREAD_MENU_ITEMS_JS`, `THREAD_MENU_SURVEY_JS`, `THREAD_OPTIONS_JS`, `is_conversations_payload_response()`, `strip_select_conversation_prefix()`, `thread_categories()` | `page-owning` |
 | `extractor` | `LinkedInExtractor` | `page-owning` |
 | `feed` | `FEED_POST_BOUNDARIES_JS`, `FeedReader` | `page-owning` |
-| `feed_payload` | `POST_SLUG_URL_RE`, `append_permalink_references()`, `build_feed_references()`, `is_feed_payload_response()`, `is_permalink_payload_response()`, `permalink_paths_from_payload()` | `browser-free` |
+| `feed_payload` | `CardKeyUrns`, `POST_SLUG_URL_RE`, `PostPayloadEvidence`, `append_permalink_references()`, `build_feed_references()`, `canonical_post_id()`, `card_key_urns_from_payload()`, `decode_post_urn_timestamp()`, `extract_post_urn_id()`, `is_feed_payload_response()`, `is_permalink_payload_response()`, `is_post_component_response()`, `merge_post_id_aliases()`, `permalink_paths_from_payload()`, `post_id_aliases_from_payload()`, `post_published_at()`, `unambiguous_post_urn()` | `browser-free` |
 | `fields` | `COMPANY_SECTIONS`, `PERSON_SECTIONS`, `parse_company_sections()`, `parse_person_sections()` | `browser-free` |
 | `identifiers` | `company_page_url()`, `job_id_from_path()`, `job_id_from_search_query()`, `job_view_url()`, `messaging_thread_url()`, `normalize_company_identifier()`, `normalize_job_id()`, `normalize_opaque_id()`, `normalize_person_identifier()`, `normalize_profile_urn()`, `normalize_thread_id()`, `person_profile_url()`, `reply_thread_id()` | `browser-free` |
 | `job_pages` | `APPLIED_LINE_JS`, `APPLY_READY_JS`, `APPLY_SIGNALS_JS`, `DISMISS_CLICK_RESERVE`, `EASY_APPLY_CLOSED_JS`, `EASY_APPLY_CONFIRMATION_JS`, `EASY_APPLY_DISCARD_SELECTOR`, `EASY_APPLY_FOLLOW_JS`, `EASY_APPLY_FOLLOW_SELECTOR`, `EASY_APPLY_MARK`, `EASY_APPLY_NEXT_SELECTOR`, `EASY_APPLY_OPEN_JS`, `EASY_APPLY_OPTION_TEXT_JS`, `EASY_APPLY_REDESIGNED_DIALOG`, `EASY_APPLY_STEP_JS`, `EASY_APPLY_SUBMIT_SELECTOR`, `EASY_APPLY_UPLOAD_ID`, `EASY_APPLY_UPLOAD_MARK`, `EasyApplyDraftLeftError`, `EasyApplyEdit`, `EasyApplyFormRead`, `EasyApplySubmitRead`, `JOB_IDS_JS`, `JobApplyRead`, `JobPageCapture`, `JobPageReader`, `MARK_EASY_APPLY_JS`, `ORGANIC_BEFORE_NOTICE_JS`, `PROMOTED_JOB_IDS_JS`, `SAVE_CONTROL_JS`, `SAVE_READY_JS`, `SEARCH_CARD_JS`, `SaveControlState`, `SearchCardOutcome`, `TRACKER_CARD_JS`, `TRACKER_MENU_ITEM_JS`, `TRACKER_PAGER_JS`, `TrackerCardAction`, `TrackerCardOutcome`, `TrackerListing`, `TrackerPageMove`, `easy_apply_control_selector()`, `easy_apply_label_selector()`, `easy_apply_option_selector()`, `normalise_easy_apply_text()`, `plan_easy_apply_answer()`, `plan_easy_apply_step()`, `refuse_unused_easy_apply_answers()` | `page-owning` |
@@ -35,6 +35,7 @@ a page-owning collaborator.
 | `message_sender` | `MessageSender` | `page-owning` |
 | `navigation` | `PageNavigator`, `WaitUntil` | `page-owning` |
 | `person` | `PersonReader` | `page-owning` |
+| `post_cards` | `POST_CARDS_JS`, `PostCard`, `PostCardAccumulator`, `ResharedPost` | `browser-free` |
 | `posts` | `PostSearch` | `page-owning` |
 | `profile_page` | `MessageTarget`, `MessageTargetResolution`, `ProfilePageReader`, `ReadMessageTarget` | `browser-free` |
 | `search_urls` | `CONTENT_DATE_POSTED_MAP`, `CONTENT_SORT_BY_MAP`, `CONTENT_TYPE_MAP`, `EXPERIENCE_LEVEL_MAP`, `JOB_DATE_POSTED_MAP`, `JOB_TYPE_MAP`, `NETWORK_TOKENS`, `SORT_BY_MAP`, `WORK_TYPE_MAP`, `build_company_search_url()`, `build_content_search_url()`, `build_job_search_url()`, `build_people_search_url()` | `browser-free` |
@@ -44,15 +45,15 @@ a page-owning collaborator.
 ## Internal import graph
 
 - `__init__` -> `extractor`, `fields`
-- `capture` -> `content`, `contracts`, `feed_payload`, `link_metadata`, `navigation`, `session`, `text`
+- `capture` -> `content`, `contracts`, `feed_payload`, `link_metadata`, `navigation`, `post_cards`, `session`, `text`
 - `company` -> `capture`, `contracts`, `fields`, `identifiers`, `link_metadata`, `search_urls`, `session`
 - `connection` -> _(none)_
 - `connection_actions` -> `connection`, `identifiers`, `navigation`, `session`
 - `content` -> `session`, `text`
-- `contracts` -> `identifiers`, `link_metadata`
+- `contracts` -> `identifiers`, `link_metadata`, `post_cards`
 - `conversations` -> `content`, `identifiers`, `link_metadata`, `navigation`, `profile_page`, `session`, `text`
 - `extractor` -> `capture`, `company`, `connection_actions`, `content`, `contracts`, `conversations`, `feed`, `job_pages`, `job_policy`, `jobs`, `message_sender`, `navigation`, `person`, `posts`, `profile_page`, `session`, `text`
-- `feed` -> `content`, `contracts`, `feed_payload`, `navigation`, `session`, `text`
+- `feed` -> `content`, `contracts`, `feed_payload`, `navigation`, `post_cards`, `session`, `text`
 - `feed_payload` -> `link_metadata`
 - `fields` -> `capture`
 - `identifiers` -> _(none)_
@@ -63,6 +64,7 @@ a page-owning collaborator.
 - `message_sender` -> `contracts`, `identifiers`, `navigation`, `session`
 - `navigation` -> `session`
 - `person` -> `capture`, `contracts`, `fields`, `identifiers`, `link_metadata`, `navigation`, `profile_page`, `search_urls`, `session`, `text`
+- `post_cards` -> `feed_payload`, `link_metadata`, `session`
 - `posts` -> `capture`, `contracts`, `link_metadata`, `search_urls`, `session`
 - `profile_page` -> `session`
 - `search_urls` -> `contracts`

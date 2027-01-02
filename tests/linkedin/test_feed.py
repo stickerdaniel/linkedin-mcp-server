@@ -110,6 +110,7 @@ class TestFeedListenerLifecycle:
             captured_urls: list[str],
             pending_reads: list[asyncio.Task[None]],
             max_scrolls: int | None = None,
+            evidence=None,
         ) -> ExtractedSection:
             assert url == "https://www.linkedin.com/feed/"
             assert num_posts == 3
@@ -143,6 +144,7 @@ class TestFeedListenerLifecycle:
             captured_urls: list[str],
             pending_reads: list[asyncio.Task[None]],
             max_scrolls: int | None = None,
+            evidence=None,
         ) -> ExtractedSection:
             task = asyncio.create_task(failing_read())
             await asyncio.wait({task})
@@ -245,7 +247,7 @@ class TestFeedScrollCeiling:
     @staticmethod
     def _one_batch_per_wheel(page: ScriptedPage, index: int):
         """One SDUI payload, delivered only when the wheel fires."""
-        slug = f"ceiling-ugcPost-{index}-example"
+        slug = f"ceiling-ugcPost-{1234567890 + index}-example"
         response = ScriptedResponse(
             page.recorder,
             "https://www.linkedin.com/feed/",
@@ -320,6 +322,31 @@ class TestFeedScrollRecovery:
             f'{{"postSlugUrl":"https://www.linkedin.com/posts/{slug}"}}'.encode(),
             **kwargs,
         )
+
+    async def test_structured_parser_failure_keeps_legacy_links(self):
+        recorder = TraceRecorder(
+            "feed-structured-parser-failure",
+            _COMMON_ALLOWED | {"response.body.start", "response.body.finish"},
+        )
+        slug = "valid-ugcPost-1234567890-example"
+        response = self._response(recorder, slug)
+        page = _page(recorder).script("evaluate:root_content", _root("Feed content"))
+        page.script("evaluate:feed_post_boundaries", {"posts": []})
+        page.script("mouse.wheel", lambda: page.emit("response", response))
+
+        async with boundaries(recorder, FakeClock(recorder)):
+            with (
+                patch.object(
+                    feed_module.PostPayloadEvidence,
+                    "add_payload",
+                    side_effect=ValueError,
+                ),
+                recorder.context("extract_feed", "feed"),
+            ):
+                result = await _reader(page).extract_feed(num_posts=1)
+
+        assert [ref["url"] for ref in result.references] == [f"/posts/{slug}"]
+        page.assert_clean()
 
     async def test_a_timed_out_read_is_recovered_as_later_progress(self):
         recorder = TraceRecorder(
@@ -1084,3 +1111,34 @@ class TestFeedToolDeadline:
 
         assert result.is_error, "expired call returned a feed result"
         assert "timed out" in str(result.content)
+
+
+async def test_feed_retains_evicted_cards_without_changing_legacy_references():
+    recorder = TraceRecorder(
+        "feed-virtualized",
+        _COMMON_ALLOWED | {"response.body.start", "response.body.finish"},
+    )
+    clock = FakeClock(recorder)
+    first = "urn:li:activity:7214916299838103554"
+    second = "urn:li:ugcPost:7424761688761069570"
+    last = {"text": "Grace on compilers", "urns": [second]}
+    page = _page(recorder).script("evaluate:root_content", _root(last["text"]))
+    page.script(
+        "evaluate:post_cards",
+        [{"text": "Ada on engines", "urns": [first]}],
+        [last],
+        [last],
+    )
+    page.script(
+        "evaluate:feed_post_boundaries",
+        {"posts": [{"text": last["text"], "urn": second}]},
+    )
+
+    async with boundaries(recorder, clock):
+        with recorder.context("extract_feed", "feed"):
+            result = await _reader(page).extract_feed(max_scrolls=1)
+
+    assert result.text == last["text"]
+    assert [ref["value"] for ref in result.references] == [second]
+    assert [post["canonical_urn"] for post in result.posts or []] == [first, second]
+    page.assert_clean()

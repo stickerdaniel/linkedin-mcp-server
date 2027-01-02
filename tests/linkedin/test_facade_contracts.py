@@ -145,7 +145,7 @@ async def test_company_posts_delegate_matches_registered_tool_consumer():
     assert isinstance(tool, FunctionTool)
     extractor = SimpleNamespace(
         extract_page=AsyncMock(
-            return_value=SimpleNamespace(text="posts", references=[], error=None)
+            return_value=ExtractedSection(text="posts", references=[])
         ),
         read_company=AsyncMock(),
     )

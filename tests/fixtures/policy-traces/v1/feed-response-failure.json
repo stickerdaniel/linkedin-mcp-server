@@ -107,6 +107,13 @@
     },
     {
       "call": "extract_feed",
+      "kind": "evaluate",
+      "operation": "post_cards",
+      "program_digest": "7ae27785c351",
+      "section": "feed"
+    },
+    {
+      "call": "extract_feed",
       "delta_x": 0,
       "delta_y": 2000,
       "kind": "mouse.wheel",
@@ -175,51 +182,9 @@
     },
     {
       "call": "extract_feed",
-      "delta_x": 0,
-      "delta_y": 2000,
-      "kind": "mouse.wheel",
-      "section": "feed"
-    },
-    {
-      "call": "extract_feed",
-      "kind": "sleep",
-      "reason": "sleep",
-      "seconds": 1.0,
-      "section": "feed"
-    },
-    {
-      "call": "extract_feed",
-      "kind": "sleep",
-      "reason": "sleep",
-      "seconds": 1.0,
-      "section": "feed"
-    },
-    {
-      "call": "extract_feed",
-      "kind": "sleep",
-      "reason": "sleep",
-      "seconds": 1.0,
-      "section": "feed"
-    },
-    {
-      "call": "extract_feed",
-      "kind": "sleep",
-      "reason": "sleep",
-      "seconds": 1.0,
-      "section": "feed"
-    },
-    {
-      "call": "extract_feed",
-      "kind": "sleep",
-      "reason": "sleep",
-      "seconds": 1.0,
-      "section": "feed"
-    },
-    {
-      "call": "extract_feed",
-      "kind": "sleep",
-      "reason": "sleep",
-      "seconds": 1.0,
+      "kind": "evaluate",
+      "operation": "post_cards",
+      "program_digest": "7ae27785c351",
       "section": "feed"
     },
     {
@@ -269,6 +234,69 @@
       "kind": "sleep",
       "reason": "sleep",
       "seconds": 1.0,
+      "section": "feed"
+    },
+    {
+      "call": "extract_feed",
+      "kind": "evaluate",
+      "operation": "post_cards",
+      "program_digest": "7ae27785c351",
+      "section": "feed"
+    },
+    {
+      "call": "extract_feed",
+      "delta_x": 0,
+      "delta_y": 2000,
+      "kind": "mouse.wheel",
+      "section": "feed"
+    },
+    {
+      "call": "extract_feed",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 1.0,
+      "section": "feed"
+    },
+    {
+      "call": "extract_feed",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 1.0,
+      "section": "feed"
+    },
+    {
+      "call": "extract_feed",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 1.0,
+      "section": "feed"
+    },
+    {
+      "call": "extract_feed",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 1.0,
+      "section": "feed"
+    },
+    {
+      "call": "extract_feed",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 1.0,
+      "section": "feed"
+    },
+    {
+      "call": "extract_feed",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 1.0,
+      "section": "feed"
+    },
+    {
+      "call": "extract_feed",
+      "kind": "evaluate",
+      "operation": "post_cards",
+      "program_digest": "7ae27785c351",
       "section": "feed"
     },
     {
@@ -276,6 +304,13 @@
       "kind": "sleep",
       "reason": "sleep",
       "seconds": 0.2,
+      "section": "feed"
+    },
+    {
+      "call": "extract_feed",
+      "kind": "evaluate",
+      "operation": "post_cards",
+      "program_digest": "7ae27785c351",
       "section": "feed"
     },
     {
@@ -312,6 +347,7 @@
     }
   ],
   "result": {
+    "posts": [],
     "references": [],
     "text": "Feed content"
   },

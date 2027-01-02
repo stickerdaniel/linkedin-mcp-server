@@ -58,6 +58,19 @@ async def test_scroll_body_delegates_the_utility_defaults(mock_page, monkeypatch
     scroll.assert_awaited_once_with(mock_page, pause_time=1.0, max_scrolls=10)
 
 
+async def test_scroll_body_forwards_after_scroll_when_provided(mock_page, monkeypatch):
+    session = PageSession(mock_page)
+    scroll = AsyncMock()
+    callback = AsyncMock()
+    monkeypatch.setattr(session_module, "scroll_to_bottom", scroll)
+
+    await session.scroll_body(after_scroll=callback)
+
+    scroll.assert_awaited_once_with(
+        mock_page, pause_time=1.0, max_scrolls=10, after_scroll=callback
+    )
+
+
 async def test_scroll_sidebar_delegates_every_utility_default(mock_page, monkeypatch):
     session = PageSession(mock_page)
     scroll = AsyncMock(return_value=True)

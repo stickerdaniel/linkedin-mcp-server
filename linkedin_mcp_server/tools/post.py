@@ -46,6 +46,8 @@ def register_post_tools(
         """
         Search LinkedIn posts/content globally by keyword (the "Posts" tab).
 
+        Returns rendered post cards alongside raw text and references.
+
         Use this to catch informal hiring posts ("we're hiring", "Buscamos
         ...", "estamos contratando", "join our team") that often appear before
         a formal job listing exists. This is global content search, distinct
@@ -76,10 +78,9 @@ def register_post_tools(
             "feed_post" permalinks read from the page's payload responses —
             /feed/update/<urn>/ or /posts/<slug>, both valid permalinks) and
             section_errors. The DOM carries no per-post permalink anchors;
-            captured permalinks are not aligned to result order. The LLM
-            should parse the raw text to extract each post's author,
-            headline/role, company, body, posted date, and reaction/comment
-            counts.
+            captured references are not aligned to result order. The
+            top-level posts list contains rendered cards with verified
+            permalinks where available.
             An explicit sort dropped or changed in the settled URL is reported
             as a ``filters_dropped`` section error; the results are retained.
         """

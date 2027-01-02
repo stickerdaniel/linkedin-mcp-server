@@ -604,7 +604,7 @@ async def test_feed_response_tasks_cover_success_and_body_failure():
     assert success["result"]["references"] == [
         {
             "kind": "feed_post",
-            "url": "/posts/policy-ugcPost-123-example",
+            "url": "/posts/policy-ugcPost-1234567890-example",
             "context": "feed",
         }
     ]
