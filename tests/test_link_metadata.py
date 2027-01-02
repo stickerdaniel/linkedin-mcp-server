@@ -946,6 +946,68 @@ class TestBuildReferences:
 
 
 class TestClassifyLink:
+    @pytest.mark.parametrize(
+        ("url", "expected"),
+        [
+            (
+                "https://boards.greenhouse.io/acme?utm_source=linkedin&gh_jid=12345&fbclid=f&gclid=g",
+                "https://boards.greenhouse.io/acme?gh_jid=12345",
+            ),
+            (
+                "https://careers.example.com/apply?jobId=abc&trk=t&id=99&lipi=l&refId=r&midToken=m",
+                "https://careers.example.com/apply?jobId=abc&id=99",
+            ),
+            (
+                "https://jobs.ashbyhq.com/acme?%55TM_Source=linkedin&ashby_jid=a%2Fb&TrKiNfO=t&id=1&id=2&flag=",
+                "https://jobs.ashbyhq.com/acme?ashby_jid=a%2Fb&id=1&id=2&flag=",
+            ),
+            (
+                "https://example.com/report?FBCLID=1&UTM_TEST=yes",
+                "https://example.com/report",
+            ),
+            (
+                "https://boards.greenhouse.io/acme?gh_jid=12345&access_token=s1&%61uth_token=s2&api_key=s3&X-Amz-Signature=s4",
+                "https://boards.greenhouse.io/acme?gh_jid=12345",
+            ),
+            (
+                "https://boards.greenhouse.io/acme?gh_jid=12345&accessToken=a&authToken=b&refreshToken=c&clientSecret=d&api-key=e",
+                "https://boards.greenhouse.io/acme?gh_jid=12345",
+            ),
+        ],
+    )
+    def test_external_links_preserve_meaningful_query_parameters(self, url, expected):
+        assert classify_link(url) == ("external", expected)
+
+    def test_redirected_external_link_keeps_job_id_and_strips_tokens(self):
+        redirected = (
+            "https://www.linkedin.com/redir/redirect?"
+            "url=https%3A%2F%2Fboards.greenhouse.io%2Facme%3Fgh_jid%3D12345"
+            "%26access_token%3Dsecret%26%2561uth_token%3Dsecret2"
+            "%26accessToken%3Ds3%26refreshToken%3Ds4%26clientSecret%3Ds5%26api-key%3Ds6"
+        )
+        normalized = normalize_url(redirected)
+        assert normalized is not None
+        assert classify_link(normalized) == (
+            "external",
+            "https://boards.greenhouse.io/acme?gh_jid=12345",
+        )
+
+    @pytest.mark.parametrize(
+        ("url", "expected"),
+        [
+            ("https://www.linkedin.com:443/in/alice/?trk=1", ("person", "/in/alice/")),
+            ("https://www.linkedin.com./in/alice/?trk=1", ("person", "/in/alice/")),
+            (
+                "http://www.linkedin.com:80/company/acme/?q=1",
+                ("company", "/company/acme/"),
+            ),
+            ("https://www.linkedin.com:444/in/alice/?secret=1", None),
+            ("http://www.linkedin.com:443/in/alice/?secret=1", None),
+        ],
+    )
+    def test_linkedin_host_variants_do_not_leak_as_external(self, url, expected):
+        assert classify_link(url) == expected
+
     def test_a_slugged_job_url_keeps_its_id(self):
         """LinkedIn serves a job under a bare id and under a slugged path.
 

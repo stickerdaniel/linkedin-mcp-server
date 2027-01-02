@@ -177,7 +177,7 @@ def build_feed_references(
     paired_urls = {ref["url"] for ref in paired}
     refs = paired + [
         ref
-        for ref in build_references(raw_references, "feed")
+        for ref in build_references(raw_references, "feed", apply_cap=False)
         if ref["kind"] == "feed_post" and ref["url"] not in paired_urls
     ]
     existing = {r["url"] for r in refs}
