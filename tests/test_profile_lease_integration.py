@@ -1494,6 +1494,7 @@ class TestAMomentaryHolderDoesNotCancelTheRepair:
         monkeypatch.setattr(setup, "_login_into_fresh_profile", _signs_in(opened))
         monkeypatch.setattr(setup, "close_browser", AsyncMock())
         monkeypatch.setattr(bootstrap, "close_browser", AsyncMock())
+        monkeypatch.setattr(bootstrap, "_ensure_browser_installed", AsyncMock())
 
         holder = _hold_profile(get_profile_lease(isolate_profile_dir).auth_root, 1.5)
         try:
