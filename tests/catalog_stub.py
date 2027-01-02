@@ -188,8 +188,7 @@ class CatalogStub:
     def redirect(cls, location: str) -> Answer:
         return cls.raw(302, b"", [("Location", location)])
 
-    @staticmethod
-    def held(document: object, release: threading.Event) -> Answer:
+    def held(self, document: object, release: threading.Event) -> Answer:
         """A complete, signed answer whose last byte waits for *release*."""
         body = json.dumps(document).encode()
 
@@ -201,7 +200,9 @@ class CatalogStub:
             handler.end_headers()
             handler.wfile.write(body[:-1])
             handler.wfile.flush()
-            release.wait()
+            while not release.wait(0.02):
+                if self._stop.is_set():
+                    return
             handler.wfile.write(body[-1:])
 
         return answer
