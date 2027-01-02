@@ -100,6 +100,9 @@ def darwin_marked_processes(markers: set[str]) -> dict[int, int] | None:
     gone before the process is, and some hang like that for hours after their
     program stopped. So a failed read counts only if a second table still lists
     the process and does not show it exiting.
+
+    The kernel omits the environment of a program signed with ``restrict``, such
+    as Google Chrome, without an error. Such a browser is never found here.
     """
     needles = [f"\0{_BROWSER_PROCESS_MARKER}={item}\0".encode() for item in markers]
     marked: dict[int, int] = {}

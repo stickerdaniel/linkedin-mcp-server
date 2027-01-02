@@ -1533,7 +1533,7 @@ class TestStartingAgainAfterAClose:
             record["drained"].append((marker, containment))
             return drains
 
-        # A real ``ps`` scan per launch, twice over, for an answer no assertion
+        # A real process scan per launch, twice over, for an answer no assertion
         # here reads. The marker it is handed is the assertion instead.
         monkeypatch.setattr(
             "linkedin_mcp_server.core.browser.remember_detached_process_groups",

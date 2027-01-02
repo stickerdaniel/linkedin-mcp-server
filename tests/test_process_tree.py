@@ -13,6 +13,7 @@ import os
 import secrets
 import select
 import signal
+import struct
 import subprocess
 import sys
 import threading
@@ -2100,11 +2101,11 @@ print((running, look()))
             value = read(*name)
             if not exiting or name[:2] != (1, 14):
                 return value
-            entry = process_guardian._KINFO_PROC
-            return b"".join(
-                entry.pack(flags | 0x2000 * (pid == child.pid), state, pid, *rest)
-                for flags, state, pid, *rest in entry.iter_unpack(value)
-            )
+            table = bytearray(value)
+            for entry in range(0, len(table), 648):
+                if struct.unpack_from("i", table, entry + 40) == (child.pid,):
+                    table[entry + 33] |= 0x20
+            return bytes(table)
 
         monkeypatch.setattr(process_guardian, "_sysctl", refuse)
         try:
@@ -2117,6 +2118,13 @@ print((running, look()))
             child.wait()
 
         assert (live.conclusive, zombie.conclusive) == (exiting, True)
+
+    def test_a_table_without_this_process_is_no_answer(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr(process_guardian, "_sysctl", lambda *_name: b"")
+
+        assert process_guardian.darwin_marked_processes({"marker"}) is None
 
     @_DARWIN_ONLY
     def test_arguments_that_grew_before_the_read_leave_the_scan_unanswered(
@@ -2704,20 +2712,21 @@ def test_crash_guardian_kills_the_owner_group_before_browser_drain(
 
 
 @_POSIX_ONLY
-def test_crash_guardian_requires_a_quiet_interval_after_an_empty_scan(
+def test_crash_guardian_requires_a_quiet_interval_of_answered_scans(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    snapshots = iter([set(), {456}, set()])
+    answers = iter([{}, None, None, None, {900: 456}, {}])
     now = [0.0]
     killed: list[int] = []
 
-    def marked(_markers: set[str]) -> set[int]:
-        return next(snapshots, set())
+    def marked(_markers: set[str]) -> dict[int, int] | None:
+        return next(answers, {})
 
     def sleep(_seconds: float) -> None:
         now[0] += 0.5
 
-    monkeypatch.setattr(process_guardian, "_marked_groups", marked)
+    monkeypatch.setattr(process_guardian.sys, "platform", "darwin")
+    monkeypatch.setattr(process_guardian, "darwin_marked_processes", marked)
     monkeypatch.setattr(process_guardian.os, "getpgrp", lambda: 100)
     monkeypatch.setattr(
         process_guardian.os,
