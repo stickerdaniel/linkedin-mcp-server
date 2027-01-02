@@ -135,6 +135,9 @@ inbox that need a reply.
 
 **Prerequisites:** [Install uv](https://docs.astral.sh/uv/getting-started/installation/).
 
+> [!WARNING]
+> This server can use your existing LinkedIn login even for read-only lookups. LinkedIn prohibits unauthorized automation and can restrict accounts. Please read the [FAQ](#faq) first.
+
 ### Installation
 
 **Add to your MCP client's `mcpServers` configuration**
