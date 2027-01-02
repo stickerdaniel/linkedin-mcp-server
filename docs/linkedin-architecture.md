@@ -16,16 +16,16 @@ a page-owning collaborator.
 | Module | Canonical public owners | Source classification |
 | --- | --- | --- |
 | `__init__` | _(no public definitions)_ | `browser-free` |
-| `capture` | `CaptureMode`, `CapturePlan`, `OverlayRootNotFoundError`, `RATE_LIMIT_RETRY_DELAY`, `SectionCapture`, `capture_plan_for_url()` | `page-owning` |
+| `capture` | `CaptureMode`, `CapturePlan`, `OverlayRootNotFoundError`, `RATE_LIMIT_RETRY_DELAY`, `SectionCapture`, `capture_plan_for_url()`, `deep_scroll_budget()` | `page-owning` |
 | `company` | `CompanyReader` | `browser-free` |
 | `connection` | `ActionSignals`, `ConnectionState`, `detect_connection_state()` | `browser-free` |
 | `connection_actions` | `ACTION_SIGNALS_JS`, `CLICK_INCOMING_ACCEPT_JS`, `ConnectionActions`, `INVITATION_PENDING_JS`, `OPEN_MORE_BUTTON_JS`, `ReadMainProfile`, `SENT_INVITATIONS_URL` | `page-owning` |
 | `content` | `PageContentReader` | `page-owning` |
-| `contracts` | `ExtractedSection`, `FilterValidationError`, `RATE_LIMITED_SECTION_TEXT`, `SEND_INTERRUPTED_WARNING`, `before_the_reply_deadline()`, `invalid_note_reason()`, `list_incomplete_section_error()`, `message_action_result()`, `normalize_message_text()`, `rate_limited_section_error()`, `refuse_an_invalid_message()`, `refuse_an_invalid_reply()`, `reply_action_result()`, `unsettled_page_section_error()` | `browser-free` |
+| `contracts` | `ExtractedSection`, `FilterValidationError`, `RATE_LIMITED_SECTION_TEXT`, `SEND_INTERRUPTED_WARNING`, `before_the_reply_deadline()`, `invalid_note_reason()`, `list_incomplete_section_error()`, `message_action_result()`, `normalize_message_text()`, `rate_limited_section_error()`, `refuse_an_invalid_message()`, `refuse_an_invalid_reply()`, `reply_action_result()`, `unsettled_page_section_error()`, `validate_date_range()`, `validate_iso_date()` | `browser-free` |
 | `conversations` | `ConversationReader`, `THREAD_MENU_ITEMS_JS`, `THREAD_MENU_SURVEY_JS`, `THREAD_OPTIONS_JS`, `is_conversations_payload_response()`, `strip_select_conversation_prefix()`, `thread_categories()` | `page-owning` |
 | `extractor` | `LinkedInExtractor` | `page-owning` |
 | `feed` | `FEED_POST_BOUNDARIES_JS`, `FeedReader` | `page-owning` |
-| `feed_payload` | `POST_SLUG_URL_RE`, `append_permalink_references()`, `build_feed_references()`, `is_feed_payload_response()`, `is_permalink_payload_response()`, `permalink_paths_from_payload()` | `browser-free` |
+| `feed_payload` | `POST_SLUG_URL_RE`, `append_permalink_references()`, `build_feed_references()`, `canonical_post_id()`, `decode_post_urn_timestamp()`, `extract_post_urn_id()`, `filter_post_references()`, `is_feed_payload_response()`, `is_permalink_payload_response()`, `merge_post_id_aliases()`, `permalink_paths_from_payload()`, `post_id_aliases_from_payload()`, `post_published_at()`, `post_reference_stats()` | `browser-free` |
 | `fields` | `COMPANY_SECTIONS`, `PERSON_SECTIONS`, `parse_company_sections()`, `parse_person_sections()` | `browser-free` |
 | `identifiers` | `company_page_url()`, `job_id_from_path()`, `job_id_from_search_query()`, `job_view_url()`, `messaging_thread_url()`, `normalize_company_identifier()`, `normalize_job_id()`, `normalize_opaque_id()`, `normalize_person_identifier()`, `normalize_profile_urn()`, `normalize_thread_id()`, `person_profile_url()`, `reply_thread_id()` | `browser-free` |
 | `job_pages` | `APPLIED_LINE_JS`, `APPLY_READY_JS`, `APPLY_SIGNALS_JS`, `DISMISS_CLICK_RESERVE`, `EASY_APPLY_CLOSED_JS`, `EASY_APPLY_CONFIRMATION_JS`, `EASY_APPLY_DISCARD_SELECTOR`, `EASY_APPLY_FOLLOW_JS`, `EASY_APPLY_FOLLOW_SELECTOR`, `EASY_APPLY_MARK`, `EASY_APPLY_NEXT_SELECTOR`, `EASY_APPLY_OPEN_JS`, `EASY_APPLY_OPTION_TEXT_JS`, `EASY_APPLY_REDESIGNED_DIALOG`, `EASY_APPLY_STEP_JS`, `EASY_APPLY_SUBMIT_SELECTOR`, `EASY_APPLY_UPLOAD_ID`, `EASY_APPLY_UPLOAD_MARK`, `EasyApplyDraftLeftError`, `EasyApplyEdit`, `EasyApplyFormRead`, `EasyApplySubmitRead`, `JOB_IDS_JS`, `JobApplyRead`, `JobPageCapture`, `JobPageReader`, `MARK_EASY_APPLY_JS`, `ORGANIC_BEFORE_NOTICE_JS`, `PROMOTED_JOB_IDS_JS`, `SAVE_CONTROL_JS`, `SAVE_READY_JS`, `SEARCH_CARD_JS`, `SaveControlState`, `SearchCardOutcome`, `TRACKER_CARD_JS`, `TRACKER_MENU_ITEM_JS`, `TRACKER_PAGER_JS`, `TrackerCardAction`, `TrackerCardOutcome`, `TrackerListing`, `TrackerPageMove`, `easy_apply_control_selector()`, `easy_apply_label_selector()`, `easy_apply_option_selector()`, `normalise_easy_apply_text()`, `plan_easy_apply_answer()`, `plan_easy_apply_step()`, `refuse_unused_easy_apply_answers()` | `page-owning` |
@@ -35,17 +35,17 @@ a page-owning collaborator.
 | `message_sender` | `MessageSender` | `page-owning` |
 | `navigation` | `PageNavigator`, `WaitUntil` | `page-owning` |
 | `person` | `PersonReader` | `page-owning` |
-| `posts` | `PostSearch` | `page-owning` |
+| `posts` | `ACTIVITY_TYPE_SEGMENTS`, `PostSearch` | `page-owning` |
 | `profile_page` | `MessageTarget`, `MessageTargetResolution`, `ProfilePageReader`, `ReadMessageTarget` | `browser-free` |
 | `search_urls` | `CONTENT_DATE_POSTED_MAP`, `CONTENT_SORT_BY_MAP`, `CONTENT_TYPE_MAP`, `EXPERIENCE_LEVEL_MAP`, `JOB_DATE_POSTED_MAP`, `JOB_TYPE_MAP`, `NETWORK_TOKENS`, `SORT_BY_MAP`, `WORK_TYPE_MAP`, `build_company_search_url()`, `build_content_search_url()`, `build_job_search_url()`, `build_people_search_url()` | `browser-free` |
 | `session` | `NAV_DELAY`, `PageSession` | `page-owning` |
-| `text` | `CONVERSATION_ACTIONS_EN_US`, `ConversationActionTextTable`, `DETAIL_CAPTURE_EN_US`, `DetailCaptureTextTable`, `JOB_APPLY_EN_US`, `JOB_POSTING_EN_US`, `JOB_SAVE_EN_US`, `JOB_SEARCH_EN_US`, `JOB_TRACKER_EN_US`, `JobApplyTextTable`, `JobPostingTextTable`, `JobSaveTextTable`, `JobSearchTextTable`, `JobTrackerTextTable`, `SIDEBAR_CHROME_EN`, `SidebarChromeTable`, `filter_linkedin_noise_lines()`, `strip_conversation_chrome()`, `strip_linkedin_noise()`, `truncate_linkedin_noise()` | `browser-free` |
+| `text` | `CONVERSATION_ACTIONS_EN_US`, `ConversationActionTextTable`, `DETAIL_CAPTURE_EN_US`, `DetailCaptureTextTable`, `JOB_APPLY_EN_US`, `JOB_POSTING_EN_US`, `JOB_SAVE_EN_US`, `JOB_SEARCH_EN_US`, `JOB_TRACKER_EN_US`, `JobApplyTextTable`, `JobPostingTextTable`, `JobSaveTextTable`, `JobSearchTextTable`, `JobTrackerTextTable`, `SIDEBAR_CHROME_EN`, `SidebarChromeTable`, `detail_capture_text_for_language()`, `filter_linkedin_noise_lines()`, `strip_conversation_chrome()`, `strip_linkedin_noise()`, `truncate_linkedin_noise()` | `browser-free` |
 
 ## Internal import graph
 
 - `__init__` -> `extractor`, `fields`
 - `capture` -> `content`, `contracts`, `feed_payload`, `link_metadata`, `navigation`, `session`, `text`
-- `company` -> `capture`, `contracts`, `fields`, `identifiers`, `link_metadata`, `search_urls`, `session`
+- `company` -> `capture`, `contracts`, `feed_payload`, `fields`, `identifiers`, `link_metadata`, `search_urls`, `session`
 - `connection` -> _(none)_
 - `connection_actions` -> `connection`, `identifiers`, `navigation`, `session`
 - `content` -> `session`, `text`
@@ -63,7 +63,7 @@ a page-owning collaborator.
 - `message_sender` -> `contracts`, `identifiers`, `navigation`, `session`
 - `navigation` -> `session`
 - `person` -> `capture`, `contracts`, `fields`, `identifiers`, `link_metadata`, `navigation`, `profile_page`, `search_urls`, `session`, `text`
-- `posts` -> `capture`, `contracts`, `link_metadata`, `search_urls`, `session`
+- `posts` -> `capture`, `contracts`, `feed_payload`, `identifiers`, `search_urls`, `session`
 - `profile_page` -> `session`
 - `search_urls` -> `contracts`
 - `session` -> _(none)_
@@ -79,12 +79,14 @@ a page-owning collaborator.
 - `extract_feed`
 - `extract_page`
 - `get_company_employees`
+- `get_company_posts`
 - `get_conversation`
 - `get_easy_apply_form`
 - `get_inbox`
 - `get_job_apply_url`
 - `get_my_profile`
 - `get_page_text`
+- `get_person_posts`
 - `get_saved_jobs`
 - `get_sidebar_profiles`
 - `read_company`

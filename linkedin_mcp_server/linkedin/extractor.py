@@ -152,6 +152,26 @@ class LinkedInExtractor:
             company_name, requested, callbacks, max_scrolls
         )
 
+    async def get_company_posts(
+        self,
+        company_name: str,
+        *,
+        max_posts: int | None = None,
+        max_scrolls: int | None = None,
+        since_date: str | None = None,
+        until_date: str | None = None,
+        tool_timeout: float = DEFAULT_TOOL_TIMEOUT_SECONDS,
+    ) -> dict[str, Any]:
+        """Read posts from a company's feed."""
+        return await self._company.get_company_posts(
+            company_name,
+            max_posts=max_posts,
+            max_scrolls=max_scrolls,
+            since_date=since_date,
+            until_date=until_date,
+            tool_timeout=tool_timeout,
+        )
+
     async def get_company_employees(
         self,
         company_name: str,
@@ -263,6 +283,27 @@ class LinkedInExtractor:
         """Search for companies and extract the results page."""
         return await self._company.search_companies(keywords)
 
+    async def get_person_posts(
+        self,
+        username: str,
+        activity_type: str = "all",
+        max_posts: int | None = None,
+        max_scrolls: int | None = None,
+        since_date: str | None = None,
+        until_date: str | None = None,
+        tool_timeout: float = DEFAULT_TOOL_TIMEOUT_SECONDS,
+    ) -> dict[str, Any]:
+        """Read a person's recent activity tab."""
+        return await self._posts.get_person_posts(
+            username,
+            activity_type=activity_type,
+            max_posts=max_posts,
+            max_scrolls=max_scrolls,
+            since_date=since_date,
+            until_date=until_date,
+            tool_timeout=tool_timeout,
+        )
+
     async def search_posts(
         self,
         keywords: str,
@@ -270,6 +311,11 @@ class LinkedInExtractor:
         max_pages: int = 3,
         content_type: str | None = None,
         sort_by: str | None = None,
+        from_member: str | list[str] | None = None,
+        since_date: str | None = None,
+        until_date: str | None = None,
+        max_posts: int | None = None,
+        tool_timeout: float = DEFAULT_TOOL_TIMEOUT_SECONDS,
     ) -> dict[str, Any]:
         """Search LinkedIn posts and extract the results page."""
         return await self._posts.search_posts(
@@ -278,6 +324,11 @@ class LinkedInExtractor:
             max_pages=max_pages,
             content_type=content_type,
             sort_by=sort_by,
+            from_member=from_member,
+            since_date=since_date,
+            until_date=until_date,
+            max_posts=max_posts,
+            tool_timeout=tool_timeout,
         )
 
     async def get_inbox(self, limit: int = 20) -> dict[str, Any]:

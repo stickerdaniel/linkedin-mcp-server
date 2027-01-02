@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 import math
+import re
 from typing import Any
 from urllib.parse import unquote
 
@@ -291,13 +293,44 @@ class ExtractedSection:
     text: str
     references: list[Reference]
     error: dict[str, Any] | None = None
+    metadata: dict[str, Any] | None = None
 
 
 class FilterValidationError(ValueError):
-    """Invalid ``search_people`` filter input (network token / URN shape).
+    """Invalid LinkedIn filter input.
 
     Subclassing ``ValueError`` keeps backward-compatible behaviour for
     direct extractor callers (``pytest.raises(ValueError)`` matches), while
     letting the MCP tool wrapper catch this case precisely and surface the
     actionable message past ``mask_error_details``.
     """
+
+
+def validate_iso_date(value: str, field_name: str) -> str:
+    """Trim and validate a calendar date in YYYY-MM-DD format."""
+    date = value.strip()
+    if not date.isascii() or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
+        raise FilterValidationError(f"{field_name} must use YYYY-MM-DD, got {value!r}.")
+    try:
+        datetime.strptime(date, "%Y-%m-%d")
+    except ValueError as exc:
+        raise FilterValidationError(
+            f"{field_name} must be a valid calendar date in YYYY-MM-DD format, "
+            f"got {value!r}."
+        ) from exc
+    return date
+
+
+def validate_date_range(
+    since_date: str | None, until_date: str | None
+) -> tuple[str | None, str | None]:
+    """Validate the optional inclusive bounds of a date range."""
+    since = (
+        validate_iso_date(since_date, "since_date") if since_date is not None else None
+    )
+    until = (
+        validate_iso_date(until_date, "until_date") if until_date is not None else None
+    )
+    if since is not None and until is not None and since > until:
+        raise FilterValidationError("since_date must be on or before until_date.")
+    return since, until

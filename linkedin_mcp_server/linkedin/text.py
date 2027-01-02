@@ -17,6 +17,8 @@ class DetailCaptureTextTable:
     # The pager under a company /people/ listing (issue #1077). Tighter than
     # the detail pattern, so no other "Show more" control there is clicked.
     people_pager_pattern: re.Pattern[str]
+    # The values of `document.documentElement.lang` these labels hold for.
+    page_languages: tuple[str, ...] = ("en", "en-US")
 
     def readiness_expression(self) -> str:
         """Build the historical readiness predicate without changing its bytes."""
@@ -56,6 +58,17 @@ _DETAIL_CAPTURE_TEXT: dict[str, DetailCaptureTextTable] = {
 # capture owner receives this exact entry. Unsupported locales are deliberately
 # not inferred from language prefixes or detected from page text.
 DETAIL_CAPTURE_EN_US = _DETAIL_CAPTURE_TEXT["en-US"]
+
+
+def detail_capture_text_for_language(lang: str) -> DetailCaptureTextTable | None:
+    """Return the detail text table matching `document.documentElement.lang`."""
+    normalized = lang.strip().lower()
+    if not normalized:
+        return None
+    for table in _DETAIL_CAPTURE_TEXT.values():
+        if any(code.lower() == normalized for code in table.page_languages):
+            return table
+    return None
 
 
 @dataclass(frozen=True)

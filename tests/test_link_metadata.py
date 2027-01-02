@@ -505,6 +505,27 @@ class TestBuildReferences:
         assert len(uncapped) == 20
         assert uncapped[-1]["url"] == "/jobs/view/19/"
 
+    @pytest.mark.parametrize(
+        ("cap", "apply_cap", "count"),
+        [(0, True, 0), (2, True, 2), (18, True, 18), (2, False, 20)],
+    )
+    def test_reference_cap_override_is_local_to_the_call(self, cap, apply_cap, count):
+        raw: list[RawReference] = [
+            {
+                "href": f"https://www.linkedin.com/jobs/view/{idx}/",
+                "text": f"Job {idx}",
+            }
+            for idx in range(20)
+        ]
+        raw.insert(1, raw[0])
+
+        refs = build_references(raw, "search_results", apply_cap=apply_cap, cap=cap)
+
+        assert [ref["url"] for ref in refs] == [
+            f"/jobs/view/{i}/" for i in range(count)
+        ]
+        assert len(build_references(raw, "search_results")) == 15
+
     def test_caps_jobs_section_more_tightly(self):
         raw: list[RawReference] = [
             {

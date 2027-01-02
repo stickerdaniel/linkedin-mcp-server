@@ -24,10 +24,10 @@ A Model Context Protocol (MCP) server that connects AI assistants to LinkedIn. A
 - **Archive Jobs**: Move a job to the job tracker's archived tab
 - **Dismiss Jobs**: Dismiss a job from job search so later searches no longer show it
 - **People Search**: Search for people by keywords, location, connection degree, current company, and mutual connections
-- **Person Posts**: Get recent activity/posts from a person's profile
-- **Company Posts**: Get recent posts from a company's LinkedIn feed
+- **Person Posts**: Read a person's posts, comments, or reactions. Set date bounds and a post limit to control the read.
+- **Company Posts**: Read a company's LinkedIn feed with optional date bounds and post limits. Post links include publication dates when available.
 - **Home Feed**: Get recent posts from the authenticated user's LinkedIn home feed
-- **Post Search**: Search posts/content globally by keyword (the "Posts" tab) with optional recency and content-type filters, such as uploaded documents
+- **Post Search**: Search the LinkedIn Posts tab by keyword with optional recency, content type, author, and date bounds. Choose the latest or top matches.
 - **Compact References**: Return typed per-section links alongside readable text without shipping full-page markdown
 - **Session Status**: Diagnose saved-session files and the serving process's browser state without opening a browser or contacting LinkedIn
 

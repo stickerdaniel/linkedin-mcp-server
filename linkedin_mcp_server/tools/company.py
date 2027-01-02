@@ -6,6 +6,7 @@ with configurable section selection.
 """
 
 import logging
+import time
 from typing import Annotated, Any
 
 from fastmcp import Context, FastMCP
@@ -14,14 +15,13 @@ from pydantic import Field
 from linkedin_mcp_server.callbacks import MCPContextProgressCallback
 from linkedin_mcp_server.config.schema import DEFAULT_TOOL_TIMEOUT_SECONDS
 from linkedin_mcp_server.dependencies import get_ready_extractor, tool_errors
+from linkedin_mcp_server.error_handler import CodedToolError, ErrorCode
 from linkedin_mcp_server.linkedin import parse_company_sections
-from linkedin_mcp_server.linkedin.contracts import RATE_LIMITED_SECTION_TEXT
-from linkedin_mcp_server.linkedin.contracts import rate_limited_section_error
-from linkedin_mcp_server.linkedin.identifiers import (
-    company_page_url,
-    normalize_company_identifier,
+from linkedin_mcp_server.linkedin.contracts import (
+    FilterValidationError,
+    validate_date_range,
 )
-from linkedin_mcp_server.linkedin.link_metadata import Reference
+from linkedin_mcp_server.linkedin.identifiers import normalize_company_identifier
 
 logger = logging.getLogger(__name__)
 
@@ -109,26 +109,38 @@ def register_company_tools(
     async def get_company_posts(
         company_name: str,
         ctx: Context,
-        max_scrolls: Annotated[int, Field(ge=1, le=50)] | None = None,
+        max_scrolls: Annotated[int, Field(ge=1, le=200)] | None = None,
+        max_posts: Annotated[int, Field(ge=1, le=200)] | None = None,
+        since_date: str | None = None,
+        until_date: str | None = None,
     ) -> dict[str, Any]:
-        """
-        Get recent posts from a company's LinkedIn feed.
+        """Read posts from a company's LinkedIn feed.
 
         Args:
-            company_name: LinkedIn company name (e.g., "docker", "anthropic", "microsoft"). A full company URL is accepted too and is reduced to the slug.
-            ctx: FastMCP context for progress reporting
-            max_scrolls: Maximum scroll-to-bottom iterations to load more posts.
-                Default (None) uses 10. Increase to read further back in the feed.
+            company_name: LinkedIn company name (e.g., "docker", "anthropic",
+                "microsoft"). A full company URL is accepted too and is reduced
+                to the slug.
+            ctx: FastMCP context for progress reporting.
+            max_scrolls: Maximum scrolls to load more posts. Defaults to 10,
+                or 30 when since_date is set or max_posts exceeds 30.
+            max_posts: Stop scrolling once this many eligible post links are found.
+            since_date: Scroll back to this date (YYYY-MM-DD).
+            until_date: Exclude post links dated after this date (YYYY-MM-DD).
 
         Returns:
-            Dict with url, sections (name -> raw text), and optional references.
-            The LLM should parse the raw text to extract individual posts.
-            references["posts"] may carry kind "feed_post" permalinks read
-            from the page's payload responses (/feed/update/<urn>/ or
-            /posts/<slug>, both valid permalinks). They are not aligned to
-            post order and may include posts quoted or reshared on the page.
+            Raw post text and optional permalink references and scroll metadata.
+            Captured permalinks are not aligned to post order and may include
+            posts quoted or reshared on the page; links with known dates
+            include published_at. Date bounds can leave some out-of-range posts
+            in the raw text.
         """
-        company_name = normalize_company_identifier(company_name)
+        started = time.monotonic()
+        normalize_company_identifier(company_name)
+        try:
+            since, until = validate_date_range(since_date, until_date)
+        except FilterValidationError as e:
+            raise CodedToolError(str(e), ErrorCode.INVALID_ARGUMENT) from e
+
         extractor = await get_ready_extractor(ctx, tool_name="get_company_posts")
         logger.info("Reading company posts: %s", company_name)
 
@@ -136,33 +148,17 @@ def register_company_tools(
             progress=0, total=100, message="Reading company posts"
         )
 
-        url = company_page_url(company_name, "/posts/")
-        extracted = await extractor.extract_page(
-            url, section_name="posts", max_scrolls=max_scrolls
+        result = await extractor.get_company_posts(
+            company_name,
+            max_posts=max_posts,
+            max_scrolls=max_scrolls,
+            since_date=since,
+            until_date=until,
+            tool_timeout=max(0.0, tool_timeout - (time.monotonic() - started)),
         )
-
-        sections: dict[str, str] = {}
-        references: dict[str, list[Reference]] = {}
-        section_errors: dict[str, dict[str, Any]] = {}
-        if extracted.text and extracted.text != RATE_LIMITED_SECTION_TEXT:
-            sections["posts"] = extracted.text
-            if extracted.references:
-                references["posts"] = extracted.references
-        elif extracted.text == RATE_LIMITED_SECTION_TEXT:
-            section_errors["posts"] = rate_limited_section_error()
-        elif extracted.error:
-            section_errors["posts"] = extracted.error
 
         await ctx.report_progress(progress=100, total=100, message="Complete")
 
-        result: dict[str, Any] = {
-            "url": url,
-            "sections": sections,
-        }
-        if references:
-            result["references"] = references
-        if section_errors:
-            result["section_errors"] = section_errors
         return result
 
     @mcp.tool(
