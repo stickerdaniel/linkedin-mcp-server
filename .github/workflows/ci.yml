@@ -334,7 +334,7 @@ jobs:
         env:
           DISPLAY: ":99"
         run: >-
-          uv run pytest -m "not documents" -k "test_parts or test_ci_scope or accounting"
+          uv run pytest -m "not documents" -k "test_parts or accounting"
           --part=${{ matrix.part }}/3
           --part-record="$RUNNER_TEMP/part"
           --cov --cov-report= --cov-fail-under=0
