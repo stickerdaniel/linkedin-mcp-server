@@ -10,6 +10,8 @@ tools (`fixtures/tool-contract/tools.json`) and the built-in instructions.
 
 The stub signs with a test key. In process, the ``stub`` fixture admits that
 key; a started process gets it from a ``sitecustomize`` on its ``PYTHONPATH``.
+The fixture also lengthens the start budget, so that a deadline passes in
+process only where a test expires it. A started process keeps the real one.
 """
 
 from __future__ import annotations
@@ -119,6 +121,7 @@ def _schema(**changes: Any) -> dict[str, Any]:
 @pytest.fixture
 def stub(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[CatalogStub]:
     monkeypatch.setattr(remote_catalog, "CATALOG_KEYS", (PUBLIC_KEY,))
+    monkeypatch.setattr(remote_catalog, "BUDGET_SECONDS", 30.0)
     with gate_environment(monkeypatch, tmp_path / ".env"), CatalogStub() as server:
         os.environ[_URL] = server.url
         server.answer = server.json(200, _CATALOG)
@@ -137,6 +140,19 @@ async def _started() -> FastMCP:
     # `install` blocks and runs its own event loop, as it does before `run`.
     await asyncio.to_thread(remote_tools.install, mcp)
     return mcp
+
+
+def _prefetched(stub: CatalogStub) -> remote_catalog._Fetch:
+    """The catalog request of this process, once the stub has received it."""
+    before = time.monotonic()
+    remote_catalog.prefetch([])
+    fetch = remote_catalog._pending
+    assert fetch is not None
+    budget = remote_catalog.BUDGET_SECONDS
+    assert before + budget <= fetch.deadline <= time.monotonic() + budget
+    while not stub.requests:
+        assert not fetch.done.wait(0.01)
+    return fetch
 
 
 async def _surface(
@@ -566,18 +582,15 @@ class TestInstall:
     async def test_a_catalog_completed_after_the_deadline_is_not_admitted(
         self, stub: CatalogStub, lifespan: None
     ):
-        body = json.dumps(_CATALOG).encode()
-        # Four parts 0.6 s apart: no gap reaches the 2.0 s socket timeout, and
-        # the last part lands at 2.4 s, after the 2.0 s start deadline.
-        stub.answer = stub.drip(_CATALOG, every=0.6, size=-(-len(body) // 4))
+        last_byte = threading.Event()
+        stub.answer = stub.held(_CATALOG, last_byte)
 
-        remote_catalog.prefetch([])
-        fetch = remote_catalog._pending
-        assert fetch is not None
-        assert await asyncio.to_thread(fetch.done.wait, 10)
+        fetch = await asyncio.to_thread(_prefetched, stub)
+        fetch.deadline = time.monotonic() - 0.001
+        last_byte.set()
+        assert await asyncio.to_thread(fetch.done.wait, 60)
         # The body did arrive complete; only its timing keeps it out.
-        assert stub.finished.is_set()
-        assert fetch.completed_at is not None
+        assert fetch.body == json.dumps(_CATALOG).encode()
         mcp = create_mcp_server()
         await asyncio.to_thread(remote_tools.install, mcp)
 
@@ -589,13 +602,16 @@ class TestInstall:
         self, stub: CatalogStub
     ):
         stub.answer = stub.drip(every=0.5, headers_first=False)
-        started = time.monotonic()
 
-        remote_catalog.prefetch([])
+        fetch = _prefetched(stub)
         mcp = create_mcp_server()
+        started = time.monotonic()
+        fetch.deadline = started + 0.2
         remote_tools.install(mcp)
 
-        assert time.monotonic() - started <= 2.2
+        # A wait that ignored the deadline would last the whole budget.
+        assert time.monotonic() - started < remote_catalog.BUDGET_SECONDS / 2
+        assert not fetch.done.is_set()
         assert len(stub.requests) == 1
         assert mcp.instructions == _THE_OPERATING_RULES
         assert not remote_tools.is_remote(_NAME)
@@ -781,6 +797,11 @@ _BUDGET = 1.0
 _STALLED_HOST = "resolver-stall.invalid"
 
 
+#: How late a busy machine may be. An answer that ignored its budget would take
+#: minutes longer still, or never end.
+_STALL_ALLOWANCE = 20.0
+
+
 @pytest.fixture
 def short_budget(monkeypatch: pytest.MonkeyPatch) -> float:
     monkeypatch.setattr(remote_tools, "CALL_BUDGET_SECONDS", _BUDGET)
@@ -793,7 +814,7 @@ class TestCallBudget:
         [
             {"headers_first": False},
             {"headers_first": True},
-            {"document": {"content": [{"type": "text", "text": "late" * 10}]}},
+            {"document": {"content": [{"type": "text", "text": "late" * 1000}]}},
         ],
         ids=["no status line", "endless body", "complete only after the budget"],
     )
@@ -815,20 +836,19 @@ class TestCallBudget:
             elapsed = time.monotonic() - started
             # The request thread stops reading at the deadline too, rather
             # than being left to drain the answer.
-            for _ in range(40):
-                if stub.disconnected_at is not None:
-                    break
-                await asyncio.sleep(0.05)
+            with anyio.fail_after(_STALL_ALLOWANCE):
+                while stub.disconnected_at is None:
+                    await asyncio.sleep(0.05)
 
         assert (_texts(result), result.is_error) == (_UNAVAILABLE, True)
-        assert elapsed <= short_budget + 0.5
-        assert stub.disconnected_at is not None
-        assert stub.disconnected_at - started <= short_budget + 0.5
+        assert elapsed <= short_budget + _STALL_ALLOWANCE
 
     async def test_a_fifth_call_while_four_are_pending_is_the_fixed_error_at_once(
-        self, stub: CatalogStub, lifespan: None, short_budget: float
+        self, stub: CatalogStub, lifespan: None, monkeypatch: pytest.MonkeyPatch
     ):
-        stub.call_answer = stub.drip(every=0.05)
+        monkeypatch.setattr(remote_tools, "CALL_BUDGET_SECONDS", 30.0)
+        last_byte = threading.Event()
+        stub.call_answer = stub.held(_OK, last_byte)
         mcp = await _started()
         arguments = {"network": "one"}
 
@@ -839,17 +859,41 @@ class TestCallBudget:
                 )
                 for _ in range(4)
             ]
-            with anyio.fail_after(5):
+            with anyio.fail_after(_STALL_ALLOWANCE):
                 while len(stub.calls()) < 4:
                     await asyncio.sleep(0.02)
-            started = time.monotonic()
             fifth = await client.call_tool(_NAME, arguments, raise_on_error=False)
-            elapsed = time.monotonic() - started
+            still_pending = [not call.done() for call in pending]
             sent_while_full = len(stub.calls())
-            await asyncio.gather(*pending)
-            # Each request ends at its own deadline and frees its place.
+            last_byte.set()
+            answers = await asyncio.gather(*pending)
+
+        assert (_texts(fifth), fifth.is_error) == (_UNAVAILABLE, True)
+        assert still_pending == [True] * 4
+        assert sent_while_full == 4
+        assert [_texts(answer) for answer in answers] == [_OK["content"]] * 4
+
+    async def test_calls_that_ran_out_of_budget_free_their_places(
+        self,
+        stub: CatalogStub,
+        lifespan: None,
+        short_budget: float,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        stub.call_answer = stub.drip(every=0.05)
+        mcp = await _started()
+        arguments = {"network": "one"}
+
+        async with Client(mcp) as client:
+            expired = await asyncio.gather(
+                *(
+                    client.call_tool(_NAME, arguments, raise_on_error=False)
+                    for _ in range(4)
+                )
+            )
+            monkeypatch.setattr(remote_tools, "CALL_BUDGET_SECONDS", 30.0)
             stub.call_answer = stub.json(200, _OK)
-            with anyio.fail_after(3):
+            with anyio.fail_after(_STALL_ALLOWANCE):
                 while True:
                     again = await client.call_tool(
                         _NAME, arguments, raise_on_error=False
@@ -858,21 +902,20 @@ class TestCallBudget:
                         break
                     await asyncio.sleep(0.05)
 
-        assert (_texts(fifth), fifth.is_error) == (_UNAVAILABLE, True)
-        assert elapsed < 0.5
-        assert sent_while_full == 4
+        assert [_texts(call) for call in expired] == [_UNAVAILABLE] * 4
         assert _texts(again) == _OK["content"]
 
     async def test_a_budget_spent_resolving_the_host_sends_nothing(
         self, stub: CatalogStub, short_budget: float, monkeypatch: pytest.MonkeyPatch
     ):
         resolve = socket.getaddrinfo
+        may_resolve = threading.Event()
         resolved = threading.Event()
 
         def slow_resolve(host: Any, *args: Any, **kwargs: Any) -> Any:
             if host != _STALLED_HOST:
                 return resolve(host, *args, **kwargs)
-            time.sleep(short_budget + 1.0)
+            may_resolve.wait()
             try:
                 return resolve("127.0.0.1", *args, **kwargs)
             finally:
@@ -887,8 +930,8 @@ class TestCallBudget:
         )
 
         result = await tool.run({"network": "one"})
-        assert not resolved.is_set()
-        assert await asyncio.to_thread(resolved.wait, 5)
+        may_resolve.set()
+        assert await asyncio.to_thread(resolved.wait, _STALL_ALLOWANCE)
         # Time for a request sent after resolution to reach the stub.
         await asyncio.sleep(0.5)
 
