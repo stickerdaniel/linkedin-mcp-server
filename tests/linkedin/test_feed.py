@@ -308,6 +308,45 @@ class TestFeedScrollCeiling:
         assert len(result.references) == max_scrolls
         page.assert_clean()
 
+    @pytest.mark.parametrize("enclosing_deadline", [False, True], ids=["feed", "call"])
+    async def test_scroll_budget_returns_the_posts_already_loaded(
+        self, monkeypatch: pytest.MonkeyPatch, enclosing_deadline: bool
+    ):
+        recorder = TraceRecorder(
+            "feed-scroll-budget",
+            _COMMON_ALLOWED | {"response.body.start", "response.body.finish"},
+        )
+        clock = FakeClock(recorder)
+        started = clock.now
+        page = _page(recorder).script("evaluate:root_content", _root("Feed content"))
+        page.script("evaluate:feed_post_boundaries", {"posts": []})
+        page.script(
+            "mouse.wheel",
+            *[self._one_batch_per_wheel(page, index) for index in range(3)],
+        )
+        if not enclosing_deadline:
+            monkeypatch.setattr(FeedReader, "_FEED_SCROLL_BUDGET", 2.5)
+        reader = _reader(page)
+
+        async with boundaries(recorder, clock):
+            with (
+                anyio.CancelScope() as scope,
+                recorder.context("extract_feed", "feed"),
+            ):
+                if enclosing_deadline:
+                    scope.deadline = anyio.current_time() + 10.5
+                result = await reader.extract_feed(num_posts=self._NUM_POSTS)
+                if enclosing_deadline:
+                    assert scope.deadline - anyio.current_time() == pytest.approx(8.0)
+
+        assert not scope.cancel_called
+        assert clock.now - started == pytest.approx(2.5)
+        assert result.text == "Feed content"
+        assert [ref["url"] for ref in result.references] == [
+            f"/posts/ceiling-ugcPost-{index}-example" for index in range(3)
+        ]
+        page.assert_clean()
+
 
 class TestFeedScrollRecovery:
     """Response-read progress contracts inside the feed scroll loop."""
@@ -377,6 +416,152 @@ class TestFeedScrollRecovery:
             len([event for event in recorder.events if event["kind"] == "mouse.wheel"])
             == 1
         )
+        page.assert_clean()
+
+    async def test_slow_response_still_delivers_links_without_stalling_later_polls(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        recorder = TraceRecorder(
+            "feed-slow-body",
+            _COMMON_ALLOWED | {"response.body.start", "response.body.finish"},
+        )
+        clock = FakeClock(recorder)
+        release_slow = asyncio.Event()
+        slow = self._response(recorder, "slow-ugcPost-1-example", release=release_slow)
+        first = self._response(recorder, "first-ugcPost-2-example")
+        later = self._response(recorder, "later-ugcPost-3-example")
+        page = _page(recorder).script("evaluate:root_content", _root("Feed content"))
+        page.script("evaluate:feed_post_boundaries", {"posts": []})
+        wait_still_counts: list[int] = []
+        real_wait = asyncio.wait
+
+        async def recording_wait(fs, *args, **kwargs):
+            done, still = await real_wait(fs, *args, **kwargs)
+            wait_still_counts.append(len(still))
+            return done, still
+
+        def second_wheel() -> None:
+            release_slow.set()
+            page.emit("response", later)
+
+        page.script(
+            "mouse.wheel",
+            lambda: (page.emit("response", slow), page.emit("response", first)),
+            second_wheel,
+        )
+        monkeypatch.setattr(FeedReader, "_SLOW_READ_WAIT_CAP", 0.5)
+        monkeypatch.setattr(asyncio, "wait", recording_wait)
+        reader = _reader(page)
+
+        async with boundaries(recorder, clock):
+            with recorder.context("extract_feed", "feed"):
+                result = await reader.extract_feed(num_posts=3, max_scrolls=2)
+
+        # After 1s of FakeClock delay, `slow` exceeds the 0.5s wait cap so the
+        # first scroll poll never blocks on it; once `slow` finishes during
+        # scroll 2, its post link is still collected instead of dropped.
+        assert [ref["url"] for ref in result.references] == [
+            "/posts/first-ugcPost-2-example",
+            "/posts/slow-ugcPost-1-example",
+            "/posts/later-ugcPost-3-example",
+        ]
+        assert all(still == 0 for still in wait_still_counts)
+        page.assert_clean()
+
+    async def test_slow_response_finishing_after_scroll_loop_reaches_references(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        recorder = TraceRecorder(
+            "feed-slow-body-final-drain",
+            _COMMON_ALLOWED | {"response.body.start", "response.body.finish"},
+        )
+        clock = FakeClock(recorder)
+        release_slow = asyncio.Event()
+        slow = self._response(recorder, "slow-ugcPost-1-example", release=release_slow)
+        page = _page(recorder).script("evaluate:root_content", _root("Feed content"))
+        page.script("evaluate:feed_post_boundaries", {"posts": []})
+        page.script("mouse.wheel", lambda: page.emit("response", slow))
+        monkeypatch.setattr(FeedReader, "_SLOW_READ_WAIT_CAP", 0.5)
+        real_wait = asyncio.wait
+
+        async def release_on_final_drain(fs, *args, **kwargs):
+            # When the final pre-reference drain starts, let the slow read finish.
+            if kwargs.get("timeout") == 2.0:
+                release_slow.set()
+            return await real_wait(fs, *args, **kwargs)
+
+        monkeypatch.setattr(asyncio, "wait", release_on_final_drain)
+        reader = _reader(page)
+
+        async with boundaries(recorder, clock):
+            with recorder.context("extract_feed", "feed"):
+                result = await reader.extract_feed(num_posts=5, max_scrolls=1)
+
+        assert [ref["url"] for ref in result.references] == [
+            "/posts/slow-ugcPost-1-example"
+        ]
+        page.assert_clean()
+
+    async def test_pre_reference_drain_shares_grace_budget_with_teardown(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        recorder = TraceRecorder(
+            "feed-shared-drain-budget",
+            _COMMON_ALLOWED | {"response.body.start", "response.body.finish"},
+        )
+        clock = FakeClock(recorder)
+        never_finishes = asyncio.Event()
+        hung = self._response(
+            recorder, "hung-ugcPost-1-example", release=never_finishes
+        )
+        page = _page(recorder).script("evaluate:root_content", _root("Feed content"))
+        page.script("evaluate:feed_post_boundaries", {"posts": []})
+        page.script("mouse.wheel", lambda: page.emit("response", hung))
+        monkeypatch.setattr(FeedReader, "_SLOW_READ_WAIT_CAP", 0.5)
+        wait_timeouts: list[float | None] = []
+
+        async def timed_wait(fs, *, timeout=None):
+            tasks = list(fs)
+            wait_timeouts.append(timeout)
+            # Yield so already-cancelled tasks finish immediately; otherwise
+            # advance FakeClock by the bounded timeout to simulate a stuck read.
+            await asyncio.sleep(0)
+            done = {t for t in tasks if t.done()}
+            still = {t for t in tasks if not t.done()}
+            if still and timeout is not None:
+                clock.advance(timeout)
+            return done, still
+
+        monkeypatch.setattr(feed_module.asyncio, "wait", timed_wait)
+        reader = _reader(page)
+
+        async with boundaries(recorder, clock):
+            with (
+                anyio.CancelScope() as scope,
+                recorder.context("extract_feed", "feed"),
+            ):
+                # 10.5s total call deadline: 8s extract reserve leaves 2.5s for
+                # scrolling (ending at t=1002.5); simulate extraction consuming
+                # 5.0s so only 3.0s remain before call_deadline.
+                scope.deadline = anyio.current_time() + 10.5
+                orig_extract = reader._content._extract_root_content
+
+                async def slow_extract(*args, **kwargs):
+                    clock.advance(5.0)
+                    return await orig_extract(*args, **kwargs)
+
+                monkeypatch.setattr(
+                    reader._content, "_extract_root_content", slow_extract
+                )
+                result = await reader.extract_feed(num_posts=5, max_scrolls=1)
+
+        assert not scope.cancel_called
+        assert result.text == "Feed content"
+        # With 3.0s left before call_deadline, pre-reference drain caps at 1.5s,
+        # cancels the stuck read immediately under the 1.0s shield, and finally
+        # teardown performs no second 2.0s grace wait.
+        assert wait_timeouts == [pytest.approx(1.5), 1.0]
+        assert clock.now < scope.deadline
         page.assert_clean()
 
     async def test_an_unexpected_read_failure_warns_without_losing_valid_progress(
