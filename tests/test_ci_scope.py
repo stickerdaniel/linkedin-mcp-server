@@ -718,6 +718,10 @@ def test_automatic_ci_gates_linux_and_the_optional_matrices() -> None:
         < linux_run.index("--check-document-reads")
     )
     assert "--dist loadgroup" in linux_run
+    assert linux["strategy"]["fail-fast"] is False
+    parts = linux["strategy"]["matrix"]["part"]
+    assert parts == list(range(1, len(parts) + 1))
+    assert "--part=${{ matrix.part }}/${{ strategy.job-total }}" in linux_run
     assert "test_retained_leader_pidfd_signals_its_group_after_reaping" in linux_run
     assert "--with-deps" in linux_run
     assert "--no-shell" in linux_run
@@ -773,10 +777,14 @@ def test_automatic_ci_gates_linux_and_the_optional_matrices() -> None:
     assert gate["env"]["LINUX_RESULT"] == "${{ needs.linux.result }}"
     assert gate["env"]["DOCUMENTS_RESULT"] == "${{ needs.documents.result }}"
     assert gate["env"]["LINUX_SCOPE"] == "${{ needs.changes.outputs.linux }}"
+    after_gate = aggregate["steps"][aggregate["steps"].index(gate) + 1 :]
+    assert {step["if"] for step in after_gate} == {"needs.linux.result != 'skipped'"}
+    after_run = _runs({"steps": after_gate})
+    assert after_run.index("ci_parts.py parts") < after_run.index("coverage report")
     assert _cache_keys(linux) == [_BROWSER_CACHE_KEY]
     assert _cache_keys(platform) == [_BROWSER_CACHE_KEY]
     for job, artifact in (
-        (linux, "differential-evidence-ubuntu-latest"),
+        (linux, "differential-evidence-ubuntu-latest-${{ matrix.part }}"),
         (platform, "differential-evidence-${{ matrix.os }}"),
     ):
         uploads = [
