@@ -114,6 +114,7 @@ inbox that need a reply.
 | `save_job` | Save a job posting to your saved jobs. Leaves an already saved job alone. |
 | `unsave_job` | Remove a job from your saved jobs, closed postings included. |
 | `archive_job` | Move a job to the job tracker's archived tab. |
+| `set_job_stage` | Move a job to another job tracker stage, such as applied or interview. |
 | `dismiss_job` | Dismiss a job from job search so later searches no longer show it. Irreversible. |
 | `search_people` | Find people by keyword, location, degree, company, and mutual connections. |
 | `get_job_details` | Read a job posting's description, requirements, and company details. |

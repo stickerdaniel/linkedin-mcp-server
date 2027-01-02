@@ -322,7 +322,10 @@ SAVED_JOBS_URL = "https://www.linkedin.com/jobs-tracker/"
 SAVED_JOBS_PATHS = frozenset({"/my-items/saved-jobs", "/jobs-tracker"})
 # The tracker tabs, as LinkedIn spells them in `?stage=`. A page without the
 # parameter shows saved jobs.
-JobsTrackerStage = Literal["saved", "in_progress", "applied", "archived"]
+JobsTrackerStage = Literal["saved", "in_progress", "applied", "interview", "archived"]
+# The stages a tracker card can be in besides the archived one, which a card
+# enters by its Archive item and not by Change stage.
+ActiveTrackerStage = Literal["saved", "in_progress", "applied", "interview"]
 
 
 def tracker_stage_url(stage: JobsTrackerStage) -> str:

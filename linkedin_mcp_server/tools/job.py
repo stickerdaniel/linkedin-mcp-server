@@ -6,7 +6,7 @@ Uses innerText extraction for resilient job data capture.
 
 import logging
 import time
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 
 from fastmcp import Context, FastMCP
 from pydantic import Field
@@ -15,6 +15,7 @@ from linkedin_mcp_server.config.schema import DEFAULT_TOOL_TIMEOUT_SECONDS
 from linkedin_mcp_server.dependencies import get_ready_extractor, tool_errors
 from linkedin_mcp_server.linkedin.identifiers import normalize_job_id
 from linkedin_mcp_server.linkedin.job_policy import (
+    ActiveTrackerStage,
     JobsTrackerStage,
     normalize_dismiss_ids,
 )
@@ -388,9 +389,9 @@ def register_job_tools(
         Args:
             ctx: FastMCP context for progress reporting
             max_pages: Maximum number of tracker pages to load (1-10, default 3)
-            stage: Tracker tab: saved (default), in_progress, applied or
-                archived. applied lists Easy Apply submissions and external
-                applications the user confirmed to LinkedIn.
+            stage: Tracker tab: saved (default), in_progress, applied,
+                interview or archived. applied lists Easy Apply submissions and
+                external applications the user confirmed to LinkedIn.
 
         Returns:
             Dict with url, sections (name -> raw text), job_ids (list of
@@ -512,7 +513,7 @@ def register_job_tools(
     async def archive_job(
         job_id: str,
         ctx: Context,
-        stage: Literal["saved", "in_progress", "applied"] = "applied",
+        stage: ActiveTrackerStage = "applied",
     ) -> dict[str, Any]:
         """
         Move a job to the archived tab of LinkedIn's job tracker.
@@ -524,8 +525,8 @@ def register_job_tools(
         Args:
             job_id: LinkedIn job ID (e.g., "4252026496", "3856789012")
             ctx: FastMCP context for progress reporting
-            stage: Tracker tab the job is in now: applied (default), saved or
-                in_progress.
+            stage: Tracker tab the job is in now: applied (default), saved,
+                in_progress or interview.
 
         Returns:
             Dict with url, job_id, stage, archived (true) and already_archived,
@@ -538,6 +539,56 @@ def register_job_tools(
         await ctx.report_progress(progress=0, total=100, message="Opening job tracker")
 
         result = await extractor.archive_job(job_id, stage=stage)
+
+        await ctx.report_progress(progress=100, total=100, message="Complete")
+
+        return result
+
+    @mcp.tool(
+        timeout=tool_timeout,
+        title="Set Job Stage",
+        annotations={
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": True,
+        },
+        tags={"job"},
+    )
+    @tool_errors
+    async def set_job_stage(
+        job_id: str,
+        stage: ActiveTrackerStage,
+        ctx: Context,
+        from_stage: JobsTrackerStage = "saved",
+    ) -> dict[str, Any]:
+        """
+        Move a job to another stage of LinkedIn's job tracker.
+
+        Records where an application stands, such as applied after applying on
+        an employer's site. Sends no application. The tracker must already list
+        the job: save_job adds an open posting. Use archive_job for an
+        application that ended.
+
+        Args:
+            job_id: LinkedIn job ID (e.g., "4252026496", "3856789012")
+            stage: Stage to move the job to: in_progress, applied, interview or
+                saved.
+            ctx: FastMCP context for progress reporting
+            from_stage: Tracker tab the job is in now: saved (default),
+                in_progress, applied, interview or archived.
+
+        Returns:
+            Dict with url, job_id, stage and already_in_stage, which is true
+            when the job was already in that stage.
+        """
+        job_id = normalize_job_id(job_id)
+        extractor = await get_ready_extractor(ctx, tool_name="set_job_stage")
+        logger.info("Moving job %s from %s to %s", job_id, from_stage, stage)
+
+        await ctx.report_progress(progress=0, total=100, message="Opening job tracker")
+
+        result = await extractor.set_job_stage(job_id, stage, from_stage=from_stage)
 
         await ctx.report_progress(progress=100, total=100, message="Complete")
 

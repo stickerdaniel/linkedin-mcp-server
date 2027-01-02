@@ -1,0 +1,294 @@
+{
+  "call": {
+    "arguments": {
+      "job_id": "123",
+      "stage": "applied"
+    },
+    "method": "set_job_stage"
+  },
+  "events": [
+    {
+      "call": "set_job_stage",
+      "callback_id": "callback-1",
+      "event": "framenavigated",
+      "kind": "listener.add"
+    },
+    {
+      "call": "set_job_stage",
+      "extra": {
+        "target_url": "https://www.linkedin.com/jobs-tracker/?stage=saved",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-before-goto"
+    },
+    {
+      "call": "set_job_stage",
+      "kind": "navigate",
+      "landed_url": "https://www.linkedin.com/jobs-tracker/?stage=saved",
+      "requested_url": "https://www.linkedin.com/jobs-tracker/?stage=saved",
+      "timeout_ms": 30000,
+      "wait_until": "domcontentloaded"
+    },
+    {
+      "call": "set_job_stage",
+      "description": "goto https://www.linkedin.com/jobs-tracker/?stage=saved",
+      "kind": "boundary.stabilize",
+      "result": null
+    },
+    {
+      "call": "set_job_stage",
+      "extra": {
+        "target_url": "https://www.linkedin.com/jobs-tracker/?stage=saved",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-after-goto"
+    },
+    {
+      "call": "set_job_stage",
+      "kind": "boundary.auth_quick",
+      "result": null
+    },
+    {
+      "call": "set_job_stage",
+      "callback_id": "callback-1",
+      "event": "framenavigated",
+      "kind": "listener.remove"
+    },
+    {
+      "call": "set_job_stage",
+      "kind": "boundary.rate_limit"
+    },
+    {
+      "call": "set_job_stage",
+      "dismissed": false,
+      "kind": "boundary.modal"
+    },
+    {
+      "call": "set_job_stage",
+      "kind": "wait_for_selector",
+      "operation": "job_tracker_cards",
+      "selector": "main :is(a[href*=\"/jobs/view/\"], [componentkey^=\"job-card-component-ref-\"])",
+      "state": "attached",
+      "timeout_ms": 10000
+    },
+    {
+      "arg": {
+        "jobId": "123",
+        "languages": [
+          "en",
+          "en-US"
+        ],
+        "mark": "data-mcp-tracker-menu",
+        "selector": "a[href*=\"/jobs/view/\"], [componentkey^=\"job-card-component-ref-\"]"
+      },
+      "call": "set_job_stage",
+      "kind": "evaluate",
+      "operation": "job_tracker_card",
+      "program_digest": "1a4dacc57ab6"
+    },
+    {
+      "call": "set_job_stage",
+      "kind": "locator.create",
+      "locator": "tracker_card_menu",
+      "parent": null,
+      "selector": "main button[data-mcp-tracker-menu]"
+    },
+    {
+      "call": "set_job_stage",
+      "kind": "locator.click",
+      "locator": "tracker_card_menu",
+      "timeout_ms": 5000
+    },
+    {
+      "arg": {
+        "label": "Change stage",
+        "mark": "data-mcp-tracker-item"
+      },
+      "call": "set_job_stage",
+      "kind": "evaluate",
+      "operation": "job_tracker_menu_item",
+      "program_digest": "5eaca1369d99"
+    },
+    {
+      "call": "set_job_stage",
+      "kind": "locator.create",
+      "locator": "tracker_menu_item",
+      "parent": null,
+      "selector": "[data-mcp-tracker-item]"
+    },
+    {
+      "call": "set_job_stage",
+      "kind": "locator.click",
+      "locator": "tracker_menu_item",
+      "timeout_ms": 5000
+    },
+    {
+      "arg": {
+        "stage": "Applied",
+        "stageMark": "data-mcp-tracker-stage",
+        "update": "Update",
+        "updateMark": "data-mcp-tracker-update"
+      },
+      "call": "set_job_stage",
+      "kind": "evaluate",
+      "operation": "job_tracker_stage_dialog",
+      "program_digest": "37a53c443bf1"
+    },
+    {
+      "call": "set_job_stage",
+      "kind": "locator.create",
+      "locator": "tracker_stage_choice",
+      "parent": null,
+      "selector": "[data-mcp-tracker-stage]"
+    },
+    {
+      "call": "set_job_stage",
+      "kind": "locator.click",
+      "locator": "tracker_stage_choice",
+      "timeout_ms": 5000
+    },
+    {
+      "arg": {
+        "stage": "Applied",
+        "stageMark": "data-mcp-tracker-stage",
+        "update": "Update",
+        "updateMark": "data-mcp-tracker-update"
+      },
+      "call": "set_job_stage",
+      "kind": "evaluate",
+      "operation": "job_tracker_stage_dialog",
+      "program_digest": "37a53c443bf1"
+    },
+    {
+      "call": "set_job_stage",
+      "kind": "locator.create",
+      "locator": "tracker_stage_update",
+      "parent": null,
+      "selector": "[data-mcp-tracker-update]"
+    },
+    {
+      "call": "set_job_stage",
+      "kind": "locator.click",
+      "locator": "tracker_stage_update",
+      "timeout_ms": 5000
+    },
+    {
+      "call": "set_job_stage",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.25
+    },
+    {
+      "arg": {
+        "jobId": "123",
+        "languages": [
+          "en",
+          "en-US"
+        ],
+        "mark": "data-mcp-tracker-menu",
+        "selector": "a[href*=\"/jobs/view/\"], [componentkey^=\"job-card-component-ref-\"]"
+      },
+      "call": "set_job_stage",
+      "kind": "evaluate",
+      "operation": "job_tracker_card",
+      "program_digest": "1a4dacc57ab6"
+    },
+    {
+      "call": "set_job_stage",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 2.0
+    },
+    {
+      "call": "set_job_stage",
+      "callback_id": "callback-2",
+      "event": "framenavigated",
+      "kind": "listener.add"
+    },
+    {
+      "call": "set_job_stage",
+      "extra": {
+        "target_url": "https://www.linkedin.com/jobs-tracker/?stage=applied",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-before-goto"
+    },
+    {
+      "call": "set_job_stage",
+      "kind": "navigate",
+      "landed_url": "https://www.linkedin.com/jobs-tracker/?stage=applied",
+      "requested_url": "https://www.linkedin.com/jobs-tracker/?stage=applied",
+      "timeout_ms": 30000,
+      "wait_until": "domcontentloaded"
+    },
+    {
+      "call": "set_job_stage",
+      "description": "goto https://www.linkedin.com/jobs-tracker/?stage=applied",
+      "kind": "boundary.stabilize",
+      "result": null
+    },
+    {
+      "call": "set_job_stage",
+      "extra": {
+        "target_url": "https://www.linkedin.com/jobs-tracker/?stage=applied",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-after-goto"
+    },
+    {
+      "call": "set_job_stage",
+      "kind": "boundary.auth_quick",
+      "result": null
+    },
+    {
+      "call": "set_job_stage",
+      "callback_id": "callback-2",
+      "event": "framenavigated",
+      "kind": "listener.remove"
+    },
+    {
+      "call": "set_job_stage",
+      "kind": "boundary.rate_limit"
+    },
+    {
+      "call": "set_job_stage",
+      "dismissed": false,
+      "kind": "boundary.modal"
+    },
+    {
+      "call": "set_job_stage",
+      "kind": "wait_for_selector",
+      "operation": "job_tracker_cards",
+      "selector": "main :is(a[href*=\"/jobs/view/\"], [componentkey^=\"job-card-component-ref-\"])",
+      "state": "attached",
+      "timeout_ms": 10000
+    },
+    {
+      "arg": {
+        "jobId": "123",
+        "languages": [
+          "en",
+          "en-US"
+        ],
+        "mark": "data-mcp-tracker-menu",
+        "selector": "a[href*=\"/jobs/view/\"], [componentkey^=\"job-card-component-ref-\"]"
+      },
+      "call": "set_job_stage",
+      "kind": "evaluate",
+      "operation": "job_tracker_card",
+      "program_digest": "1a4dacc57ab6"
+    }
+  ],
+  "result": {
+    "already_in_stage": false,
+    "job_id": "123",
+    "stage": "applied",
+    "url": "https://www.linkedin.com/jobs-tracker/?stage=applied"
+  },
+  "scenario": "set_job_stage__moved",
+  "schema_version": 1
+}

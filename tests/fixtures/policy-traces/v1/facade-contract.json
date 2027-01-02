@@ -120,6 +120,10 @@
         "coroutine": true,
         "signature": "(self, linkedin_username: 'str', message: 'str', *, confirm_send: 'bool', profile_urn: 'str | None' = None) -> 'dict[str, Any]'"
       },
+      "set_job_stage": {
+        "coroutine": true,
+        "signature": "(self, job_id: 'str', stage: 'ActiveTrackerStage', from_stage: 'JobsTrackerStage' = 'saved') -> 'dict[str, Any]'"
+      },
       "submit_easy_apply": {
         "coroutine": true,
         "signature": "(self, job_id: 'str', answers: 'Mapping[str, EasyApplyAnswer] | None' = None, follow_company: 'bool' = False, confirm_submit: 'bool' = False) -> 'dict[str, Any]'"
@@ -155,6 +159,7 @@
       "search_people",
       "search_posts",
       "send_message",
+      "set_job_stage",
       "submit_easy_apply",
       "unsave_job"
     ],
@@ -188,11 +193,12 @@
             },
             "stage": {
               "default": "applied",
-              "description": "Tracker tab the job is in now: applied (default), saved or\nin_progress.",
+              "description": "Tracker tab the job is in now: applied (default), saved,\nin_progress or interview.",
               "enum": [
                 "saved",
                 "in_progress",
-                "applied"
+                "applied",
+                "interview"
               ],
               "type": "string"
             }
@@ -638,11 +644,12 @@
             },
             "stage": {
               "default": "saved",
-              "description": "Tracker tab: saved (default), in_progress, applied or\narchived. applied lists Easy Apply submissions and external\napplications the user confirmed to LinkedIn.",
+              "description": "Tracker tab: saved (default), in_progress, applied,\ninterview or archived. applied lists Easy Apply submissions and\nexternal applications the user confirmed to LinkedIn.",
               "enum": [
                 "saved",
                 "in_progress",
                 "applied",
+                "interview",
                 "archived"
               ],
               "type": "string"
@@ -1067,6 +1074,48 @@
             "linkedin_username",
             "message",
             "confirm_send"
+          ],
+          "type": "object"
+        },
+        "output": {
+          "additionalProperties": true,
+          "type": "object"
+        }
+      },
+      "set_job_stage": {
+        "input": {
+          "additionalProperties": false,
+          "properties": {
+            "from_stage": {
+              "default": "saved",
+              "description": "Tracker tab the job is in now: saved (default),\nin_progress, applied, interview or archived.",
+              "enum": [
+                "saved",
+                "in_progress",
+                "applied",
+                "interview",
+                "archived"
+              ],
+              "type": "string"
+            },
+            "job_id": {
+              "description": "LinkedIn job ID (e.g., \"4252026496\", \"3856789012\")",
+              "type": "string"
+            },
+            "stage": {
+              "description": "Stage to move the job to: in_progress, applied, interview or\nsaved.",
+              "enum": [
+                "saved",
+                "in_progress",
+                "applied",
+                "interview"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "job_id",
+            "stage"
           ],
           "type": "object"
         },

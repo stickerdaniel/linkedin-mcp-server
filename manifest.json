@@ -117,6 +117,10 @@
       "description": "Move a job to the job tracker's archived tab"
     },
     {
+      "name": "set_job_stage",
+      "description": "Move a job to another job tracker stage, such as applied or interview"
+    },
+    {
       "name": "dismiss_job",
       "description": "Dismiss a job from job search so later searches no longer show it"
     },

@@ -4668,7 +4668,11 @@ class TestTrackerActions:
             result = await reader.unsave_job("/jobs/view/4400000101/")
 
         acting.assert_awaited_once_with(
-            "saved", "4400000101", JOB_TRACKER_EN_US.unsave_item, JOB_TRACKER_EN_US
+            "saved",
+            "4400000101",
+            JOB_TRACKER_EN_US.unsave_item,
+            JOB_TRACKER_EN_US,
+            into=None,
         )
         reading.assert_awaited_once_with(
             "saved", "4400000101", JOB_TRACKER_EN_US, max_pages=1
@@ -4771,7 +4775,11 @@ class TestTrackerActions:
             result = await reader.archive_job("123")
 
         acting.assert_awaited_once_with(
-            "applied", "123", JOB_TRACKER_EN_US.archive_item, JOB_TRACKER_EN_US
+            "applied",
+            "123",
+            JOB_TRACKER_EN_US.archive_item,
+            JOB_TRACKER_EN_US,
+            into=None,
         )
         reading.assert_awaited_once_with(
             "applied", "123", JOB_TRACKER_EN_US, max_pages=1
@@ -4806,6 +4814,75 @@ class TestTrackerActions:
         with act as acting, read, sleep:
             with pytest.raises(ValueError):
                 await reader.archive_job("123", stage="archived")
+
+        acting.assert_not_awaited()
+
+    async def test_set_stage_moves_the_job_and_finds_it_in_its_new_tab(self, mock_page):
+        reader = _reader(mock_page)
+        act, read, sleep = self._stub(reader, "removed", TrackerListing(True, 10))
+        with act as acting, read as reading, sleep:
+            result = await reader.set_job_stage("/jobs/view/123/", "applied")
+
+        acting.assert_awaited_once_with(
+            "saved", "123", "Change stage", JOB_TRACKER_EN_US, into="applied"
+        )
+        reading.assert_awaited_once_with("applied", "123", JOB_TRACKER_EN_US)
+        assert result == {
+            "url": "https://www.linkedin.com/jobs-tracker/?stage=applied",
+            "job_id": "123",
+            "stage": "applied",
+            "already_in_stage": False,
+        }
+
+    async def test_a_job_already_in_the_stage_is_found_there(self, mock_page):
+        reader = _reader(mock_page)
+        act, read, sleep = self._stub(reader, "absent", TrackerListing(True, 1))
+        with act, read, sleep:
+            result = await reader.set_job_stage("123", "interview", "applied")
+
+        assert result["already_in_stage"] is True
+
+    async def test_a_moved_job_its_new_tab_lacks_is_unconfirmed(self, mock_page):
+        reader = _reader(mock_page)
+        act, read, sleep = self._stub(reader, "removed", TrackerListing(False, 4))
+        with act, read, sleep:
+            with pytest.raises(LinkedInOperationError, match="not be confirmed"):
+                await reader.set_job_stage("123", "applied")
+
+    async def test_a_new_tab_that_rendered_nothing_is_read_once_more(self, mock_page):
+        reader = _reader(mock_page)
+        unloaded = TrackerListing(False, 0, loaded=False, ended=False)
+        act, read, sleep = self._stub(
+            reader, "removed", unloaded, TrackerListing(True, 1)
+        )
+        with act as acting, read, sleep:
+            result = await reader.set_job_stage("123", "applied")
+
+        acting.assert_awaited_once()
+        assert result["already_in_stage"] is False
+
+    async def test_a_job_in_neither_stage_names_the_argument_to_change(self, mock_page):
+        reader = _reader(mock_page)
+        act, read, sleep = self._stub(reader, "absent", TrackerListing(False, 4))
+        with act, read, sleep:
+            with pytest.raises(InvalidReferenceError, match="as from_stage"):
+                await reader.set_job_stage("123", "applied")
+
+    async def test_a_stage_the_dialog_did_not_take_changed_nothing(self, mock_page):
+        reader = _reader(mock_page)
+        act, read, sleep = self._stub(reader, "no_stage")
+        with act, read as reading, sleep:
+            with pytest.raises(LinkedInOperationError, match="Nothing was changed"):
+                await reader.set_job_stage("123", "applied")
+
+        reading.assert_not_awaited()
+
+    async def test_a_move_to_the_stage_it_starts_from_is_refused(self, mock_page):
+        reader = _reader(mock_page)
+        act, read, sleep = self._stub(reader, "removed")
+        with act as acting, read, sleep:
+            with pytest.raises(InvalidReferenceError, match="from_stage"):
+                await reader.set_job_stage("123", "saved")
 
         acting.assert_not_awaited()
 
