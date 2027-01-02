@@ -2,24 +2,23 @@
 
 from __future__ import annotations
 
+import ctypes
 import os
 from pathlib import Path
 import signal
-import subprocess
+import struct
 import sys
 import time
 
 _BROWSER_PROCESS_MARKER = "LINKEDIN_MCP_BROWSER_PROCESS_MARKER"
 _POLL_SECONDS = 0.01
 _QUIET_SECONDS = 1.0
-#: How long one ``ps`` may take outside Linux. It prints every process's
-#: environment, which is slow on a Mac even without load; see the process scan
-#: entries in docs/daemon-measurements.md. A scan cut off by this bound proves
-#: nothing and is asked again, so a bound that a loaded host's ``ps`` keeps
-#: exceeding holds the profile and leaves the browser running for as long as
-#: the load lasts. The drain has no deadline of its own, so the bound only has
-#: to stop a ``ps`` that never returns.
-_SNAPSHOT_SECONDS = 5.0
+#: ``struct kinfo_proc`` from ``<sys/sysctl.h>``, the same on arm64 and x86_64:
+#: ``p_flag``, ``p_stat``, ``p_pid``, ``cr_uid``, ``e_ppid`` and ``e_pgid`` of its
+#: 648 bytes.
+_KINFO_PROC = struct.Struct("=32xIb3xi376xI136x2i80x")
+_P_WEXIT = 0x2000
+_SZOMB = 5
 
 
 def _linux_groups(markers: set[str]) -> set[int] | None:
@@ -50,42 +49,84 @@ def _linux_groups(markers: set[str]) -> set[int] | None:
     return groups
 
 
-def _ps_groups(markers: set[str]) -> set[int] | None:
-    ps = next(
-        (
-            candidate
-            for candidate in ("/bin/ps", "/usr/bin/ps")
-            if Path(candidate).is_file()
-        ),
-        None,
-    )
-    if ps is None:
-        return None
-    try:
-        snapshot = subprocess.run(
-            [ps, "eww", "-A", "-o", "pid=", "-o", "pgid=", "-o", "command="],
-            check=True,
-            capture_output=True,
-            timeout=_SNAPSHOT_SECONDS,
-        ).stdout
-    except (OSError, subprocess.SubprocessError):
-        return None
+def _sysctl(*name: int) -> bytes:
+    """Read one Darwin kernel value, or raise ``OSError``."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    mib = (ctypes.c_int * len(name))(*name)
+    size = ctypes.c_size_t()
+    if libc.sysctl(mib, len(name), None, ctypes.byref(size), None, 0) == 0:
+        # The kernel cuts a value that outgrew the buffer without an error, so a
+        # buffer filled to its spare byte holds an incomplete answer.
+        value = ctypes.create_string_buffer(size.value + 1)
+        size.value = len(value)
+        if libc.sysctl(mib, len(name), value, ctypes.byref(size), None, 0) == 0:
+            if size.value < len(value):
+                return value.raw[: size.value]
+    raise OSError(ctypes.get_errno(), "sysctl failed")
 
-    needles = {
-        f"{_BROWSER_PROCESS_MARKER}={marker}".encode() + b" " for marker in markers
+
+def darwin_process_rows(
+    uid: int | None = None,
+) -> dict[int, tuple[int, int, str | None, str | None]]:
+    """Read parent, group and exit state per process, or raise ``OSError``.
+
+    The kernel answers directly because a sandboxed process may not run the
+    setuid ``ps``. The state is ``Z`` for a zombie and ``E`` for a process that
+    is exiting.
+    """
+    rows = {
+        pid: (
+            parent,
+            group,
+            None,
+            "Z" if state == _SZOMB else "E" if flags & _P_WEXIT else None,
+        )
+        # CTL_KERN, KERN_PROC, KERN_PROC_ALL. Some sandboxes refuse KERN_PROC_UID.
+        for flags, state, pid, owner, parent, group in _KINFO_PROC.iter_unpack(
+            _sysctl(1, 14, 0, 0)
+        )
+        if uid is None or owner == uid
     }
-    groups: set[int] = set()
-    for line in snapshot.splitlines():
-        fields = line.lstrip().split(maxsplit=2)
-        if len(fields) != 3 or all(
-            needle not in fields[2] + b" " for needle in needles
-        ):
-            continue
-        try:
-            groups.add(int(fields[1]))
-        except ValueError:
-            continue
-    return groups
+    if os.getpid() not in rows or rows[os.getpid()][1] != os.getpgrp():
+        raise OSError("The process table does not describe this process")
+    return rows
+
+
+def darwin_marked_processes(markers: set[str]) -> dict[int, int] | None:
+    """Map every process carrying one of *markers* to its group.
+
+    None when the table or a live process of this user could not be read, since
+    that process may be the browser. The environment of an exiting process is
+    gone before the process is, and some hang like that for hours after their
+    program stopped. So a failed read counts only if a second table still lists
+    the process and does not show it exiting.
+
+    The kernel omits the environment of a program signed with ``restrict``, such
+    as Google Chrome, without an error. Such a browser is never found here.
+    """
+    needles = [f"\0{_BROWSER_PROCESS_MARKER}={item}\0".encode() for item in markers]
+    marked: dict[int, int] = {}
+    unread: set[int] = set()
+    try:
+        for pid, (_, group, _, state) in darwin_process_rows(os.geteuid()).items():
+            # Root owns pid 0, the kernel itself, which has no environment.
+            if pid == 0 or state == "Z":
+                continue
+            try:
+                # CTL_KERN, KERN_PROCARGS2: arguments, then environment.
+                arguments = _sysctl(1, 49, pid)
+            except OSError:
+                unread.add(pid)
+                continue
+            if any(needle in arguments for needle in needles):
+                marked[pid] = group
+        if unread:
+            rows = darwin_process_rows(os.geteuid())
+            if any(pid in rows and rows[pid][3] is None for pid in unread):
+                return None
+    except (OSError, struct.error):
+        return None
+    return marked
 
 
 def _marked_groups(markers: set[str]) -> set[int] | None:
@@ -93,7 +134,8 @@ def _marked_groups(markers: set[str]) -> set[int] | None:
         return set()
     if sys.platform.startswith("linux"):
         return _linux_groups(markers)
-    return _ps_groups(markers)
+    marked = darwin_marked_processes(markers)
+    return None if marked is None else set(marked.values())
 
 
 def _drain(markers: set[str]) -> None:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import ctypes
 import importlib
 import io
 import json
@@ -12,13 +13,14 @@ import os
 import secrets
 import select
 import signal
+import struct
 import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
-from collections.abc import Iterator
-from itertools import chain, repeat
+from collections.abc import Generator, Iterator
+from itertools import repeat
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -33,11 +35,13 @@ from linkedin_mcp_server.profile_lease import ProfileLease
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _POSIX_ONLY = pytest.mark.skipif(os.name == "nt", reason="POSIX process groups")
 _WINDOWS_ONLY = pytest.mark.skipif(os.name != "nt", reason="Windows Job Objects")
+_DARWIN_ONLY = pytest.mark.skipif(sys.platform != "darwin", reason="Seatbelt")
 _LINUX_ONLY = pytest.mark.skipif(
     not sys.platform.startswith("linux"),
     reason="PR_SET_CHILD_SUBREAPER is a Linux facility",
 )
 _ZOMBIE_STATE = "Z"
+_SEATBELT = ("/usr/bin/sandbox-exec", "-p")
 
 #: ``PR_SET_CHILD_SUBREAPER``, from ``linux/prctl.h``. Never changed since it
 #: was added in 3.4, and reading it out of a header at runtime is not something
@@ -188,8 +192,7 @@ def _first_line(process: subprocess.Popen[Any], within: float = 30.0) -> str:
 
 
 def _acquire_within(lease: ProfileLease, within: float = 30.0) -> None:
-    # The crash guardian holds the profile until a process scan answers, and a
-    # loaded host can keep ps past its bound for as long as the load lasts.
+    # The crash guardian holds the profile until a process scan answers.
     # Nothing in the guardian ends that hold, so the wait for it is
     # a deadline, not a count of polls that lasts a few seconds.
     deadline = time.monotonic() + within
@@ -203,6 +206,23 @@ def _marked_environment(marker: str) -> dict[str, str]:
     # The crash guardian inherits its owner's environment, so a marker given
     # to the owner names the guardian too, which no argv of it does.
     return {**os.environ, process_tree._BROWSER_PROCESS_MARKER: marker}
+
+
+@contextlib.contextmanager
+def _a_marked_process(marker: str) -> Generator[int]:
+    child = subprocess.Popen(
+        [sys.executable, "-c", "print(flush=True); input()"],
+        env=_marked_environment(marker),
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+    )
+    try:
+        assert child.stdout is not None
+        child.stdout.readline()
+        yield child.pid
+    finally:
+        child.kill()
+        child.communicate()
 
 
 def _end_marked(*markers: str) -> None:
@@ -1983,7 +2003,7 @@ class TestOneLaunchesResidualBrowser:
     def test_a_scan_that_could_not_look_never_ends_the_drain(
         self, monkeypatch: pytest.MonkeyPatch
     ):
-        """A broken ``ps`` reports an empty machine, and that is not a drain.
+        """A refused scan reports an empty machine, and that is not a drain.
 
         The registry is empty here, so nothing is killed and nothing is waited
         for: the only thing standing between this and a confirmed shutdown is
@@ -2013,208 +2033,132 @@ class TestOneLaunchesResidualBrowser:
 
 @_POSIX_ONLY
 class TestTheMarkerScanSeparatesEmptyFromUnanswerable:
-    """Outside Linux the scan shells out, and a shell-out has a third outcome.
+    """A kernel that refuses to answer must not read as a browser that has gone."""
 
-    ``ps`` can be absent, hang or exit non-zero, and each of those produces the
-    same no rows as a browser that has gone. Only one of the four is proof, so
-    the scan reports whether it managed to look rather than leaving the caller
-    to read it out of an empty tuple.
-    """
-
-    @staticmethod
-    def _bsd(monkeypatch: pytest.MonkeyPatch) -> None:
-        """Take the ``ps`` branch, which is the only one that can fail to answer."""
-        monkeypatch.setattr(process_tree.sys, "platform", "darwin")
-
-    def test_a_missing_ps_answers_nothing(self, monkeypatch: pytest.MonkeyPatch):
-        self._bsd(monkeypatch)
-        monkeypatch.setattr(process_tree.Path, "is_file", lambda _self: False)
-        monkeypatch.setattr(
-            process_tree.subprocess,
-            "run",
-            lambda *_args, **_kwargs: pytest.fail("ran a ps that is not installed"),
-        )
-
-        assert process_tree._scan_marked_posix_processes("marker") == (
-            process_tree._MarkerScan((), False)
-        )
-
+    @_DARWIN_ONLY
     @pytest.mark.parametrize(
-        "failure",
+        ("rule", "running", "gone"),
         [
-            subprocess.TimeoutExpired(cmd="ps", timeout=1.0),
-            subprocess.CalledProcessError(1, "ps"),
-            OSError("could not execute ps"),
-        ],
-        ids=["timeout", "non-zero", "oserror"],
-    )
-    def test_a_ps_that_fails_answers_nothing(
-        self, monkeypatch: pytest.MonkeyPatch, failure: Exception
-    ):
-        self._bsd(monkeypatch)
-        monkeypatch.setattr(process_tree.Path, "is_file", lambda _self: True)
-
-        def run(*_args: Any, **_kwargs: Any) -> Any:
-            raise failure
-
-        monkeypatch.setattr(process_tree.subprocess, "run", run)
-
-        assert process_tree._scan_marked_posix_processes("marker") == (
-            process_tree._MarkerScan((), False)
-        )
-
-    def test_a_ps_that_ran_and_saw_nothing_is_proof(
-        self, monkeypatch: pytest.MonkeyPatch
-    ):
-        self._bsd(monkeypatch)
-        monkeypatch.setattr(process_tree.Path, "is_file", lambda _self: True)
-        monkeypatch.setattr(
-            process_tree.subprocess,
-            "run",
-            lambda *_args, **_kwargs: SimpleNamespace(stdout=b""),
-        )
-
-        assert process_tree._scan_marked_posix_processes("marker") == (
-            process_tree._MarkerScan((), True)
-        )
-
-    def test_a_ps_that_ran_still_names_the_marked_processes(
-        self, monkeypatch: pytest.MonkeyPatch
-    ):
-        self._bsd(monkeypatch)
-        monkeypatch.setattr(process_tree.Path, "is_file", lambda _self: True)
-        rows = (
-            b"  901 /chromium --headless\n"
-            b"  902 /chromium LINKEDIN_MCP_BROWSER_PROCESS_MARKER=marker --type=gpu\n"
-        )
-        monkeypatch.setattr(
-            process_tree.subprocess,
-            "run",
-            lambda *_args, **_kwargs: SimpleNamespace(stdout=rows),
-        )
-
-        assert process_tree._scan_marked_posix_processes("marker") == (
-            process_tree._MarkerScan((902,), True)
-        )
-
-    def test_a_ps_slowed_by_load_still_answers(self, monkeypatch: pytest.MonkeyPatch):
-        """A slow ``ps`` is still a working one, and its answer is still proof.
-
-        Printing every process's environment takes up to about a second on an
-        unloaded Mac, and load stretches it past that. Reading such a scan as
-        unanswerable made a drain report a clean close as unconfirmed, which
-        keeps the profile until the server restarts.
-        """
-        self._bsd(monkeypatch)
-        monkeypatch.setattr(process_tree.Path, "is_file", lambda _self: True)
-        answers_after = 3.0
-        rows = b"  902 /chromium LINKEDIN_MCP_BROWSER_PROCESS_MARKER=marker\n"
-
-        def run(*_args: Any, timeout: float, **_kwargs: Any) -> Any:
-            # What `subprocess.run` does with a child that needs longer than it
-            # is given, without spending the seconds.
-            if timeout < answers_after:
-                raise subprocess.TimeoutExpired(cmd="ps", timeout=timeout)
-            return SimpleNamespace(stdout=rows)
-
-        monkeypatch.setattr(process_tree.subprocess, "run", run)
-
-        assert process_tree._scan_marked_posix_processes("marker") == (
-            process_tree._MarkerScan((902,), True)
-        )
-
-    @pytest.mark.parametrize(
-        ("group", "ancestry_delays", "marker_delays", "proved", "unscanned"),
-        [
-            pytest.param(None, (0.1,), (3.0, 6.0), False, True, id="marker-proof"),
-            pytest.param(456, (0.1,), (3.0, 6.0), False, False, id="marker-wait"),
-            pytest.param(100, (0.01, 1.0), (4.95,), False, True, id="ancestry-kill"),
+            pytest.param("", (True, True), (False, True), id="ps-refused"),
             pytest.param(
-                456, (0.01, 0.01, 1.0), (4.95,), False, False, id="ancestry-wait"
+                '(deny sysctl-read (sysctl-name-prefix "kern.proc"))',
+                (False, False),
+                (False, False),
+                id="table-refused",
             ),
-            pytest.param(100, (0.005, 1.0), (4.995,), False, False, id="pause-proof"),
             pytest.param(
-                456, (0.005, 0.0, 1.0), (4.995,), False, False, id="pause-wait"
+                '(deny sysctl-read (sysctl-name-prefix "kern.proc.uid"))',
+                (True, True),
+                (False, True),
+                id="table-by-user-refused",
             ),
-            pytest.param(None, (0.1,), (3.0,), True, False, id="slow-but-conclusive"),
         ],
     )
-    def test_slow_scans_do_not_stretch_the_drain_past_its_budget(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-        caplog: pytest.LogCaptureFixture,
-        group: int | None,
-        ancestry_delays: tuple[float, ...],
-        marker_delays: tuple[float, ...],
-        proved: bool,
-        unscanned: bool,
+    def test_a_sandboxed_scan_answers_only_what_it_could_read(
+        self, rule: str, running: tuple[bool, bool], gone: tuple[bool, bool]
     ):
-        """Ancestry, marker scans and polling all spend the same close budget.
+        script = """
+import os, subprocess, sys
+from linkedin_mcp_server import process_tree
+marker = "a" * 64
+browser = subprocess.Popen(
+    [sys.executable, "-c", "print(flush=True); input()"],
+    env={**os.environ, process_tree._BROWSER_PROCESS_MARKER: marker},
+    stdin=subprocess.PIPE,
+    stdout=subprocess.PIPE,
+)
+browser.stdout.readline()
+def look():
+    scan = process_tree._scan_marked_posix_processes(marker)
+    return browser.pid in scan.processes, scan.conclusive
+running = look()
+browser.kill()
+browser.wait()
+print((running, look()))
+"""
+        result = subprocess.run(
+            [*_SEATBELT, f"(version 1)(allow default){rule}"]
+            + [sys.executable, "-c", script],
+            cwd=_REPO_ROOT,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
 
-        Both scanners run for real; only the subprocess waits and the clock
-        are simulated. The pause cases leave less than a polling interval,
-        and the ancestry cases leave less than a snapshot's usual allowance.
-        This bounds waits we control, not OS process creation or scheduling.
+        assert result.stdout.strip() == str((running, gone)), result.stderr
 
-        *unscanned* is whether the drain may say it could not scan. A pause
-        that spends the budget must end the drain on the scan that answered,
-        rather than on a further round whose scans no longer may run.
-        """
-        self._bsd(monkeypatch)
-        monkeypatch.setattr(process_tree.Path, "is_file", lambda _self: True)
-        now = 0.0
-        ancestry = chain(ancestry_delays, repeat(ancestry_delays[-1]))
-        markers = chain(marker_delays, repeat(marker_delays[-1]))
-        rows = b"  902 /chromium LINKEDIN_MCP_BROWSER_PROCESS_MARKER=browser\n"
-        killed: list[int] = []
+    @_DARWIN_ONLY
+    @pytest.mark.parametrize("exiting", [False, True])
+    def test_only_a_live_unreadable_process_leaves_the_scan_unanswered(
+        self, monkeypatch: pytest.MonkeyPatch, exiting: bool
+    ):
+        child = subprocess.Popen(["/bin/sleep", "600"])
+        read = process_guardian._sysctl
 
-        def run(args: list[str], *, timeout: float, **_kwargs: Any) -> Any:
-            nonlocal now
-            assert now < process_tree._MARKER_DRAIN_SECONDS, (
-                "A drain must not start another ps after its deadline"
+        def refuse(*name: int) -> bytes:
+            if name[-1] == child.pid:
+                raise PermissionError("refused")
+            value = read(*name)
+            if not exiting or name[:2] != (1, 14):
+                return value
+            table = bytearray(value)
+            for entry in range(0, len(table), 648):
+                if struct.unpack_from("i", table, entry + 40) == (child.pid,):
+                    table[entry + 33] |= 0x20
+            return bytes(table)
+
+        monkeypatch.setattr(process_guardian, "_sysctl", refuse)
+        try:
+            live = process_tree._scan_marked_posix_processes("marker")
+            child.kill()
+            assert _wait_gone(child.pid)
+            zombie = process_tree._scan_marked_posix_processes("marker")
+        finally:
+            child.kill()
+            child.wait()
+
+        assert (live.conclusive, zombie.conclusive) == (exiting, True)
+
+    def test_a_table_without_this_process_is_no_answer(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr(process_guardian, "_sysctl", lambda *_name: b"")
+
+        assert process_guardian.darwin_marked_processes({"marker"}) is None
+
+    @_DARWIN_ONLY
+    def test_arguments_that_grew_before_the_read_leave_the_scan_unanswered(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        libc = ctypes.CDLL(None, use_errno=True)
+        with _a_marked_process("marker") as pid:
+
+            def sysctl(mib: Any, length: int, value: Any, size: Any, *rest: Any) -> int:
+                result = libc.sysctl(mib, length, value, size, *rest)
+                if value is None and mib[length - 1] == pid:
+                    size._obj.value -= 64
+                return result
+
+            monkeypatch.setattr(
+                process_guardian.ctypes,
+                "CDLL",
+                lambda *_args, **_kwargs: SimpleNamespace(sysctl=sysctl),
             )
-            marked = "eww" in args
-            need = next(markers if marked else ancestry)
-            if need > timeout:
-                now += timeout
-                raise subprocess.TimeoutExpired(cmd="ps", timeout=timeout)
-            now += need
-            if marked:
-                return SimpleNamespace(stdout=rows if group is not None else b"")
-            return SimpleNamespace(stdout=f"902 1 {group} S\n" if group else "")
+            scan = process_tree._scan_marked_posix_processes("marker")
 
-        def sleep(seconds: float) -> None:
-            nonlocal now
-            now += seconds
+        assert scan == process_tree._MarkerScan((), False)
 
-        monkeypatch.setattr(process_tree.subprocess, "run", run)
-        # A shim rather than a patch on ``time`` itself, which pytest and
-        # asyncio read as well.
-        monkeypatch.setattr(
-            process_tree, "time", SimpleNamespace(monotonic=lambda: now, sleep=sleep)
-        )
-        monkeypatch.setattr(process_tree, "_registered_browser_markers", {"browser"})
-        monkeypatch.setattr(process_tree, "_registered_posix_groups", {})
-        monkeypatch.setattr(process_tree, "process_group_exists", lambda _group: True)
-        monkeypatch.setattr(
-            process_tree, "_kernel_start_identity", lambda _p: "browser-member"
-        )
-        monkeypatch.setattr(os, "getpgrp", lambda: 100)
-        monkeypatch.setattr(os, "getpgid", lambda _pid: group)
-        monkeypatch.setattr(os, "killpg", lambda group, _sig: killed.append(group))
-        monkeypatch.setattr(os, "waitpid", lambda _pid, _options: (0, 0))
+    def test_a_marker_that_only_starts_the_same_does_not_count(self):
+        with _a_marked_process("marker-of-another-launch") as pid:
+            whole = process_tree._scan_marked_posix_processes(
+                "marker-of-another-launch"
+            )
+            start = process_tree._scan_marked_posix_processes("marker")
 
-        with caplog.at_level(logging.ERROR, logger=process_tree.__name__):
-            assert process_tree.drain_browser_process_marker("browser") is proved
-        assert now <= process_tree._MARKER_DRAIN_SECONDS + 1e-9, (
-            "Ancestry scans and polling must share the marker drain's deadline"
-        )
-        assert killed == ([456] if group == 456 else [])
-        assert ("could not be scanned" in caplog.text) is unscanned
+        assert (whole.processes, start.processes) == ((pid,), ())
 
-    @pytest.mark.parametrize("mode", ["missing", "failing"])
-    def test_an_unusable_ps_is_reported_once_rather_than_once_per_poll(
-        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, mode
+    def test_a_refused_scan_is_reported_once_rather_than_once_per_poll(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
     ):
         """The scan is the loop body, so its diagnosis may not be loud.
 
@@ -2228,22 +2172,11 @@ class TestTheMarkerScanSeparatesEmptyFromUnanswerable:
         The clock is driven here rather than slept through, so the round count
         is the assertion rather than a timing accident.
         """
-        self._bsd(monkeypatch)
-        monkeypatch.setattr(
-            process_tree.Path, "is_file", lambda _self: mode != "missing"
-        )
-        if mode == "failing":
-
-            def run(*_args: Any, **_kwargs: Any) -> Any:
-                raise subprocess.TimeoutExpired(cmd="ps", timeout=1.0)
-
-            monkeypatch.setattr(process_tree.subprocess, "run", run)
-
+        monkeypatch.setattr(process_tree.sys, "platform", "darwin")
+        monkeypatch.setattr(process_tree, "darwin_marked_processes", lambda _: None)
         monkeypatch.setattr(process_tree, "_registered_browser_markers", {"browser"})
         monkeypatch.setattr(process_tree, "_registered_posix_groups", {})
-        monkeypatch.setattr(
-            process_tree, "_posix_process_rows", lambda _deadline=None: {}
-        )
+        monkeypatch.setattr(process_tree, "_posix_process_rows", dict)
         monkeypatch.setattr(os, "getpgrp", lambda: 100)
         # A shim rather than a patch on the real module: ``process_tree.time``
         # *is* ``time``, so replacing ``monotonic`` there hands a scripted clock
@@ -2261,17 +2194,13 @@ class TestTheMarkerScanSeparatesEmptyFromUnanswerable:
             process_tree, "time", SimpleNamespace(monotonic=lambda: now, sleep=sleep)
         )
 
-        # Counted around the real scan rather than around ``ps``, so a missing
-        # executable and a broken one are measured the same way.
         scans = 0
         real_scan = process_tree._scan_marked_posix_processes
 
-        def counting(
-            marker: str, deadline: float | None = None
-        ) -> process_tree._MarkerScan:
+        def counting(marker: str) -> process_tree._MarkerScan:
             nonlocal scans
             scans += 1
-            return real_scan(marker, deadline)
+            return real_scan(marker)
 
         monkeypatch.setattr(process_tree, "_scan_marked_posix_processes", counting)
 
@@ -2296,14 +2225,8 @@ class TestTheMarkerScanSeparatesEmptyFromUnanswerable:
     def test_the_real_scan_answers_for_a_marker_nobody_carries(self):
         """Against the platform's own process table rather than a double.
 
-        Linux reads ``/proc`` and cannot be inconclusive; everywhere else this
-        is the one assertion that ``ps`` is where the code looks for it and
-        speaks the flags it is given.
-
-        A loaded host can hold ``ps`` past the scan's bound, and the scan then
-        rightly answers inconclusive. So the scan is asked again within the
-        drain's own budget, the way a drain would ask it; a ``ps`` that never
-        answers still fails at the deadline.
+        A process caught mid-start can leave one macOS scan inconclusive, so the
+        scan is asked again within the drain's own budget.
         """
         marker = secrets.token_hex(32)
         deadline = time.monotonic() + process_tree._MARKER_DRAIN_SECONDS
@@ -2646,7 +2569,7 @@ def test_windows_marker_drain_ends_only_a_member_every_held_job_declined(
     assert proved is proved_expected
 
 
-def test_linux_detached_discovery_does_not_need_ps(monkeypatch: pytest.MonkeyPatch):
+def test_linux_detached_discovery_reads_procfs(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(process_tree.sys, "platform", "linux")
     monkeypatch.setattr(
         process_tree,
@@ -2658,13 +2581,20 @@ def test_linux_detached_discovery_does_not_need_ps(monkeypatch: pytest.MonkeyPat
     )
     monkeypatch.setattr(
         process_tree,
-        "_ps_process_rows",
-        lambda: pytest.fail("Linux discovery called ps"),
+        "darwin_process_rows",
+        lambda: pytest.fail("Linux discovery asked Darwin"),
     )
 
     assert process_tree._posix_detached_descendants(10, 10) == (
         (20, 20, "proc:browser"),
     )
+
+
+@_POSIX_ONLY
+def test_the_process_snapshot_describes_this_process():
+    parent, group, *_ = process_tree._posix_process_rows()[os.getpid()]
+
+    assert (parent, group) == (os.getppid(), os.getpgrp())
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux procfs")
@@ -2782,20 +2712,21 @@ def test_crash_guardian_kills_the_owner_group_before_browser_drain(
 
 
 @_POSIX_ONLY
-def test_crash_guardian_requires_a_quiet_interval_after_an_empty_scan(
+def test_crash_guardian_requires_a_quiet_interval_of_answered_scans(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    snapshots = iter([set(), {456}, set()])
+    answers = iter([{}, None, None, None, {900: 456}, {}])
     now = [0.0]
     killed: list[int] = []
 
-    def marked(_markers: set[str]) -> set[int]:
-        return next(snapshots, set())
+    def marked(_markers: set[str]) -> dict[int, int] | None:
+        return next(answers, {})
 
     def sleep(_seconds: float) -> None:
         now[0] += 0.5
 
-    monkeypatch.setattr(process_guardian, "_marked_groups", marked)
+    monkeypatch.setattr(process_guardian.sys, "platform", "darwin")
+    monkeypatch.setattr(process_guardian, "darwin_marked_processes", marked)
     monkeypatch.setattr(process_guardian.os, "getpgrp", lambda: 100)
     monkeypatch.setattr(
         process_guardian.os,
@@ -2810,34 +2741,20 @@ def test_crash_guardian_requires_a_quiet_interval_after_an_empty_scan(
     assert killed == [456]
 
 
-def test_crash_guardian_scan_waits_for_a_ps_slowed_by_load(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    """A slow ``ps`` still answers, and the guardian has to wait for it.
-
-    A scan cut off by its bound is asked again, so a bound that a loaded host's
-    ``ps`` keeps exceeding never lets the drain see the browser at all: the
-    profile stays held and the browser keeps running.
-    """
-    answers_after = 3.0
-    rows = b"  902   902 /chromium LINKEDIN_MCP_BROWSER_PROCESS_MARKER=marker\n"
-
-    def run(*_args: Any, timeout: float, **_kwargs: Any) -> Any:
-        # What `subprocess.run` does with a child that needs longer than it is
-        # given, without spending the seconds.
-        if timeout < answers_after:
-            raise subprocess.TimeoutExpired(cmd="ps", timeout=timeout)
-        return SimpleNamespace(stdout=rows)
-
-    monkeypatch.setattr(process_guardian.Path, "is_file", lambda _self: True)
-    monkeypatch.setattr(process_guardian.subprocess, "run", run)
-
-    assert process_guardian._ps_groups({"marker"}) == {902}
-
-
 @_POSIX_ONLY
+@pytest.mark.parametrize(
+    "launcher",
+    [
+        pytest.param((), id="direct"),
+        pytest.param(
+            (*_SEATBELT, "(version 1)(allow default)"),
+            marks=_DARWIN_ONLY,
+            id="seatbelt",
+        ),
+    ],
+)
 def test_crash_guardian_holds_profile_until_detached_browser_is_gone(
-    tmp_path: Path,
+    tmp_path: Path, launcher: tuple[str, ...]
 ):
     auth_root = tmp_path / "auth"
     marker = secrets.token_hex(32)
@@ -2883,7 +2800,7 @@ print(os.getpid(), browser.pid, flush=True)
 time.sleep(600)
 """
     process = subprocess.Popen(
-        [sys.executable, "-c", script, str(auth_root), browser_marker],
+        [*launcher, sys.executable, "-c", script] + [str(auth_root), browser_marker],
         cwd=_REPO_ROOT,
         start_new_session=True,
         stdout=subprocess.PIPE,

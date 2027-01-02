@@ -298,10 +298,10 @@ class BrowserManager:
     async def _remember_detached_groups(self) -> bool:
         """Register this launch's detached groups, and say whether a cancel came.
 
-        Off the event loop, because outside Linux this waits on a ``ps`` that
-        can take seconds, and every other caller on the loop would wait with
-        it. Cancels are held back until it finishes, because the cleanup they
-        lead to relies on this registration and must not race it.
+        Off the event loop, because this reads every process, and every other
+        caller on the loop would wait with it. Cancels are held back until it
+        finishes, because the cleanup they lead to relies on this registration
+        and must not race it.
         """
         _, cancelled = await await_deferring_cancels(
             asyncio.to_thread(remember_detached_process_groups, self._process_marker)

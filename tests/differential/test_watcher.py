@@ -1328,9 +1328,9 @@ def _real_sampler(tmp_path: Path) -> Sampler:
 
 @_ON_MACOS
 def test_a_real_setuid_ps_held_alive_is_recorded_but_not_counted(tmp_path):
-    # What the product runs on macOS to read process ancestry. psutil cannot
-    # read the arguments of a setuid-root process; its executable it can. Its
-    # output fills a pipe nobody reads, so it is provably alive while the
+    # What the frozen Direct baseline runs on macOS to read process ancestry.
+    # psutil cannot read the arguments of a setuid-root process; its executable
+    # it can. Its output fills a pipe nobody reads, so it is provably alive while the
     # sampler reads it; no race with a short-lived ps is involved.
     sampler = _real_sampler(tmp_path)
     sampler.sample()

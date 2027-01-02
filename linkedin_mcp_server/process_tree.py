@@ -17,6 +17,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from linkedin_mcp_server.process_guardian import (
+    darwin_marked_processes,
+    darwin_process_rows,
+)
 from linkedin_mcp_server.server_role import ServerRole, process_role
 
 logger = logging.getLogger(__name__)
@@ -61,15 +65,10 @@ _JOB_API_FAILURE_LIMIT = 3
 _JOB_POLL_SECONDS = 0.01
 _JOB_NAME_ATTEMPTS = 8
 _RELEASE_NONCE_BYTES = 32
-_POSIX_PROCESS_SNAPSHOT_SECONDS = 1.0
 #: How long one browser close may spend proving its own launch is gone. Long
 #: enough for a wedged Chromium to answer SIGKILL, short enough that a close
 #: which cannot prove it still returns and lets the caller keep the profile.
 _MARKER_DRAIN_SECONDS = 10.0
-#: Environment scans need more headroom than ancestry snapshots; see
-#: ``docs/daemon-measurements.md``, Process scans. The per-scan allowance must
-#: still yield to the remaining drain budget, including group-wait polls.
-_MARKER_SCAN_SECONDS = _MARKER_DRAIN_SECONDS / 2
 #: The kernel's own word for "this process has exited and only its unreaped
 #: table entry is left". Nothing else in a process row says it: PID, PGID and
 #: the start timestamp all survive the exit unchanged, which is exactly why the
@@ -77,8 +76,7 @@ _MARKER_SCAN_SECONDS = _MARKER_DRAIN_SECONDS / 2
 _ZOMBIE_STATE = "Z"
 #: How often a settling process group is asked for its members' run states.
 #: The group-exists poll it guards runs ten times as often because it costs one
-#: signal, while a run-state answer costs a whole process snapshot: a procfs
-#: walk on Linux and a ``ps`` fork everywhere else.
+#: signal, while a run-state answer costs a whole process snapshot.
 _GROUP_RUN_STATE_SECONDS = 0.1
 
 #: parent, process group, kernel start identity, kernel run state.
@@ -265,59 +263,10 @@ def _linux_process_rows() -> dict[int, _ProcessRow]:
     return rows
 
 
-def _ps_process_rows(deadline: float | None = None) -> dict[int, _ProcessRow]:
-    """Read process ancestry on POSIX systems without procfs."""
-    ps = next(
-        (
-            candidate
-            for candidate in ("/bin/ps", "/usr/bin/ps")
-            if Path(candidate).is_file()
-        ),
-        None,
-    )
-    if ps is None:
-        return {}
-    timeout = _POSIX_PROCESS_SNAPSHOT_SECONDS
-    if deadline is not None:
-        timeout = min(timeout, deadline - time.monotonic())
-        if timeout <= 0:
-            return {}
-    try:
-        snapshot = subprocess.run(
-            [ps, "-A", "-o", "pid=", "-o", "ppid=", "-o", "pgid=", "-o", "state="],
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-        ).stdout
-    except (OSError, subprocess.SubprocessError):
-        return {}
-
-    rows: dict[int, _ProcessRow] = {}
-    for line in snapshot.splitlines():
-        fields = line.split()
-        # BSD ``state`` is a run-state letter plus optional flag letters
-        # (``Ss``, ``S+``), so only its first character is the state itself.
-        # A row without one is kept rather than dropped: the state is an extra
-        # signal here and never the only one.
-        if len(fields) == 3:
-            fields = [*fields, ""]
-        if len(fields) != 4:
-            continue
-        try:
-            process, parent, group = map(int, fields[:3])
-        except ValueError:
-            continue
-        rows[process] = (parent, group, None, fields[3][:1] or None)
-    return rows
-
-
-def _posix_process_rows(deadline: float | None = None) -> dict[int, _ProcessRow]:
-    return (
-        _linux_process_rows()
-        if sys.platform.startswith("linux")
-        else _ps_process_rows(deadline)
-    )
+def _posix_process_rows() -> dict[int, _ProcessRow]:
+    if sys.platform.startswith("linux"):
+        return _linux_process_rows()
+    return darwin_process_rows()
 
 
 def _has_exited_unreaped(pid: int, state: str | None) -> bool:
@@ -346,11 +295,10 @@ class _MarkerScan(NamedTuple):
     """One look for the processes carrying a browser launch marker.
 
     ``conclusive`` is what separates "nothing carries this marker" from "the
-    scan could not tell". Outside Linux the scan shells out to ``ps``, and a
-    missing, hung or failing ``ps`` yields the same empty output as a browser
-    that has already gone. Reading emptiness as proof there would let a close
-    report a drained launch it never managed to look at, so every consumer that
-    turns this into a verdict checks the flag first.
+    scan could not tell". Darwin can refuse the process table or one process's
+    environment. Reading emptiness as proof there would let a close report a
+    drained launch it never managed to look at, so every consumer that turns
+    this into a verdict checks the flag first.
 
     Linux answers from ``/proc`` and is always conclusive: an unreadable
     ``environ`` belongs to a process that exited or to another user, neither of
@@ -361,17 +309,10 @@ class _MarkerScan(NamedTuple):
     conclusive: bool
 
 
-def _scan_marked_posix_processes(
-    marker: str, deadline: float | None = None
-) -> _MarkerScan:
-    """Scan for processes carrying this browser launch's private environment marker.
-
-    A drain passes its *deadline*, and outside Linux the ``ps`` then gets no
-    longer than the drain has left. A scan with nothing left does not start and
-    answers inconclusive, which is what a ``ps`` given no time would answer.
-    """
-    expected = f"{_BROWSER_PROCESS_MARKER}={marker}".encode()
+def _scan_marked_posix_processes(marker: str) -> _MarkerScan:
+    """Scan for processes carrying this browser launch's private environment marker."""
     if sys.platform.startswith("linux"):
+        expected = f"{_BROWSER_PROCESS_MARKER}={marker}".encode()
         found: list[int] = []
         for entry in Path("/proc").iterdir():
             if not entry.name.isdigit():
@@ -384,56 +325,13 @@ def _scan_marked_posix_processes(
                 found.append(int(entry.name))
         return _MarkerScan(tuple(found), True)
 
-    ps = next(
-        (
-            candidate
-            for candidate in ("/bin/ps", "/usr/bin/ps")
-            if Path(candidate).is_file()
-        ),
-        None,
-    )
-    if ps is None:
-        # Debug, like the failure below it. A drain polls this every
-        # ``_JOB_POLL_SECONDS`` and scans twice per round, so a machine with no
-        # usable ``ps`` would bury its one actionable line under a thousand
-        # copies of this one. The drain says it once, at its deadline.
-        logger.debug(
-            "No ps executable was found, so browser processes cannot be "
-            "identified by their launch marker on this platform."
-        )
+    marked = darwin_marked_processes({marker})
+    if marked is None:
+        # Debug, because a drain polls this every ``_JOB_POLL_SECONDS``. The
+        # drain says it once, at its deadline.
+        logger.debug("The kernel did not answer the browser launch marker scan.")
         return _MarkerScan((), False)
-    timeout = _MARKER_SCAN_SECONDS
-    if deadline is not None:
-        timeout = min(timeout, deadline - time.monotonic())
-        if timeout <= 0:
-            return _MarkerScan((), False)
-    try:
-        snapshot = subprocess.run(
-            [ps, "eww", "-A", "-o", "pid=", "-o", "command="],
-            check=True,
-            capture_output=True,
-            timeout=timeout,
-        ).stdout
-    except (OSError, subprocess.SubprocessError) as exc:
-        logger.debug(
-            "The process snapshot for the browser launch marker failed (%s: %s), "
-            "so nothing can be concluded from it.",
-            type(exc).__name__,
-            exc,
-        )
-        return _MarkerScan((), False)
-
-    found = []
-    needle = expected + b" "
-    for line in snapshot.splitlines():
-        fields = line.lstrip().split(maxsplit=1)
-        if len(fields) != 2 or needle not in fields[1] + b" ":
-            continue
-        try:
-            found.append(int(fields[0]))
-        except ValueError:
-            continue
-    return _MarkerScan(tuple(found), True)
+    return _MarkerScan(tuple(marked), True)
 
 
 def _posix_detached_descendants(
@@ -543,13 +441,12 @@ def forget_browser_process_marker(marker: str) -> None:
 def _refresh_marked_process_groups(
     rows: dict[int, _ProcessRow],
     markers: tuple[str, ...] | None = None,
-    deadline: float | None = None,
 ) -> None:
     """Add every currently marked browser group to the group registry.
 
     *markers* narrows the scan to one launch. Without it every marker known so
     far is scanned; a single browser's close passes its own, so it cannot adopt
-    a sibling launch's group on the way past. *deadline* bounds each scan.
+    a sibling launch's group on the way past.
     """
     owner_group = os.getpgrp()
     grouped: dict[int, dict[int, str]] = {}
@@ -560,7 +457,7 @@ def _refresh_marked_process_groups(
         # group, which costs nothing here: the registrations already filed keep
         # being checked against the process rows, and the proof that ends a
         # drain is taken from its own scan rather than from this registry.
-        for process in _scan_marked_posix_processes(marker, deadline).processes:
+        for process in _scan_marked_posix_processes(marker).processes:
             row = rows.get(process)
             if row is not None:
                 group = row[1]
@@ -667,10 +564,10 @@ def _wait_for_process_groups(
                 with contextlib.suppress(ChildProcessError, OSError):
                     os.waitpid(process, os.WNOHANG)
         try:
-            rows = _posix_process_rows(deadline)
+            rows = _posix_process_rows()
         except OSError:
             rows = {}
-        _refresh_marked_process_groups(rows, markers, deadline)
+        _refresh_marked_process_groups(rows, markers)
         remaining = {
             group
             for group in remaining
@@ -689,9 +586,7 @@ def _wait_for_process_groups(
     return True
 
 
-def _kill_marked_process_groups(
-    marker: str, deadline: float | None = None
-) -> tuple[int, ...]:
+def _kill_marked_process_groups(marker: str) -> tuple[int, ...]:
     """Kill the groups this one launch marker is known to account for.
 
     Narrow in two ways, because this runs while the owner keeps living. Only
@@ -701,10 +596,10 @@ def _kill_marked_process_groups(
     registered.
     """
     try:
-        rows = _posix_process_rows(deadline)
+        rows = _posix_process_rows()
     except OSError:
         rows = {}
-    _refresh_marked_process_groups(rows, (marker,), deadline)
+    _refresh_marked_process_groups(rows, (marker,))
 
     owner_group = os.getpgrp()
     targeted: list[int] = []
@@ -723,12 +618,12 @@ def _drain_marked_posix_groups(marker: str, deadline: float) -> bool:
     """Kill and bury every POSIX group carrying one browser launch marker.
 
     The scan that supplies the proof can fail to run at all, and it reports an
-    empty machine when it does. Only a scan that answered may end this, so a
-    ``ps`` that is missing, hung or broken keeps the loop going and then reports
-    an unproven drain rather than a clean one.
+    empty machine when it does. Only a scan that answered may end this, so one
+    the kernel refused keeps the loop going and then reports an unproven drain
+    rather than a clean one.
     """
     while True:
-        groups = _kill_marked_process_groups(marker, deadline)
+        groups = _kill_marked_process_groups(marker)
         if groups and not _wait_for_process_groups(
             groups, markers=(marker,), deadline=deadline
         ):
@@ -737,18 +632,13 @@ def _drain_marked_posix_groups(marker: str, deadline: float) -> bool:
         # process sharing the owner's own group. This is the proof rather than
         # the action: the drain is complete only once nothing carries the
         # marker, whichever group it sat in.
-        scan = _scan_marked_posix_processes(marker, deadline)
+        scan = _scan_marked_posix_processes(marker)
         if scan.conclusive and not scan.processes:
             return True
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             break
-        # Capped, and checked again after, so a pause that uses up the budget
-        # ends the drain on the scan that answered rather than on a round
-        # with no time left to scan at all.
         time.sleep(min(_JOB_POLL_SECONDS, remaining))
-        if time.monotonic() >= deadline:
-            break
     if not scan.conclusive:
         logger.error(
             "The browser launch marker could not be scanned for, so "

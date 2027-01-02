@@ -1533,7 +1533,7 @@ class TestStartingAgainAfterAClose:
             record["drained"].append((marker, containment))
             return drains
 
-        # A real ``ps`` scan per launch, twice over, for an answer no assertion
+        # A real process scan per launch, twice over, for an answer no assertion
         # here reads. The marker it is handed is the assertion instead.
         monkeypatch.setattr(
             "linkedin_mcp_server.core.browser.remember_detached_process_groups",
@@ -1768,7 +1768,7 @@ class TestStartingAgainAfterAClose:
 
 
 class TestRegistrationStaysOffTheLoop:
-    """Registering a launch's groups can wait seconds on ``ps``.
+    """Registering a launch's groups scans every process.
 
     On the event loop that wait stalled every other caller of the server with
     it, including a concurrent frontend whose preflight gives up after two

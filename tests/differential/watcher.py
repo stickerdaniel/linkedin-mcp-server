@@ -91,8 +91,9 @@ process is established as unrelated to the row when
   for ``LsaIso.exe``, whose command line psutil retries for a second); or
 * its executable, read in the same sample, is neither the row's browser
   (``--browser-exe``) nor anything under the managed browsers
-  (``--browser-dir``). That is the setuid ``/bin/ps`` the product runs on
-  macOS: psutil cannot read its arguments, and it cannot be a browser.
+  (``--browser-dir``). That is the setuid ``/bin/ps`` the frozen Direct
+  baseline runs on macOS: psutil cannot read its arguments, and it cannot be
+  a browser.
 
 A process is never excluded merely because its calendar creation time precedes
 the harness's: the calendar clock can be stepped, and a process born after the
