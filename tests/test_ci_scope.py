@@ -192,6 +192,9 @@ def test_only_documents_into_main_shorten_the_linux_tests(
     assert ci_changes.linux_scope(paths, base_ref) == scope
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="the check runs in the Linux job only"
+)
 @pytest.mark.parametrize(
     ("command", "reported"),
     [
