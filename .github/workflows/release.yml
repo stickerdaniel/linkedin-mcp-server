@@ -29,7 +29,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
 
@@ -88,7 +88,7 @@ jobs:
       # be withdrawn.
       - name: Compose release notes
         if: steps.check.outputs.should-release == 'true'
-        uses: stickerdaniel/release-captain@d4332e6d5fb7ca3fa7e703ac4e4f4ad5a33d007d # v1.1.0
+        uses: stickerdaniel/release-captain@937721acb36b87ab01f12652a7fd2f0a5dc0f7ae # v1.2.1
         with:
           check: release-notes
           release-version: ${{ steps.check.outputs.new-version }}
@@ -114,7 +114,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
 
@@ -258,7 +258,7 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Update Docker Hub description
-        uses: peter-evans/dockerhub-description@1b9a80c056b620d92cedb9d9b5a223409c68ddfa # v5
+        uses: peter-evans/dockerhub-description@19aa72802ae6730a0c3106ae5a7927a91d2177d4 # v5
         with:
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_PASSWORD }}
@@ -334,7 +334,7 @@ jobs:
       - name: Create GitHub Release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3
         with:
           tag_name: v${{ env.VERSION }}
           files: |
@@ -359,7 +359,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-    uses: stickerdaniel/release-captain/.github/workflows/thanks.yml@d4332e6d5fb7ca3fa7e703ac4e4f4ad5a33d007d # v1.1.0
+    uses: stickerdaniel/release-captain/.github/workflows/thanks.yml@937721acb36b87ab01f12652a7fd2f0a5dc0f7ae # v1.2.1
     with:
       tag: v${{ needs.check-version-bump.outputs.new-version }}
       version: ${{ needs.check-version-bump.outputs.new-version }}
