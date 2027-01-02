@@ -47,7 +47,7 @@ _SHA = re.compile(r"^[0-9a-f]{40}$")
 MATRICES_REQUIRED = "required"
 MATRICES_SKIP = "skip"
 LINUX_FULL = "full"
-LINUX_AGENTS = "agents"
+LINUX_DOCUMENTS = "documents"
 
 
 class CiChangesError(RuntimeError):
@@ -87,20 +87,27 @@ def needs_optional_matrices(paths: Iterable[str]) -> bool:
     return False
 
 
+def is_document(path: str) -> bool:
+    """Whether only tests marked `documents` may depend on this file.
+
+    `seal_documents` holds every other test to that in the full run, so widening
+    this needs no list of tests: a reader without the mark fails there.
+    """
+    return path.startswith(_AGENTS_PREFIX) or (
+        path.endswith(".md") and not _is_relevant(path)
+    )
+
+
 def linux_scope(paths: Iterable[str], base_ref: str) -> str:
-    """The Linux tests to run: all, or only those that read `.agents/`.
+    """The Linux tests to run: all, or only those marked `documents`.
 
     Only a pull request into `main` may take the short run. A stacked one can be
     retargeted to `main` without a new run, and its green check would then cover
     the code of the branch below it, which this diff never showed.
     """
     paths = list(paths)
-    if (
-        base_ref == "main"
-        and paths
-        and all(path.startswith(_AGENTS_PREFIX) for path in paths)
-    ):
-        return LINUX_AGENTS
+    if base_ref == "main" and paths and all(map(is_document, paths)):
+        return LINUX_DOCUMENTS
     return LINUX_FULL
 
 
@@ -157,6 +164,22 @@ def matrices_decision(repo: Path, base: str, head: str) -> str:
     return MATRICES_SKIP
 
 
+def seal_documents(repo: Path) -> int:
+    """Make every tracked document unreadable and say how many there are.
+
+    A test that opens one then fails, whether it built the path from parts, found
+    it through a glob or had another process read it.
+    """
+    listed = _git(repo, ["ls-files", "-z"]).split(b"\0")
+    documents = [name for name in map(os.fsdecode, listed) if is_document(name)]
+    for name in documents:
+        os.chmod(repo / name, 0)
+    readable = [name for name in documents if os.access(repo / name, os.R_OK)]
+    if readable or not documents:
+        raise CiChangesError("documents are still readable")
+    return len(documents)
+
+
 def _write_output(name: str, value: str) -> None:
     line = f"{name}={value}\n"
     destination = os.environ.get("GITHUB_OUTPUT")
@@ -171,6 +194,13 @@ def main() -> int:
     base = os.environ.get("BASE_SHA", "")
     head = os.environ.get("HEAD_SHA", "")
     repo = Path(os.environ.get("CI_CHANGES_REPO", "."))
+    if sys.argv[1:] == ["--seal-documents"]:
+        try:
+            print(f"ci changes: {seal_documents(repo)} documents are unreadable now")
+        except (CiChangesError, OSError) as exc:
+            print(f"ci changes: {exc}", file=sys.stderr)
+            return 1
+        return 0
     try:
         paths = changed_paths(repo, base, head)
         decision = (

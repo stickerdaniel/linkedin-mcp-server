@@ -9,6 +9,8 @@ from typing import Any
 
 import yaml
 
+import pytest
+
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _WORKFLOW = _REPO_ROOT / ".github" / "workflows" / "check-attribution.yml"
 _TEMPLATE = _REPO_ROOT / ".github" / "pull_request_template.md"
@@ -63,6 +65,7 @@ def test_workflow_checks_attribution_in_required_job() -> None:
     assert re.search(r" # v[0-9]+\.[0-9]+\.[0-9]+$", pin_line)
 
 
+@pytest.mark.documents
 def test_template_ends_with_editable_attribution_placeholder() -> None:
     lines = [
         line.strip() for line in _TEMPLATE.read_text().splitlines() if line.strip()

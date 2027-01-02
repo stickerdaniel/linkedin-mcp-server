@@ -8,6 +8,7 @@ import pytest
 _ROOT = Path(__file__).resolve().parent.parent
 
 
+@pytest.mark.documents
 @pytest.mark.parametrize(
     ("pointer", "target"),
     [

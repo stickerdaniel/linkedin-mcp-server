@@ -26,6 +26,7 @@ def test_the_shipped_sdk_is_the_vendored_release():
     assert hashlib.sha256(shipped.read_bytes()).hexdigest() == login_app.SDK_SHA256
 
 
+@pytest.mark.documents
 def test_the_wheel_carries_the_page_the_sdk_and_their_licenses(tmp_path: Path):
     uv = shutil.which("uv")
     if uv is None:

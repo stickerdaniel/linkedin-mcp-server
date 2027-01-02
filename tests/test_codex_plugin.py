@@ -41,6 +41,7 @@ def _assert_mcp_contract(mcp: dict[str, Any]) -> None:
     assert "enabled" not in json.dumps(mcp)
 
 
+@pytest.mark.documents
 def test_marketplace_is_opt_in_and_resolves_the_plugin() -> None:
     marketplace = _load_json(_MARKETPLACE)
     assert marketplace["name"] == "linkedin-mcp-server"
@@ -94,6 +95,7 @@ def test_plugin_icon_is_the_release_icon() -> None:
     ).read_bytes()
 
 
+@pytest.mark.documents
 def test_skill_keeps_unrelated_work_and_writes_out_of_scope() -> None:
     skill = (_PLUGIN_ROOT / "skills" / "linkedin-mcp" / "SKILL.md").read_text(
         encoding="utf-8"

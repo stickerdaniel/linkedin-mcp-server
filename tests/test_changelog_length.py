@@ -10,6 +10,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
+
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _CHANGELOG = _REPO_ROOT / "docs/CHANGELOG.md"
 _HIGHLIGHTS = _REPO_ROOT / ".github/release-highlights.md"
@@ -54,6 +56,7 @@ def _too_long(entries: list[tuple[str, str]]) -> list[str]:
     ]
 
 
+@pytest.mark.documents
 def test_every_changelog_bullet_is_within_the_limit() -> None:
     changelog = _CHANGELOG.read_text(encoding="utf-8")
     bullets = [

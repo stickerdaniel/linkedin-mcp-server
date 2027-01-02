@@ -23,6 +23,8 @@ import pytest
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _README = _REPO_ROOT / "README.md"
 
+pytestmark = pytest.mark.documents
+
 # The published port, as `docker run` takes it. A bare `-p 8080:8080` publishes
 # on every interface; the address in front restricts it to this machine.
 _PUBLISH = re.compile(r"^\s*-p\s+(?P<spec>\S+)\s*\\?\s*$", re.MULTILINE)
@@ -51,33 +53,32 @@ def _docker_http_blocks() -> list[str]:
     return matched
 
 
-@pytest.mark.parametrize("block", _docker_http_blocks())
-def test_documented_http_command_publishes_to_loopback(block: str):
-    published = [match.group("spec") for match in _PUBLISH.finditer(block)]
-    assert published, f"no -p flag in the documented HTTP command:\n{block}"
+def test_documented_http_command_publishes_to_loopback():
+    for block in _docker_http_blocks():
+        published = [match.group("spec") for match in _PUBLISH.finditer(block)]
+        assert published, f"no -p flag in the documented HTTP command:\n{block}"
 
-    for spec in published:
-        # Three fields means an address was given. Two (`8080:8080`) means
-        # Docker picks every interface, which is the failure this guards.
-        assert spec.count(":") >= 2, (
-            f"documented HTTP command publishes {spec!r}, which Docker exposes "
-            "on every interface. Publish to loopback instead, e.g. "
-            "-p 127.0.0.1:8080:8080."
-        )
-        # Literal addresses only. A name would have to be resolved, and
-        # `localhost` can carry both 127.0.0.1 and ::1, so what a reader ends up
-        # bound to depends on their resolver. A documented command should not
-        # leave that open.
-        host = spec.rsplit(":", 2)[0]
-        assert host in {"127.0.0.1", "[::1]"}, (
-            f"documented HTTP command publishes on {host!r}. Use a literal "
-            "loopback address: the token travels as plain HTTP, so what this "
-            "resolves to decides who can read it."
-        )
+        for spec in published:
+            # Three fields means an address was given. Two (`8080:8080`) means
+            # Docker picks every interface, which is the failure this guards.
+            assert spec.count(":") >= 2, (
+                f"documented HTTP command publishes {spec!r}, which Docker exposes "
+                "on every interface. Publish to loopback instead, e.g. "
+                "-p 127.0.0.1:8080:8080."
+            )
+            # Literal addresses only. A name would have to be resolved, and
+            # `localhost` can carry both 127.0.0.1 and ::1, so what a reader ends up
+            # bound to depends on their resolver. A documented command should not
+            # leave that open.
+            host = spec.rsplit(":", 2)[0]
+            assert host in {"127.0.0.1", "[::1]"}, (
+                f"documented HTTP command publishes on {host!r}. Use a literal "
+                "loopback address: the token travels as plain HTTP, so what this "
+                "resolves to decides who can read it."
+            )
 
 
-@pytest.mark.parametrize("block", _docker_http_blocks())
-def test_documented_http_command_still_binds_the_wildcard(block: str):
+def test_documented_http_command_still_binds_the_wildcard():
     """The other half, which is just as easy to 'fix' wrongly.
 
     Someone reading the loopback publish above may conclude the server should
@@ -85,10 +86,11 @@ def test_documented_http_command_still_binds_the_wildcard(block: str):
     the published port, and the symptom is a connection refused with nothing in
     the log to explain it.
     """
-    assert "--host 0.0.0.0" in block, (
-        "the documented Docker HTTP command must keep --host 0.0.0.0: a "
-        "container-loopback bind is unreachable through a published port."
-    )
+    for block in _docker_http_blocks():
+        assert "--host 0.0.0.0" in block, (
+            "the documented Docker HTTP command must keep --host 0.0.0.0: a "
+            "container-loopback bind is unreachable through a published port."
+        )
 
 
 @pytest.mark.parametrize("path", ["README.md", "docs/docker-hub.md"])
@@ -101,13 +103,13 @@ def test_exposure_tradeoff_is_explained_not_just_shown(path: str):
     )
 
 
-@pytest.mark.parametrize("block", _docker_http_blocks())
-def test_documented_http_command_passes_the_token_through(block: str):
+def test_documented_http_command_passes_the_token_through():
     """A wildcard bind without a token refuses to start.
 
     ``-e NAME`` without a value, so the token stays out of the command line.
     """
-    assert re.search(r"^\s*-e\s+LINKEDIN_MCP_HTTP_TOKEN\s", block, re.MULTILINE), (
-        "the documented Docker HTTP command must pass LINKEDIN_MCP_HTTP_TOKEN "
-        "into the container, or the server refuses to start on --host 0.0.0.0"
-    )
+    for block in _docker_http_blocks():
+        assert re.search(r"^\s*-e\s+LINKEDIN_MCP_HTTP_TOKEN\s", block, re.MULTILINE), (
+            "the documented Docker HTTP command must pass LINKEDIN_MCP_HTTP_TOKEN "
+            "into the container, or the server refuses to start on --host 0.0.0.0"
+        )

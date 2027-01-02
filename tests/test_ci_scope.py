@@ -85,9 +85,11 @@ def _commit(repo: Path, message: str) -> str:
     return _git(repo, "rev-parse", "HEAD").strip()
 
 
-def _run_script(script: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+def _run_script(
+    script: Path, env: dict[str, str], *args: str
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [sys.executable, str(script)],
+        [sys.executable, str(script), *args],
         check=False,
         capture_output=True,
         text=True,
@@ -159,23 +161,62 @@ def test_an_empty_diff_skips_the_optional_matrices() -> None:
 @pytest.mark.parametrize(
     ("paths", "base_ref", "scope"),
     [
-        ([".agents/skills/release/SKILL.md"], "main", "agents"),
-        ([".agents/btca.config.jsonc", ".agents/new/tool.py"], "main", "agents"),
-        ([".agents/skills/release/SKILL.md", "README.md"], "main", "full"),
+        ([".agents/skills/release/SKILL.md"], "main", "documents"),
+        ([".agents/btca.config.jsonc", ".agents/new/tool.py"], "main", "documents"),
+        ([".agents/skills/release/SKILL.md", "README.md"], "main", "documents"),
         ([".agents/a.md", "linkedin_mcp_server/cli.py"], "main", "full"),
         ([".agents"], "main", "full"),
         ([".agents\\cli.py"], "main", "full"),
-        (["docs/.agents/a.md"], "main", "full"),
-        (["docs/docker-hub.md"], "main", "full"),
+        (["docs/.agents/a.md"], "main", "documents"),
+        (
+            ["AGENTS.md", ".github/CONTRIBUTING.md", "changelog.d/1.fix.md"],
+            "main",
+            "documents",
+        ),
+        (["docs/docker-hub.md", "pyproject.toml"], "main", "full"),
+        (["docs/CHANGELOG.md", "changelog.d/1.fix.md", "uv.lock"], "main", "full"),
+        (["docs/tool.py"], "main", "full"),
+        (["docs"], "main", "full"),
+        (["LICENSE"], "main", "full"),
+        (["tests/README.md"], "main", "full"),
+        (["linkedin_mcp_server/notes.md"], "main", "full"),
+        ([".github/workflows/notes.md"], "main", "full"),
         ([], "main", "full"),
         ([".agents/a.md"], "feature/below", "full"),
         ([".agents/a.md"], "", "full"),
     ],
 )
-def test_only_agent_files_into_main_shorten_the_linux_tests(
+def test_only_documents_into_main_shorten_the_linux_tests(
     paths: list[str], base_ref: str, scope: str
 ) -> None:
     assert ci_changes.linux_scope(paths, base_ref) == scope
+
+
+def test_sealing_leaves_no_document_readable(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    documents = [".agents/tool.json", "README.md", "docs/a b.md"]
+    others = ["docs/tool.py", "tests/README.md", "LICENSE"]
+    for path in (*documents, *others):
+        _write(repo, path)
+    _commit(repo, "files")
+    env = {**_GIT_ENV, "CI_CHANGES_REPO": str(repo)}
+
+    assert _run_script(_CHANGES, env, "--seal-documents").returncode == 0
+
+    for path in documents:
+        with pytest.raises(PermissionError):
+            (repo / path).read_bytes()
+    for path in others:
+        assert (repo / path).read_bytes()
+
+
+def test_sealing_fails_where_it_has_nothing_to_seal(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    _write(repo, "LICENSE")
+    _commit(repo, "files")
+    env = {**_GIT_ENV, "CI_CHANGES_REPO": str(repo)}
+
+    assert _run_script(_CHANGES, env, "--seal-documents").returncode != 0
 
 
 def test_a_stack_compares_against_its_own_base(tmp_path: Path) -> None:
@@ -299,7 +340,7 @@ def test_a_missing_or_malformed_revision_fails_without_a_decision(
     ("moved_to", "decision"),
     [
         ("tests/new.py", "matrices=required\nlinux=full\n"),
-        (".agents/new.md", "matrices=skip\nlinux=agents\n"),
+        (".agents/new.md", "matrices=skip\nlinux=documents\n"),
     ],
 )
 def test_the_changes_cli_writes_the_decision(
@@ -327,10 +368,9 @@ def test_the_changes_cli_writes_the_decision(
     assert output.read_text(encoding="utf-8") == decision
 
 
-_AGENTS_ONLY = {
+_DOCUMENTS_ONLY = {
     "LINUX_RESULT": "skipped",
-    "AGENT_FILES_RESULT": "success",
-    "LINUX_SCOPE": "agents",
+    "LINUX_SCOPE": "documents",
     "MATRICES": "skip",
     "WINDOWS_DAEMON_RESULT": "skipped",
     "PLATFORM_BEHAVIOUR_RESULT": "skipped",
@@ -343,7 +383,7 @@ def _gate_env(**overrides: str) -> dict[str, str]:
         {
             "EVENT_NAME": "pull_request",
             "LINUX_RESULT": "success",
-            "AGENT_FILES_RESULT": "skipped",
+            "DOCUMENTS_RESULT": "success",
             "LINUX_SCOPE": "full",
             "DEPENDENCY_REVIEW_RESULT": "success",
             "DETECTION_RESULT": "success",
@@ -401,15 +441,17 @@ def _gate_env(**overrides: str) -> dict[str, str]:
         ({"LINUX_RESULT": "skipped"}, False, "linux"),
         ({"LINUX_RESULT": "cancelled"}, False, "linux"),
         ({"LINUX_RESULT": ""}, False, "linux"),
-        (_AGENTS_ONLY, True, "ok"),
-        ({**_AGENTS_ONLY, "AGENT_FILES_RESULT": "failure"}, False, "agent-files"),
-        ({**_AGENTS_ONLY, "AGENT_FILES_RESULT": "cancelled"}, False, "agent-files"),
-        ({**_AGENTS_ONLY, "AGENT_FILES_RESULT": "skipped"}, False, "agent-files"),
-        ({**_AGENTS_ONLY, "LINUX_RESULT": "failure"}, False, "linux"),
-        ({**_AGENTS_ONLY, "LINUX_SCOPE": "full"}, False, "linux"),
-        ({**_AGENTS_ONLY, "LINUX_SCOPE": ""}, False, "linux"),
-        ({**_AGENTS_ONLY, "DETECTION_RESULT": "failure"}, False, "linux"),
-        ({**_AGENTS_ONLY, "EVENT_NAME": "push"}, False, "linux"),
+        (_DOCUMENTS_ONLY, True, "ok"),
+        ({**_DOCUMENTS_ONLY, "DOCUMENTS_RESULT": "failure"}, False, "documents"),
+        ({**_DOCUMENTS_ONLY, "DOCUMENTS_RESULT": "cancelled"}, False, "documents"),
+        ({**_DOCUMENTS_ONLY, "DOCUMENTS_RESULT": "skipped"}, False, "documents"),
+        ({"DOCUMENTS_RESULT": "failure"}, False, "documents"),
+        ({"DOCUMENTS_RESULT": "skipped"}, False, "documents"),
+        ({**_DOCUMENTS_ONLY, "LINUX_RESULT": "failure"}, False, "linux"),
+        ({**_DOCUMENTS_ONLY, "LINUX_SCOPE": "full"}, False, "linux"),
+        ({**_DOCUMENTS_ONLY, "LINUX_SCOPE": ""}, False, "linux"),
+        ({**_DOCUMENTS_ONLY, "DETECTION_RESULT": "failure"}, False, "linux"),
+        ({**_DOCUMENTS_ONLY, "EVENT_NAME": "push"}, False, "linux"),
         ({"LINUX_SCOPE": ""}, False, "detection"),
         ({"LINUX_SCOPE": "maybe"}, False, "detection"),
         ({"DEPENDENCY_REVIEW_RESULT": "skipped"}, False, "dependency-review"),
@@ -427,7 +469,7 @@ def test_pull_request_gate(
     result = ci_gate.evaluate_gate(
         event=env["EVENT_NAME"],
         linux=env["LINUX_RESULT"],
-        agent_files=env["AGENT_FILES_RESULT"],
+        documents=env["DOCUMENTS_RESULT"],
         linux_scope=env["LINUX_SCOPE"],
         dependency_review=env["DEPENDENCY_REVIEW_RESULT"],
         detection=env["DETECTION_RESULT"],
@@ -447,7 +489,7 @@ def test_main_requires_linux_and_skipped_optional_matrices() -> None:
     result = ci_gate.evaluate_gate(
         event="push",
         linux="success",
-        agent_files="skipped",
+        documents="success",
         linux_scope="",
         dependency_review="skipped",
         detection="skipped",
@@ -460,7 +502,7 @@ def test_main_requires_linux_and_skipped_optional_matrices() -> None:
     ran_anyway = ci_gate.evaluate_gate(
         event="push",
         linux="success",
-        agent_files="skipped",
+        documents="success",
         linux_scope="",
         dependency_review="skipped",
         detection="skipped",
@@ -474,7 +516,7 @@ def test_main_requires_linux_and_skipped_optional_matrices() -> None:
     cancelled = ci_gate.evaluate_gate(
         event="push",
         linux="cancelled",
-        agent_files="skipped",
+        documents="success",
         linux_scope="",
         dependency_review="skipped",
         detection="skipped",
@@ -490,7 +532,7 @@ def test_a_failed_detector_fails_main_even_when_the_matrices_were_skipped() -> N
     result = ci_gate.evaluate_gate(
         event="push",
         linux="success",
-        agent_files="skipped",
+        documents="success",
         linux_scope="",
         dependency_review="skipped",
         detection="failure",
@@ -627,7 +669,7 @@ def test_automatic_ci_gates_linux_and_the_optional_matrices() -> None:
     workflow = _workflow(_CI)
     jobs = workflow["jobs"]
     linux = jobs["linux"]
-    agent_files = jobs["agent-files"]
+    documents = jobs["documents"]
     changes = jobs["changes"]
     windows = jobs["windows-daemon"]
     platform = jobs["platform-behaviour"]
@@ -637,13 +679,15 @@ def test_automatic_ci_gates_linux_and_the_optional_matrices() -> None:
     assert pull_request is None or "branches" not in pull_request
     assert "workflow_dispatch" not in workflow["on"]
     assert workflow["concurrency"]["cancel-in-progress"] is True
-    assert linux["needs"] == agent_files["needs"] == "changes"
+    assert linux["needs"] == "changes"
     assert linux["if"] == (
-        "${{ !cancelled() && needs.changes.outputs.linux != 'agents' }}"
+        "${{ !cancelled() && needs.changes.outputs.linux != 'documents' }}"
     )
-    assert agent_files["if"] == "needs.changes.outputs.linux == 'agents'"
+    assert "needs" not in documents and "if" not in documents
+    assert "pytest -m documents" in _runs(documents)
     assert linux["env"]["FASTMCP_MCP_CAMELCASE_COMPAT"] == "false"
     linux_run = _runs(linux)
+    assert linux_run.index("--seal-documents") < linux_run.index('-m "not documents"')
     assert "--dist loadgroup" in linux_run
     assert "test_retained_leader_pidfd_signals_its_group_after_reaping" in linux_run
     assert "--with-deps" in linux_run
@@ -686,7 +730,7 @@ def test_automatic_ci_gates_linux_and_the_optional_matrices() -> None:
     assert aggregate["if"] == "always()"
     assert set(aggregate["needs"]) == {
         "linux",
-        "agent-files",
+        "documents",
         "dependency-review",
         "changes",
         "windows-daemon",
@@ -698,7 +742,7 @@ def test_automatic_ci_gates_linux_and_the_optional_matrices() -> None:
     assert gate["if"] == "always()"
     assert "${{" not in gate["run"]
     assert gate["env"]["LINUX_RESULT"] == "${{ needs.linux.result }}"
-    assert gate["env"]["AGENT_FILES_RESULT"] == "${{ needs.agent-files.result }}"
+    assert gate["env"]["DOCUMENTS_RESULT"] == "${{ needs.documents.result }}"
     assert gate["env"]["LINUX_SCOPE"] == "${{ needs.changes.outputs.linux }}"
     assert _cache_keys(linux) == [_BROWSER_CACHE_KEY]
     assert _cache_keys(platform) == [_BROWSER_CACHE_KEY]
