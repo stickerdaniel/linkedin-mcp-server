@@ -185,6 +185,12 @@ def ignore_the_developers_environment(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def browser_downloads_refused(monkeypatch):
+    """Make a test that reaches the browser installer fail instead of download."""
+    monkeypatch.setenv("PLAYWRIGHT_DOWNLOAD_HOST", "http://127.0.0.1:1")
+
+
+@pytest.fixture(autouse=True)
 def isolate_profile_dir(ignore_the_developers_environment, tmp_path, monkeypatch):
     """Redirect profile directory to tmp_path via config and DEFAULT_PROFILE_DIR.
 
